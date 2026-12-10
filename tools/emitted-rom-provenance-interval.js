@@ -57,6 +57,25 @@ function graphInventory(rom,{blocks,roots,edges}={}){
         return op===0xe1a00000||op>>>28<15&&(op>>>12&15)!==15&&
             (((op&0x0fef0000)>>>0)===0x03a00000||((op&0x0f7f0000)>>>0)===0x051f0000);
     }
+    // Original-byte PC-relative word loads, independent of whether a
+    // consumer branches on the value. A predicated ARM read is possible,
+    // not guaranteed. Other encodings, mirrors and unaligned cases are not
+    // covered by this report.
+    function literalRead(pc,width,thumb){
+        let start;
+        if(thumb){
+            if(width!==2)return null;
+            const op=h(pc);
+            if((op&0xf800)!==0x4800)return null;
+            start=((pc+4)&~3)+4*(op&255);
+        }else{
+            const op=w(pc);
+            if(op>>>28===15||(op>>>12&15)===15||(op&0x0f7f0000)!==0x051f0000)return null;
+            const offset=op&4095;
+            start=pc+8+(op&0x00800000?offset:-offset);
+        }
+        return (start&3)===0&&fit(start,4)?{loadSite:pc,start,bytes:4,mode:thumb?"thumb":"arm"}:null;
+    }
     function rootedPrefixLength(b){
         const thumb=Boolean(b.key&1),unit=thumb?2:4;
         // An authenticated entry reaches the first site. A following site
@@ -125,16 +144,20 @@ function graphInventory(rom,{blocks,roots,edges}={}){
             else todo.push(n.to);
         }
     }
-    const rootedSites=[],unrootedSites=[];
+    const rootedSites=[],unrootedSites=[],rootedLiteralReads=new Map();
     for(const b of blocks)for(let i=0;i<b.sites.length;i++){
         const s=b.sites[i],authenticated=i<(rooted.get(b.key)??0);
         if(authenticated&&(b.key&1)&&s.width===4&&rooted.has((s.pc+2)|1))
             return fail("rooted-branch-to-bl-suffix");
+        if(authenticated){
+            const read=literalRead(s.pc,s.width,Boolean(b.key&1));
+            if(read)rootedLiteralReads.set(s.pc|(b.key&1),read);
+        }
         (authenticated?rootedSites:unrootedSites).push({key:b.key,pc:s.pc,width:s.width});
     }
     // A candidate continuation reached by a separate encoded edge is
     // covered structurally, although the call's return is not proved.
-    return {rootedSites,unrootedSites,rootedLiteralLoads:[...rootedLiteralLoads.values()],unknown:unknown.filter(x=>
+    return {rootedSites,unrootedSites,rootedLiteralLoads:[...rootedLiteralLoads.values()],rootedLiteralReads:[...rootedLiteralReads.values()],unknown:unknown.filter(x=>
         x.reason!=="unproved-call-continuation"||!rooted.has(x.target)),fit};
 }
 function classify(inventory,start,bytes){
@@ -185,9 +208,12 @@ function inspectTypedClaims(rom,opts={}){
         claims:claims.map(c=>{
             const evidence=classify(inventory,c.start,c.bytes);
             const literals=inventory.rootedLiteralLoads?.filter(l=>overlap(l.start,l.bytes,c.start,c.bytes));
+            const reads=inventory.rootedLiteralReads?.filter(l=>overlap(l.start,l.bytes,c.start,c.bytes));
             return {id:c.id,owner:c.owner,type:c.type,start:c.start,bytes:c.bytes,
                 declaredOverlaps:conflicts.get(c.id),codeStatus:evidence.status,
                 rootedCodeSites:evidence.proven?.length??null,
+                rootedLiteralReads:reads?.length??null,
+                rootedLiteralReadExamples:reads?.slice(0,8)??[],
                 rootedBranchOperandReads:literals?.length??null,
                 rootedBranchOperandExamples:literals?.slice(0,8)??[],
                 unrootedCodeSites:evidence.speculative?.length??null,

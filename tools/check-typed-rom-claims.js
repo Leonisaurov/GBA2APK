@@ -29,7 +29,7 @@ function reportTypedRomClaims(rom, witness, dispatch){
     const evidence=inspectTypedClaims(rom,witness);
     if(!evidence.claims)throw new Error("invalid typed claims: "+evidence.reason);
     const declared={owners:0,types:0,duplicates:0};
-    const risks={rootedCode:0,rootedBranchLiterals:0,unrootedCode:0,unresolvedCode:0};
+    const risks={rootedCode:0,rootedLiterals:0,rootedBranchLiterals:0,unrootedCode:0,unresolvedCode:0};
     for(const claim of evidence.claims){
         // Symmetric pair reports are kept beside each owner; totals count their intersection once.
         for(const item of claim.declaredOverlaps)if(claim.id<item.with){
@@ -38,6 +38,7 @@ function reportTypedRomClaims(rom, witness, dispatch){
             else declared.duplicates++;
         }
         if(claim.rootedCodeSites>0)risks.rootedCode++;
+        if(claim.rootedLiteralReads>0)risks.rootedLiterals++;
         if(claim.rootedBranchOperandReads>0)risks.rootedBranchLiterals++;
         if(claim.unrootedCodeSites>0)risks.unrootedCode++;
         if(claim.codeStatus==="indeterminate")risks.unresolvedCode++;

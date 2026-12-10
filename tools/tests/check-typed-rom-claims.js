@@ -45,7 +45,7 @@ try{
         assert.equal(r.status,"closed-within-model");assert.equal(r.admission,false);
         assert.equal(r.fullEmittedInventoryVerified,false);
         assert.deepEqual(r.declared,{owners:1,types:0,duplicates:0});
-        assert.deepEqual(r.claimsWith,{rootedCode:1,rootedBranchLiterals:1,unrootedCode:0,unresolvedCode:0});
+        assert.deepEqual(r.claimsWith,{rootedCode:1,rootedLiterals:1,rootedBranchLiterals:1,unrootedCode:0,unresolvedCode:0});
         const dispatch=readDetachedDispatch(java);
         const incomplete=reportTypedRomClaims(img,{...witness,edges:[]},dispatch);
         assert.equal(incomplete.status,"indeterminate");

@@ -348,6 +348,48 @@ for(const offset of [0x140,0x540]){
     }
 }
 
+// The predicated literal producer either installs a second pointer or
+// preserves the prior pointer; never merge these two independent paths.
+function armPredLiteral(offset,variant="known"){
+    const f=fixture(offset),adr=f.root+8,producer=adr+4,xfer=producer+4,
+        bypass=f.root+0x28,target=f.root+0x30,
+        pool=producer+8+(variant==="unaligned"?9:variant==="outside"?-168:offset?-32:32);
+    f.armB(f.root,bypass,0);
+    f.armB(f.root+4,target,0);
+    f.w(adr,0xe28f8000|(bypass-adr-8)); // ADR r8,bypass
+    const ldr=0x151f8000|(pool>=producer+8?0x00800000:0)|Math.abs(pool-(producer+8));
+    f.w(producer,variant==="nv"?(ldr|0xe0000000):variant==="byte"?(ldr|0x00400000):
+        variant==="writeback"?(ldr|0x00200000):ldr);
+    if(variant!=="outside")f.w(pool,target);
+    f.w(xfer,0xe12fff18); // BX r8
+    f.armB(bypass,bypass);
+    f.armB(target,target);
+    const blocks=[f.row(f.root,false,[f.root,f.root+4,adr,producer,xfer]),
+        f.row(bypass,false,[bypass]),f.row(target,false,[target])];
+    return {...f,blocks,xfer,bypass,target,producer};
+}
+for(const offset of [0,0x440]){
+    for(const variant of ["known","unaligned","outside","nv","byte","writeback"]){
+        if(variant==="outside"&&offset)continue;
+        const f=armPredLiteral(offset,variant),r=analyze(f.rom,f.root,f.blocks),
+            targets=r.indirectExamples.filter(e=>e.from===f.xfer).map(e=>e.key).sort();
+        if(variant==="known"){
+            assert.deepEqual(targets,[f.bypass,f.target]);
+            assert.equal(r.literalWords,1);
+            const extended=analyze(f.rom,f.root,f.blocks,{derivedWordLoads:true});
+            assert.equal(extended.derivedWordReads,1);
+            assert.deepEqual(extended.indirectExamples,r.indirectExamples);
+        }else if(variant==="unaligned"||variant==="outside"){
+            assert.deepEqual(targets,[f.bypass]);
+            assert(unresolved(r,f.producer,"unproved-arm-literal-read"),JSON.stringify(r));
+        }else{
+            assert.deepEqual(targets,[]);
+            assert(unresolved(r,f.producer,"unsupported-rooted-transfer"),JSON.stringify(r));
+        }
+        assert.equal(r.admission,false);
+    }
+}
+
 function adrFixture(offset,kind,variant="known"){
     const t=kind.startsWith("thumb"),f=fixture(offset),p=t?f.thumb:f.root;
     const forward=kind!=="arm-back",reg=t?(kind==="thumb-wide"?4:7):(forward?3:8);
@@ -939,6 +981,21 @@ try{
         for(const name of files(stem))
             assert.deepEqual(fs.readFileSync(path.join(stem,name)),fs.readFileSync(path.join(stem+"-plain",name)),name);
     }
+    for(const offset of [0,0x440]){
+        const f=armPredLiteral(offset),stem=path.join(root,"arm-pred-literal-"+offset),rom=stem+".gba";
+        fs.writeFileSync(rom,f.rom);
+        const run=(out,audit,...flags)=>spawnSync(process.execPath,[path.join(__dirname,"..","recompiler.js"),rom,"96",
+            "--java-dir",out,"--no-cartridge","--profile",path.join(root,"empty.json"),"--audit",audit,...flags],{encoding:"utf8"});
+        const audited=run(stem,stem+".json","--audit-rooted-rom-cfg"),plain=run(stem+"-plain",stem+"-plain.json");
+        assert.equal(audited.status,0,audited.stderr);assert.equal(plain.status,0,plain.stderr);
+        const cfg=JSON.parse(fs.readFileSync(stem+".json","utf8")).codeDiscovery.rootedRomCfg;
+        assert.deepEqual(cfg.indirectExamples.filter(e=>e.from===f.xfer).map(e=>e.key).sort(),
+            [f.bypass,f.target],JSON.stringify(cfg));
+        assert.equal(cfg.admission,false);
+        assert.deepEqual(files(stem),files(stem+"-plain"));
+        for(const name of files(stem))
+            assert.deepEqual(fs.readFileSync(path.join(stem,name)),fs.readFileSync(path.join(stem+"-plain",name)),name);
+    }
     for(const [offset,kind] of adrLayouts){
         const f=adrFixture(offset,kind),stem=path.join(root,"adr-"+kind),rom=stem+".gba";
         fs.writeFileSync(rom,f.rom);
@@ -1000,4 +1057,4 @@ try{
         assert.equal(reject.crossModeOverlapPairs,0);
     }
 }finally{fs.rmSync(root,{recursive:true,force:true});}
-console.log("Rooted ROM CFG: 2 relocations, 53 stock CLI audits, interior edges, open call hypotheses, ARM/Thumb register joins, caller-bound BL/BX LR and copied-link mixed-mode returns, mode-preserving MOV PC, ARM MOV from PC, ARM/Thumb ADR arithmetic and derived word-load holdouts, CPSR startup banking, flags-only compares, ARM/Thumb indexed word tables, and ARM/Thumb LDM word lanes, bounded sparse inventory plus cross-mode byte overlap/unsupported/missing/alias/suffix controls");
+console.log("Rooted ROM CFG: 2 relocations, 57 stock CLI audits, interior edges, open call hypotheses, ARM/Thumb register joins, caller-bound BL/BX LR and copied-link mixed-mode returns, mode-preserving MOV PC, ARM MOV from PC, predicated ARM literal joins, ARM/Thumb ADR arithmetic and derived word-load holdouts, CPSR startup banking, flags-only compares, ARM/Thumb indexed word tables, and ARM/Thumb LDM word lanes, bounded sparse inventory plus cross-mode byte overlap/unsupported/missing/alias/suffix controls");

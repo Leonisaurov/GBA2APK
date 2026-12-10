@@ -315,11 +315,19 @@ function analyze(rom,entry,blocks,{derivedWordLoads=false,sparseInventory=false}
         }else if(cond<15&&(op&0x0ffffff0)===0x012fff10){
             transfer(key,op&15,registers);
             if(cond!==14)next(fall,key,"predicated-fallthrough",registers);
-        }else if(((op&0xff7ff000)>>>0)===(0xe51f0000|((op>>>12&15)<<12))>>>0&&(op>>>12&15)<13){
+        }else if(cond<15&&(cond===14||!derivedWordLoads)&&
+                  (op&0x0f7f0000)===0x051f0000&&(op>>>12&15)<13){
+            // A32 word literal load, PC+8 with signed imm12 displacement.
+            // A failed taken-side proof must not discard the real bypass.
+            // Leave predicated reads to the existing extended model when
+            // enabled, preserving its derived-read evidence.
             const reg=op>>>12&15,pool=p+8+((op&0x00800000)?1:-1)*(op&4095);
-            if(!fit(pool,4)||(pool&3)){opaque(key,"unproved-arm-literal-read",key);continue;}
-            literalWords.add(pool);
-            next(fall,key,"sequential",set(registers,reg,w(pool)));
+            if(!fit(pool,4)||(pool&3))opaque(key,"unproved-arm-literal-read",key);
+            else{
+                literalWords.add(pool);
+                next(fall,key,"sequential",set(registers,reg,w(pool)));
+            }
+            if(cond!==14)next(fall,key,"predicated-fallthrough",registers);
         }else if(derivedWordLoads&&cond<15&&((op&0x0ff0f000)===0x0320f000||
                   (op&0x0ff0fff0)===0x0120f000)){
             // Live CPSR only. ARMv4T MSR does not write the live Thumb

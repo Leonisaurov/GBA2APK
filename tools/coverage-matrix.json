@@ -69,10 +69,12 @@
         "thumb-mov-pc-provenance",
         "static-frontier-summary",
         "immutable-rom-ownership",
+        "rooted-rom-literal-claims",
         "rooted-fastset-ownership",
         "rooted-fastset-detached-emitter",
         "rooted-fastset-detached-cli",
         "rooted-fastset-arm-predicates",
+        "rooted-fastset-wram-isolation",
         "generated-arm-edge-harness",
         "static-audit",
         "lazy-pointer-roots",
@@ -288,6 +290,7 @@
         "rooted-wram-detached-cli",
         "rooted-fastset-detached-cli",
         "rooted-fastset-arm-predicates",
+        "rooted-fastset-wram-isolation",
         "detached-video-dma-immediate",
         "detached-video-dma-blanking",
         "checkpoint",
@@ -319,6 +322,10 @@
     "rooted-fastset-arm-predicates": {
       "node": "tools/tests/rooted-fastset-predicate.js"
     },
+    "rooted-fastset-wram-isolation": {
+      "node": "tools/tests/rooted-fastset-wram-combination.js",
+      "quick": true
+    },
     "bios-serial-reset": {
       "bash": "java/check-bios-serial-reset.sh"
     },
@@ -341,6 +348,10 @@
     },
     "immutable-rom-ownership": {
       "node": "tools/tests/typed-immutable-rom-ledger.js",
+      "quick": true
+    },
+    "rooted-rom-literal-claims": {
+      "node": "tools/tests/rooted-rom-literal-claims.js",
       "quick": true
     },
     "rooted-wram-transfer-proof": {
