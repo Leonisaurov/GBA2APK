@@ -24,11 +24,11 @@ def bps_vli(n):
     return bytes(out)+bytes([n|128])
 
 
-def roms():
+def roms(abi):
     rom=bytearray(16*1024*1024)
     struct.pack_into("<I",rom,0,0xea00002e)
     rom[0xa0:0xac]=b"COOP LAB QA "
-    rom[0xac:0xb0]=b"QCP4"
+    rom[0xac:0xb0]=f"QCP{abi}".encode("ascii")
     rom[0xb0:0xb2]=b"00"
     rom[0xb2]=0x96
     rom[0xbd]=(-0x19-sum(rom[0xa0:0xbd]))&255
@@ -57,11 +57,11 @@ def bps(prefix,suffix,metadata):
     return before_crc+struct.pack("<I",zlib.crc32(before_crc))
 
 
-def create(out):
+def create(out,abi):
     out.mkdir(mode=0o700)
-    base,patched=roms()
+    base,patched=roms(abi)
     prefix,suffix=patch_sections(base,patched)
-    payload=b"GCPR\1\4\0\0"+struct.pack(">II",len(base),len(patched))
+    payload=b"GCPR"+bytes((1,abi,0,0))+struct.pack(">II",len(base),len(patched))
     payload+=sha(base)+sha(prefix+suffix)+sha(patched)
     assert len(payload)==112
     with tempfile.TemporaryDirectory(dir=out,prefix="key.") as tmp:
@@ -83,17 +83,18 @@ def create(out):
     return public,record
 
 
-def self_test():
+def self_test(abi):
     assert [bps_vli(x).hex() for x in (0,1,127,128,129,16512)]==["80","81","ff","0080","0180","000080"]
     with tempfile.TemporaryDirectory() as raw:
-        out=Path(raw)/"test";public,record=create(out)
-        base,target=roms()
+        out=Path(raw)/"test";public,record=create(out,abi)
+        base,target=roms(abi)
         sig=out/"sig";sig.write_bytes(record[113:])
         pub=out/"public.pem"
         pub.write_bytes(subprocess.check_output(["openssl","pkey","-pubin","-inform","DER","-pubout"],input=public))
         subprocess.run(["openssl","dgst","-sha256","-verify",str(pub),"-signature",str(sig)],
                        input=DOMAIN+record[:112],check=True,stdout=subprocess.DEVNULL)
         prefix,suffix=patch_sections(base,target)
+        assert record[:8]==b"GCPR"+bytes((1,abi,0,0))
         assert record[16:48]==sha(base) and record[48:80]==sha(prefix+suffix) and record[80:112]==sha(target)
         signed=(out/"CoopLabSigned.bps").read_bytes()
         plain=(out/"CoopLabPlain.bps").read_bytes()
@@ -107,7 +108,8 @@ if __name__=="__main__":
     p=argparse.ArgumentParser(description=__doc__)
     p.add_argument("--fixtures",type=Path)
     p.add_argument("--self-test",action="store_true")
+    p.add_argument("--abi",type=int,choices=(4,7),default=4)
     a=p.parse_args()
-    if a.self_test:self_test()
-    elif a.fixtures:create(a.fixtures)
+    if a.self_test:self_test(a.abi)
+    elif a.fixtures:create(a.fixtures,a.abi)
     else:p.error("select --fixtures or --self-test")

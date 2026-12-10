@@ -11,6 +11,7 @@ import java.util.Base64;
 public final class FixtureContract {
     static byte[] hash(byte[] b)throws Exception{return MessageDigest.getInstance("SHA-256").digest(b);}
     public static void main(String[] args)throws Exception{
+        int abi=Integer.parseInt(args[1]);
         Path d=Paths.get(args[0]),base=d.resolve("CoopLabCart.gba");
         byte[] src=Files.readAllBytes(base),out=Files.readAllBytes(d.resolve("expected.rom"));
         byte[] profile=Files.readAllBytes(d.resolve("expected.profile"));
@@ -24,9 +25,9 @@ public final class FixtureContract {
             try{
                 byte[] record=trust.admitBuilt(patch.toFile(),hash(src),src.length,hash(result),result.length);
                 if(i==2||!Arrays.equals(i==0?null:profile,record))throw new AssertionError("unexpected profile admission");
-                if(i==1&&trust.parseVerified(record,hash(result),result.length).abi()!=4)throw new AssertionError("not ABI4");
+                if(i==1&&trust.parseVerified(record,hash(result),result.length).abi()!=abi)throw new AssertionError("unexpected profile ABI");
             }catch(IOException denied){if(i!=2)throw denied;}
         }
-        System.out.println("PASS actual BPS + production CoopProfile: plain absent, signed exact ABI 4, damaged signature refused");
+        System.out.println("PASS actual BPS + production CoopProfile: plain absent, signed exact ABI "+abi+", damaged signature refused");
     }
 }

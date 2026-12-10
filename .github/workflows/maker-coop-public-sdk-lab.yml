@@ -2,7 +2,7 @@ name: Maker public co-op import (manual, offline authored fixtures)
 'on':
   workflow_dispatch:
   push:
-    branches: [maker-coop-v4-candidate]
+    branches: [maker-coop-v4-candidate, maker-coop-chat-candidate]
 permissions:
   contents: read
 concurrency:
@@ -10,9 +10,11 @@ concurrency:
   cancel-in-progress: false
 jobs:
   coop-import-ui:
-    if: github.repository == 'Leonisaurov/GBA2APK' && github.ref == 'refs/heads/maker-coop-v4-candidate'
+    if: github.repository == 'Leonisaurov/GBA2APK' && (github.ref == 'refs/heads/maker-coop-v4-candidate' || github.ref == 'refs/heads/maker-coop-chat-candidate')
     runs-on: ubuntu-24.04
     timeout-minutes: 40
+    env:
+      COOP_FIXTURE_ABI: ${{ github.ref == 'refs/heads/maker-coop-chat-candidate' && '7' || '4' }}
     defaults:
       run:
         shell: bash
@@ -85,7 +87,7 @@ jobs:
             exit "$status"
           }
           trap 'cleanup "$?"' EXIT
-          python3 -B experiments/coop-public-lab/fixtures.py --fixtures "$tmp/input"
+          python3 -B experiments/coop-public-lab/fixtures.py --fixtures "$tmp/input" --abi "$COOP_FIXTURE_ABI"
           python3 -B experiments/coop-public-lab/smoke.py --stage "$GITHUB_WORKSPACE" "$tmp/source" --inputs "$tmp/input"
           cd "$tmp/source/maker-emulator"
           export NATIVE_OUT="$tmp/native" MGBA_BUILD_BASE="$tmp/native" PLAYER_LIBRARIES="$tmp/direct-libs"
