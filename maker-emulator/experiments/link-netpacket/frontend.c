@@ -14,6 +14,7 @@
 #include <arpa/inet.h>
 #include <netinet/tcp.h>
 #include <sys/uio.h>
+#include <sys/time.h>
 #include <sys/wait.h>
 #include <time.h>
 #include <unistd.h>
@@ -22,9 +23,11 @@
 #define STEP_LIMIT 540U
 #define MAX_ROM (1024U * 1024U)
 static int role, wire, control;
-static bool fail, ready, saw_active, summary_ok, rom_rejected, use_tcp;
+static bool fail, ready, saw_active, summary_ok, rom_rejected, use_tcp, teardown, session_failed, reset_reconnect;
 static unsigned char received[MAX_PACKET+4];
 static size_t have, expected;
+static pid_t relay_pid=-1;
+static bool java_relay;
 static size_t packets_out, packets_in, frames;
 static struct retro_netpacket_callback net;
 
@@ -43,6 +46,13 @@ static void log_cb(enum retro_log_level level, const char* fmt, ...) {
     va_end(args);
     mark_ready(text);
     if (strstr(text, "exact ROM mismatch")) rom_rejected = true;
+    if (!teardown && strstr(text, "GBA Wi-Fi Link: failure schema=")) {
+        // The quicker endpoint may already have entered the intentional
+        // teardown barrier; its Y byte is visible without consuming it.
+        char pending;
+        if (recv(control,&pending,1,MSG_DONTWAIT|MSG_PEEK)!=1 || pending!='Y')
+            session_failed=true;
+    }
     char* stats = strstr(text, " status=");
     if (strstr(text, " fixture P") && stats) {
         unsigned a, b, t0, t1, e0, e1, d0, d1;
@@ -159,7 +169,7 @@ static void barrier(void) {
         fail = true;
 }
 
-static int endpoint(int which, int fd, int ctl, const unsigned char* rom, size_t size, bool mismatch) {
+static int endpoint(int which, int fd, int second, int ctl, const unsigned char* rom, size_t size, bool mismatch) {
     role = which; wire = fd; control = ctl;
     /* A global timeout bounds any deadlocked run or barrier. */
     alarm(18);
@@ -179,29 +189,48 @@ static int endpoint(int which, int fd, int ctl, const unsigned char* rom, size_t
     unsigned char own = (unsigned char)(role ? 0xC1 : 0xA0);
     save[23] = own;
     for (unsigned i=0; i<5; ++i) retro_run();
-    barrier();
-    net.start((uint16_t)role, send_cb, recv_cb);
-    if (!role && !net.connected(1)) return 4;
-    for (unsigned i=0; i<(mismatch ? 70U : STEP_LIMIT) && !fail; ++i) {
-        recv_cb();
-        net.poll();
+    const unsigned rounds=second<0?1:2;
+    for (unsigned round=0; round<rounds; ++round) {
+        if (round) {
+            close(wire);
+            wire=second;
+            if (reset_reconnect) {
+                retro_reset();
+                for (unsigned i=0;i<5;++i) retro_run();
+            }
+        }
+        have=expected=0;
+        ready=saw_active=summary_ok=rom_rejected=teardown=session_failed=false;
+        packets_in=packets_out=0;
+        size_t frame_before=frames;
+        barrier();
+        net.start((uint16_t)role, send_cb, recv_cb);
+        if (!role && !net.connected(1)) return 4;
+        for (unsigned i=0; i<(mismatch ? 70U : STEP_LIMIT) && !fail; ++i) {
+            recv_cb();
+            net.poll();
+            retro_run();
+            if (ready && retro_serialize_size() == 0) saw_active = true;
+            delay();
+        }
+        teardown=true;
+        barrier();
+        if (!role) net.disconnected(1);
+        net.stop();
         retro_run();
-        if (ready && retro_serialize_size() == 0) saw_active = true;
-        delay();
+        bool persisted = save[23] == own;
+        if (!persisted) fprintf(stderr,"P%d local save marker changed %02x\n",role,save[23]);
+        fprintf(stderr,"P%d round=%u ready=%d active=%d cable=%d own-save=%d video=%zu sent=%zu received=%zu failed=%d\n",
+                role,round+1,ready,saw_active,summary_ok,persisted,frames-frame_before,packets_out,packets_in,fail);
+        bool ok=mismatch ? rom_rejected && !ready && !saw_active && persisted && packets_in && !fail :
+            ready && saw_active && summary_ok && persisted && frames-frame_before>100 &&
+            packets_out>100 && packets_in>100 && !fail && !session_failed;
+        if (!ok) return 5;
+        barrier();
     }
-    barrier();
-    if (!role) net.disconnected(1);
-    net.stop();
-    retro_run();
-    bool persisted = save[23] == own;
-    if (!persisted) fprintf(stderr,"P%d local save marker changed %02x\n",role,save[23]);
-    fprintf(stderr,"P%d ready=%d active=%d cable=%d own-save=%d video=%zu sent=%zu received=%zu failed=%d\n",
-            role,ready,saw_active,summary_ok,persisted,frames,packets_out,packets_in,fail);
     retro_unload_game();
     retro_deinit();
-    if (mismatch) return !(rom_rejected && !ready && !saw_active && persisted && packets_in && !fail);
-    return !(ready && saw_active && summary_ok && persisted && frames > 100 &&
-            packets_out > 100 && packets_in > 100 && !fail);
+    return 0;
 }
 
 static int tcp_pair(int out[2]) {
@@ -213,27 +242,55 @@ static int tcp_pair(int out[2]) {
     int ok=0;
     if (bind(server,(const struct sockaddr*)&address,sizeof(address))==0 && listen(server,1)==0
             && getsockname(server,(struct sockaddr*)&address,&size)==0) {
-        out[0]=socket(AF_INET,SOCK_STREAM,0);
-        if (out[0]>=0 && connect(out[0],(const struct sockaddr*)&address,size)==0) {
-            out[1]=accept(server,NULL,NULL);
-            int on=1;
-            ok=out[1]>=0 && setsockopt(out[0],IPPROTO_TCP,TCP_NODELAY,&on,sizeof(on))==0
-                         && setsockopt(out[1],IPPROTO_TCP,TCP_NODELAY,&on,sizeof(on))==0;
+        if (java_relay) {
+            const char* java=getenv("MAKER_LINK_JAVA");
+            const char* classes=getenv("MAKER_LINK_CLASSES");
+            if (java && classes) {
+                relay_pid=fork();
+                if (relay_pid==0) {
+                    close(server);
+                    char port[6];
+                    snprintf(port,sizeof(port),"%u",ntohs(address.sin_port));
+                    execlp(java,java,"-cp",classes,"app.gbamaker.linkexperiment.LinkWireRelay",port,(char*)NULL);
+                    _exit(68);
+                }
+                if (relay_pid>0) {
+                    struct timeval timeout={5,0};
+                    if (setsockopt(server,SOL_SOCKET,SO_RCVTIMEO,&timeout,sizeof(timeout))==0) {
+                        out[0]=accept(server,NULL,NULL);
+                        if (out[0]>=0) out[1]=accept(server,NULL,NULL);
+                    }
+                }
+            }
+        } else {
+            out[0]=socket(AF_INET,SOCK_STREAM,0);
+            if (out[0]>=0 && connect(out[0],(const struct sockaddr*)&address,size)==0)
+                out[1]=accept(server,NULL,NULL);
         }
+        int on=1;
+        ok=out[1]>=0 && setsockopt(out[0],IPPROTO_TCP,TCP_NODELAY,&on,sizeof(on))==0
+                     && setsockopt(out[1],IPPROTO_TCP,TCP_NODELAY,&on,sizeof(on))==0;
     }
     close(server);
-    if (!ok) for (unsigned i=0;i<2;++i) if (out[i]>=0) close(out[i]);
+    if (!ok) {
+        for (unsigned i=0;i<2;++i) if (out[i]>=0) close(out[i]);
+        if (relay_pid>0) { kill(relay_pid,SIGTERM); waitpid(relay_pid,NULL,0); }
+    }
     return ok?0:-1;
 }
 
 int main(int argc, char** argv) {
     if (argc<2 || argc>4) return 64;
-    bool mismatch=false;
+    bool mismatch=false,reconnect=false;
     for (int i=2;i<argc;++i) {
         if (!strcmp(argv[i],"--tcp") && !use_tcp) use_tcp=true;
+        else if (!strcmp(argv[i],"--java-relay") && !use_tcp) java_relay=use_tcp=true;
         else if (!strcmp(argv[i],"--different-rom") && !mismatch) mismatch=true;
+        else if (!strcmp(argv[i],"--reconnect") && !reconnect) reconnect=true;
+        else if (!strcmp(argv[i],"--reconnect-reset") && !reconnect) reconnect=reset_reconnect=true;
         else return 64;
     }
+    if (reconnect && (!use_tcp || mismatch || java_relay)) return 64;
     FILE* file = fopen(argv[1], "rb");
     if (!file) return 65;
     unsigned char* rom=malloc(MAX_ROM);
@@ -241,32 +298,40 @@ int main(int argc, char** argv) {
     size_t n = fread(rom, 1, MAX_ROM, file);
     if (ferror(file) || n < 192 || n >= MAX_ROM-1 || !feof(file)) return 65;
     fclose(file);
-    int pair[2], gate[2];
+    int pair[2], gate[2], second[2]={-1,-1};
     if ((use_tcp ? tcp_pair(pair) : socketpair(AF_UNIX,SOCK_SEQPACKET,0,pair))
-        || socketpair(AF_UNIX,SOCK_SEQPACKET,0,gate)) return 66;
+        || socketpair(AF_UNIX,SOCK_SEQPACKET,0,gate) || (reconnect && tcp_pair(second))) return 66;
     for (unsigned i=0; i<2; ++i) {
         int buf = 1024 * 1024;
-        if (setsockopt(pair[i],SOL_SOCKET,SO_SNDBUF,&buf,sizeof(buf))) return 66;
+        if (setsockopt(pair[i],SOL_SOCKET,SO_SNDBUF,&buf,sizeof(buf))
+            || (reconnect && setsockopt(second[i],SOL_SOCKET,SO_SNDBUF,&buf,sizeof(buf)))) return 66;
     }
     pid_t children[2];
     for (int i=0; i<2; ++i) {
         children[i] = fork();
         if (children[i] < 0) return 67;
         if (!children[i]) {
-            close(pair[1-i]); close(gate[1-i]);
+            close(pair[1-i]); close(gate[1-i]); if (reconnect) close(second[1-i]);
             if (mismatch && i == 1) rom[n++] = 0;
-            _exit(endpoint(i,pair[i],gate[i],rom,n,mismatch));
+            _exit(endpoint(i,pair[i],second[i],gate[i],rom,n,mismatch));
         }
     }
     close(pair[0]); close(pair[1]); close(gate[0]); close(gate[1]);
+    if (reconnect) { close(second[0]); close(second[1]); }
     free(rom);
     bool ok = true;
     for (int i=0;i<2;++i) {
         int status;
         if (waitpid(children[i], &status, 0) < 0 || !WIFEXITED(status) || WEXITSTATUS(status)) ok=false;
     }
-    if (ok) printf("PASS %s: %s\n",use_tcp?"framed localhost TCP":"Unix seqpacket",mismatch ?
+    if (relay_pid>0) {
+        int status;
+        if (waitpid(relay_pid,&status,0)<0 || !WIFEXITED(status) || WEXITSTATUS(status)) ok=false;
+    }
+    if (ok) printf("PASS %s: %s\n",java_relay?"Java framed stream relay":use_tcp?"framed localhost TCP":"Unix seqpacket",mismatch ?
         "exact ROM mismatch rejected before Link; both save markers preserved" :
+        reconnect ? (reset_reconnect ? "two verified Multi-Pak rounds with an explicit game reset before retry; independent save backing" :
+            "two verified Multi-Pak rounds on fresh TCP streams; independent save backing") :
         "cmd 78; real two-process Multi-Pak fixture; independent save backing; no Android/hardware claim");
     return !ok;
 }

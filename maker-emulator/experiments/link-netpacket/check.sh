@@ -13,5 +13,9 @@ trap 'rm -rf -- "$work"' EXIT
 "$work/frontend" "$FIXTURE" --different-rom
 "$work/frontend" "$FIXTURE" --tcp
 "$work/frontend" "$FIXTURE" --tcp --different-rom
+"$work/frontend" "$FIXTURE" --tcp --reconnect-reset
 "${JAVAC:-javac}" --release 8 -d "$work" java/*.java
 "${JAVA:-java}" -cp "$work" app.gbamaker.linkexperiment.LinkPacketStreamTest
+export MAKER_LINK_JAVA="${JAVA:-java}" MAKER_LINK_CLASSES="$work"
+"$work/frontend" "$FIXTURE" --java-relay
+"$work/frontend" "$FIXTURE" --java-relay --different-rom
