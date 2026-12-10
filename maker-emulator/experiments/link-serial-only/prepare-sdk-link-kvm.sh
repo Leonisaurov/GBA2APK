@@ -72,7 +72,8 @@ with zipfile.ZipFile(sys.argv[2],"w",zipfile.ZIP_DEFLATED) as output:
 PYZIP
     "$d8" --min-api 26 --lib "$sdk_jar" --output "$scratch/dex" "$scratch/classes.jar"
     test -s "$scratch/dex/classes.dex"
-    echo 'PASS instrumented Link lab Java and D8 (SDK 35); no KVM, APK or keys'
+    bash "$q/experiments/link-serial-only/build-sdk-link-ui-helper.sh" "$scratch/ui-helper-check"
+    echo 'PASS instrumented Link lab Java and D8 (SDK 35); no KVM or retained APK or keys'
     exit 0
 fi
 export NATIVE_OUT="$scratch/native" MGBA_BUILD_BASE="$scratch/native" PLAYER_LIBRARIES="$scratch/player-libs"
@@ -88,6 +89,7 @@ key="$scratch/disposable-signing.p12"
 bash "$q/experiments/link-serial-only/build-sdk-player-fixture.sh" "$kit/build/app.apk" "$out/player"
 if [[ ${MAKER_LINK_DUAL_QA:-} == 1 ]]; then
     bash "$q/experiments/link-serial-only/build-sdk-player-fixture.sh" "$kit/build/app.apk" "$out/player-host" 0
+    bash "$q/experiments/link-serial-only/build-sdk-link-ui-helper.sh" "$out/ui-helper"
     mkdir "$out/peer"
     bash "$q/experiments/link-serial-only/build-android-a-fixtures.sh" "$out/peer"
     echo 'PASS prepared two distinct disposable Android role APKs; no desktop peer or APK uploads'

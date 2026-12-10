@@ -177,9 +177,6 @@ class Dual(unittest.TestCase):
                     if self.scenario=="unknown-ime": return b"mInputShown=true"
                     return text_ime(b"false" if ("back",) in self.actions else b"true")
                 if a[-1]=="4": self.actions.append(("back",))
-                if kw.get("private") is not None:
-                    assert a==("shell","sh","-s")
-                    self.actions.append(("text",))
                 return b""
         def bounded_wait(label,probe,seconds):
             for _ in range(4):
@@ -191,7 +188,13 @@ class Dual(unittest.TestCase):
                                   ("unknown-ime",available),("partial",available),
                                   ("unfocused",[("210","40")])):
             device=Device(scenario)
+            def edited(actual,owner,provided):
+                self.assertIs(actual,device)
+                self.assertEqual(owner,app)
+                self.assertEqual(provided,token)
+                device.actions.append(("text",))
             with patch.object(dual.lab,"wait",side_effect=bounded_wait), patch.object(dual.lab,"step") as log, patch.object(
+                 dual,"set_invitation_text",side_effect=edited), patch.object(
                  dual,"active_focus",return_value="app-window"), patch.object(dual,"phases",return_value=["SUBMIT","INVITE_PARSED"]):
                 if scenario=="normal": dual.enter(device,app,token)
                 else:
@@ -200,6 +203,37 @@ class Dual(unittest.TestCase):
             self.assertTrue(all(token not in str(call) for call in log.call_args_list))
             if scenario=="partial":
                 self.assertIn("editor-state=partial",str(log.call_args_list[-1]))
+
+    def test_helper_private_stdin_only_and_cleanup_on_refusal(self):
+        app="app.gbamaker.game.g1234567890abcdef"
+        token="gbalink1:10.0.2.17:4567:"+"A"*43+":"+"B"*32
+        class Device:
+            def __init__(self,success): self.calls=[]; self.success=success
+            def run(self,*args,**kw):
+                self.calls.append((args,kw))
+                self.assert_no_secret(args)
+                if "instrument" in args:
+                    if self.success:
+                        return b"INSTRUMENTATION_RESULT: link_lab_status=LINK_HELPER_SET_EXACT\nINSTRUMENTATION_CODE: -1\r\n"
+                    return b"INSTRUMENTATION_RESULT: link_lab_status=LINK_HELPER_REFUSED_OVERWRITE\nINSTRUMENTATION_CODE: 0\n"
+                return b""
+            @staticmethod
+            def assert_no_secret(args):
+                assert all(token not in str(x) for x in args)
+        for result in (True,False):
+            device=Device(result)
+            with patch.object(dual.lab,"step"):
+                if result: dual.set_invitation_text(device,app,token)
+                else:
+                    with self.assertRaisesRegex(dual.lab.Fail,"REFUSED_OVERWRITE"):
+                        dual.set_invitation_text(device,app,token)
+            self.assertEqual(len(device.calls),3)
+            self.assertEqual(device.calls[0][1]["private"],token.encode())
+            self.assertTrue(device.calls[-1][0][-1].endswith("rm -f files/guest-invite"))
+            self.assertNotIn("private",device.calls[1][1])
+        for bad in (None,b"LINK_HELPER_SET_EXACT",b"INSTRUMENTATION_RESULT: link_lab_status=LINK_HELPER_SET_EXACT\n"
+                    b"INSTRUMENTATION_CODE: 0\n"):
+            self.assertFalse(dual.helper_result(bad)[1])
 
     def test_invitation_editor_rejects_other_owner_or_duplicate_fields(self):
         app="app.gbamaker.game.g1234567890abcdef"

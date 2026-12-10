@@ -127,6 +127,45 @@ def editor_state(field,expected):
     return "altered"
 
 
+HELPER="app.gbamaker.linklabui"
+HELPER_INPUT="files/guest-invite"
+HELPER_RESULTS=frozenset({
+    "LINK_HELPER_SET_EXACT","LINK_HELPER_ALREADY_EXACT","LINK_HELPER_BAD_TARGET","LINK_HELPER_BAD_INPUT",
+    "LINK_HELPER_FORM_UNVERIFIED","LINK_HELPER_REFUSED_OVERWRITE","LINK_HELPER_SET_REFUSED",
+    "LINK_HELPER_SET_NOT_VERIFIED","LINK_HELPER_RUNTIME_FAILURE",
+})
+
+
+def helper_result(raw):
+    names=re.findall(rb"(?m)^INSTRUMENTATION_RESULT: link_lab_status=([A-Z_]+)[\r \t]*$",raw or b"")
+    codes=re.findall(rb"(?m)^INSTRUMENTATION_CODE: (-?\d+)[\r \t]*$",raw or b"")
+    if len(names)!=1 or len(codes)!=1:
+        return "helper-status-unavailable",False
+    name=names[0].decode("ascii")
+    if name not in HELPER_RESULTS:
+        return "helper-status-unavailable",False
+    return name, codes[0]==b"-1" and name in ("LINK_HELPER_SET_EXACT","LINK_HELPER_ALREADY_EXACT")
+
+
+def set_invitation_text(device,app,token):
+    if lab.PACKAGE.fullmatch(app) is None:
+        raise lab.Fail("guest: refusing helper for non-fixture target")
+    # launch argv discloses only the non-secret package; invitation bytes go
+    # exclusively to stdin of adb/run-as, into the test helper's private file.
+    stage=f"run-as {HELPER} sh -c 'umask 077; mkdir -p files && cat > {HELPER_INPUT}'"
+    cleanup=f"run-as {HELPER} rm -f {HELPER_INPUT}"
+    try:
+        device.run("shell","-T",stage,private=token.encode("ascii"),seconds=10)
+        raw=device.run("shell","am","instrument","-w","-r","-e","guest",app,
+                       f"{HELPER}/.GuestEditInstrumentation",seconds=20,optional=True)
+        status,ok=helper_result(raw)
+        if not ok:
+            raise lab.Fail("guest accessibility editor helper: "+status)
+        lab.step("PASS dual_invite_edit_helper: exact guest EditText set and re-read by accessibility")
+    finally:
+        device.run("shell","-T",cleanup,seconds=6,optional=True)
+
+
 def enter(device,app,token):
     ime_label="unknown"
     def ime():
@@ -162,8 +201,7 @@ def enter(device,app,token):
         lab.step("PASS dual_invite_focus: app-owned invitation editor has input focus")
         # Observe IME independently of whether text injection is successful.
         ime()
-        # The exact allowed invitation is passed over private stdin only.
-        device.run("shell","sh","-s",private=("input text '"+token+"'\n").encode())
+        set_invitation_text(device,app,token)
         lab.wait("guest: exact invitation and actionable button not verified",checked,20)
         initial=lab.wait("guest: could not confirm the Android IME state",ime,12)
         if initial is True:
@@ -425,6 +463,11 @@ def run(args):
                 apps.append(app)
                 d.run("shell","settings","put","secure","show_ime_with_hard_keyboard","1")
                 d.run("install","--no-streaming",str(apk),seconds=75)
+                if role==1:
+                    helper=args.materials/"ui-helper/linklab-ui.apk"
+                    if not helper.is_file():
+                        raise lab.Fail("missing separately signed disposable UiAutomation helper")
+                    d.run("install","-t","--no-streaming",str(helper),seconds=65)
                 d.run("shell","am","start","-n",component,seconds=25)
             if apps[0]==apps[1]:
                 raise lab.Fail("the two exact role APKs did not produce distinct packages")
@@ -467,6 +510,7 @@ def run(args):
         finally:
             for i,d in enumerate(devices):
                 lab.step(f"Android Link role {i} phases: "+(" > ".join(phases(d)) or "(none)"))
+            devices[1].run("uninstall",HELPER,seconds=8,optional=True)
 
 
 if __name__=="__main__":
