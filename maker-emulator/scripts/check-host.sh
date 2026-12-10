@@ -13,9 +13,9 @@ done
 
 P=player/src/main/java/com/gitsnup/mgbaandroid
 "$JAVA" -m jdk.compiler/com.sun.tools.javac.Main -source 8 -target 8 -d "$OUT" \
-  "$P"/{InputState,GamepadProfile,FramePacer,PadLayout,PadSettings,RumblePulse,MotionSample,SpeedPcm,SlotPreviewStore,CheatCatalog,LibretroCheatCatalog,CheatProviders,MisterEwramSubset,CheatInput,CheatIndex,CheatBatch,ToolbarGeometry,PlayerMenuLayout,BatteryBackup}.java \
+  "$P"/{InputState,GamepadProfile,FramePacer,PadLayout,PadSettings,RumblePulse,MotionSample,SpeedPcm,SlotPreviewStore,CheatCatalog,LibretroCheatCatalog,CheatProviders,CheatInput,CheatIndex,CheatBatch,ToolbarGeometry,PlayerMenuLayout,BatteryBackup}.java \
   player/native/tests/{InputTest,GamepadProfileTest,RumblePulseTest,MotionSampleTest,SlotPreviewStoreTest,ToolbarGeometryTest,PlayerMenuLayoutTest}.java \
-  tests/touch-layout/PadLayoutTest.java tests/app/com/gitsnup/mgbaandroid/{FramePacerTest,SpeedPcmTest,CheatCatalogTest,LibretroCheatCatalogTest,CheatProvidersTest,CheatIndexTest,CheatBatchTest,BatteryBackupTest}.java
+  tests/touch-layout/PadLayoutTest.java tests/app/com/gitsnup/mgbaandroid/{MisterEwramSubset,FramePacerTest,SpeedPcmTest,CheatCatalogTest,LibretroCheatCatalogTest,CheatProvidersTest,CheatIndexTest,CheatBatchTest,BatteryBackupTest}.java
 "$JAVA" -cp "$OUT" InputTest
 for test in GamepadProfileTest FramePacerTest PadLayoutTest RumblePulseTest MotionSampleTest SpeedPcmTest SlotPreviewStoreTest CheatCatalogTest LibretroCheatCatalogTest CheatProvidersTest CheatIndexTest CheatBatchTest ToolbarGeometryTest PlayerMenuLayoutTest BatteryBackupTest; do
   "$JAVA" -cp "$OUT" "com.gitsnup.mgbaandroid.$test"
