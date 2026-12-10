@@ -23,6 +23,7 @@ jobs:
           export JAVA_HOME="${JAVA_HOME_21_X64:?}"
           lab=maker-emulator/experiments/link-bluetooth-classic
           python3 "$lab/topology.py" --self-test
+          python3 "$lab/boot-diagnostic.py" --self-test
           bash "$lab/build.sh" --self-test
           test -c /dev/kvm
           echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' |

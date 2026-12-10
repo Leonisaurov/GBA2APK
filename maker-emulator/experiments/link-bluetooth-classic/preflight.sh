@@ -79,7 +79,16 @@ launch classic-host 5558
 launch classic-guest 5560
 deadline=$((SECONDS+190))
 while ((SECONDS<deadline)); do
-  for pid in "${pids[@]}"; do kill -0 "$pid" 2>/dev/null || { echo 'INCONCLUSIVE: an emulator exited during boot'; exit 1; }; done
+  for i in "${!pids[@]}"; do
+    pid="${pids[i]}"
+    if ! kill -0 "$pid" 2>/dev/null; then
+      role=classic-host; [[ "$i" == 0 ]] || role=classic-guest
+      status=0; wait "$pid" || status=$?
+      printf 'INCONCLUSIVE: %s emulator exited during boot (status %d)\n' "$role" "$status"
+      python3 boot-diagnostic.py "$lab/$role.log"
+      exit 1
+    fi
+  done
   if [[ "$(timeout 4 "$adb" -s emulator-5558 shell getprop sys.boot_completed 2>/dev/null || true)" == 1 &&
         "$(timeout 4 "$adb" -s emulator-5560 shell getprop sys.boot_completed 2>/dev/null || true)" == 1 ]]; then break; fi
   sleep 2
