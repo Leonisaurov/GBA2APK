@@ -57,9 +57,14 @@ public final class DirectLinkTlsHostTest {
         }
         public DirectLinkOwner.Packet poll(){
             if(side==1 && e.release && !e.finishedHold) {
-                if(e.drop) { held.clear(); socket.close(); }
-                else while(!held.isEmpty()) check(put(held.remove()),"TLS writer rejected a released answer");
-                e.finishedHold=true;
+                if(e.drop) {
+                    held.clear();
+                    e.finishedHold=true; // Publish the held-answer decision before EOF can reach the host.
+                    socket.close();
+                } else {
+                    while(!held.isEmpty()) check(put(held.remove()),"TLS writer rejected a released answer");
+                    e.finishedHold=true;
+                }
             }
             return socket.poll();
         }
@@ -104,9 +109,11 @@ public final class DirectLinkTlsHostTest {
                         check(session.status().contains("desconectó"),"expected a socket closure, not timer: "+session.status());
                         check(wire.sent[1][OFFER]==1,"host duplicated a pending cable request");
                     }
-                    check(frameSolo(core,0,pixels)>=0 && stateSave(core)==0,"solo frame/save resumed after socket close");
+                    int frame=frameSolo(core,0,pixels);
+                    check(frame>=0,"solo frame failed after socket close: role="+role+" frame="+frame);
+                    int saved=stateSave(core);
+                    check(saved==0,"solo save failed after socket close: role="+role+" result="+saved);
                     if(role==0)check(cycles(core)>lastCycles,"solo CPU clock must advance after cancellation");
-                    e.finish.await(3,TimeUnit.SECONDS);
                     return role==0?TimeUnit.NANOSECONDS.toMillis(now-firstPark):0;
                 }
                 if(!e.drop){

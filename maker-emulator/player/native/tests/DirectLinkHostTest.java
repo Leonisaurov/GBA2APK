@@ -93,7 +93,10 @@ public final class DirectLinkHostTest {
                 int kind=i==0?DirectLinkOwner.OFFER:DirectLinkOwner.ANSWER;
                 check(wire[i].sends(1,kind)==4 && wire[i].sends(2,kind)==4,"no extra serial transfer");
                 owners[i].stop();
-                check(frameSolo(c[i],0,pixels[i])>=0 && stateSave(c[i])==0,"return to standalone player");
+                int frame=frameSolo(c[i],0,pixels[i]);
+                check(frame>=0,"standalone frame after unlink, role="+i+" result="+frame);
+                int saved=stateSave(c[i]);
+                check(saved==0,"standalone state save after unlink, role="+i+" result="+saved);
             }
         } finally {
             for(int i=0;i<2;i++){owners[i].stop();close(c[i]);}
