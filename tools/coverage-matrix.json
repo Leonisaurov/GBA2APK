@@ -190,6 +190,7 @@
       "id": "graphics-and-text",
       "domain": "Tiles, maps, sprites, OAM, palettes, windows, scroll, decompression and glyph streams",
       "gates": [
+        "detached-display-control-masks",
         "detached-bios-bitunpack",
         "detached-bios-delta-filters",
         "detached-static-bios-delta-filters",
@@ -421,6 +422,9 @@
     },
     "detached-timer-hot-cascade": {
       "node": "tools/tests/detached-timer-hot-cascade.js"
+    },
+    "detached-display-control-masks": {
+      "node": "tools/tests/detached-display-control-masks.js"
     },
     "detached-soundcnt-readback": {
       "node": "tools/tests/detached-soundcnt-readback.js"

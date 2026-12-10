@@ -1395,6 +1395,8 @@ public final class Game {
                 if(off==0x206||off==0x207)return 0;
                 if(off==0x208)return io[off]&1;
                 if(off==0x209)return 0;
+                if(off>=8&&off<=0x53)
+                    return io[off]&255&(displayControlMask(off&~1)>>>((off&1)*8));
                 return off<io.length ? io[off]&255 : 0;
             case 5:return palette[a&1023]&255;case 6:return vram[videoAddr(a)]&255;
             case 7:return oam[a&1023]&255;
@@ -2028,7 +2030,17 @@ public final class Game {
             unsupported("edición DMA durante transferencia temporizada experimental");
         return channel;
     }
+    private static int displayControlMask(int half){
+        switch(half){
+            case 0x08:case 0x0a:return 0xdfff; // BG0/1: no affine overflow bit.
+            case 0x48:case 0x4a:return 0x3f3f; // Window layer/effect enables.
+            case 0x50:return 0x3fff;
+            case 0x52:return 0x1f1f; // Keep full readable coefficients, clamp only for rendering.
+            default:return 0xffff;
+        }
+    }
     private void setIo(int off,int val) {
+        if(off>=8&&off<=0x52)val&=displayControlMask(off);
         if((off>=SIO_DATA0&&off<=SIO_SEND||off==SIO_RCNT)&&writeMultiplayerHalf(off,val))return;
         if(off==0x130||off==6)return;
         if(off==0x132){
