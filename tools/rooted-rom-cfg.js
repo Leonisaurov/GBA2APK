@@ -402,12 +402,14 @@ function analyze(rom,entry,blocks,{derivedWordLoads=false,sparseInventory=false}
                 }
             }else next(fall,key,"sequential",set(registers,dst,value));
             if(cond!==14)next(fall,key,"predicated-fallthrough",registers);
-        }else if(cond<15&&((op&0x0fff0000)===0x028f0000||(op&0x0fff0000)===0x024f0000)
+        }else if(cond<15&&((op&0x0ff00000)===0x02800000||(op&0x0ff00000)===0x02400000)
                   &&(op>>>12&15)!==15){
-            // ARM ADR is ADD/SUB (immediate, S=0) from architectural PC+8.
-            // Keep an independent bypass for a predicated producer.
-            const imm=armImmediate(op),subtract=(op&0x0fff0000)===0x024f0000;
-            next(fall,key,"sequential",set(registers,(op>>>12)&15,p+8+(subtract?-imm:imm)));
+            // Immediate ARM ADD/SUB, S=0, including ADR when Rn is PC.
+            // Numeric address arithmetic must not carry a caller-bound LR token.
+            const rn=(op>>>16)&15,base=rn===15?p+8:registers[rn],
+                imm=armImmediate(op),subtract=(op&0x0ff00000)===0x02400000;
+            const result=base===undefined?undefined:base+(subtract?-imm:imm);
+            next(fall,key,"sequential",set(registers,(op>>>12)&15,result));
             if(cond!==14)next(fall,key,"predicated-fallthrough",registers);
         }else if(cond<15&&(op&0x0ffffff0)===0x01a0f000){
             transfer(key,op&15,registers,false);
