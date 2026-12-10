@@ -263,6 +263,7 @@
         "detached-keypad-selector-lanes",
         "timer-registers",
         "detached-timer-hot-cascade",
+        "detached-timer-control-lanes",
         "detached-vcount-irq-crossings",
         "detached-vcount-write-edge",
         "detached-audio-fifo-dma-modes",
@@ -440,6 +441,9 @@
     },
     "detached-timer-hot-cascade": {
       "node": "tools/tests/detached-timer-hot-cascade.js"
+    },
+    "detached-timer-control-lanes": {
+      "node": "tools/tests/detached-timer-control-lanes.js"
     },
     "detached-display-control-masks": {
       "node": "tools/tests/detached-display-control-masks.js"

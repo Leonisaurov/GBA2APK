@@ -48,7 +48,7 @@ final class HotCascade {
                 for(int i=0;i<4;i++){
                     boolean pulse=false;
                     if((ctl[i]&128)!=0){
-                        if((ctl[i]&4)!=0)pulse=carry;
+                        if(i>0&&(ctl[i]&4)!=0)pulse=carry;
                         else if(++phase[i]==DIV[ctl[i]&3]){phase[i]=0;pulse=true;}
                     }
                     carry=pulse&&counter[i]==65535;
@@ -66,7 +66,7 @@ final class HotCascade {
                 int i=(a-BASE)/4,lane=(a-BASE)%4;
                 if(lane<2){int shift=8*lane;latch[i]=(latch[i]&~(255<<shift))|(v<<shift);}
                 if(lane==2){
-                    int next=v&(i==0?0xc3:0xc7);
+                    int next=v&0xc7;
                     if((ctl[i]&128)==0&&(next&128)!=0){counter[i]=latch[i];phase[i]=0;}
                     ctl[i]=next;
                 }

@@ -1372,6 +1372,8 @@ public final class Game {
                     // even after the channel stops.
                     int t=(off-0x100)>>2;return (timers[t]>>>((off&1)*8))&255;
                 }
+                if(off>=0x102&&off<=0x10f&&(off&2)!=0)
+                    return (off&1)==0?io[off]&0xc7:0;
                 if(sioMultiplayer!=null&&sioMultiplayer.enabled()&&off>=SIO_DATA0&&off<SIO_SEND+2){
                     int v=readMultiplayerHalf(off&~1);
                     return (v>>>((off&1)*8))&255;
@@ -2070,8 +2072,9 @@ public final class Game {
         if(off==0x300)val=(val&0xff00)|1; // POSTFLG low lane only; HALTCNT is not modeled here.
         if(off>=0x102&&off<=0x10e&&(off&3)==2){
             int i=(off-0x102)/4,old=raw16(io,off);
-            // Timer zero cannot select cascade; unused bits read zero.
-            val&=i==0?0xc3:0xc7;
+            // The count-up selector reads back on all channels in the
+            // reference core. Timer0 has no predecessor; timing ignores bit 2.
+            val&=0xc7;
             if((old&128)==0&&(val&128)!=0){timers[i]=raw16(io,off-2);timerTicks[i]=0;}
             put16(io,off,val);return;
         }
