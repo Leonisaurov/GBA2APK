@@ -32,12 +32,12 @@ public final class CheatBatchTest {
         r=CheatBatch.importSelected(Arrays.asList(first,last),Arrays.asList(3,8),
             Collections.emptySet(),(slot,e)->e==last?-2:0);
         ok(r.interrupted&&r.added.size()==1&&r.added.get(0).entry==first);
-        CheatCatalog.Entry a=new CheatCatalog.Entry("Mismo efecto",0,"82000000 0001","Fuente A · Edición española"),
-            b=new CheatCatalog.Entry("Mismo efecto",0,"82000000 0002","Fuente B · Edición española"),
-            repeated=new CheatCatalog.Entry("Otro nombre",0,a.codes,"Fuente B · Edición española");
+        CheatCatalog.Entry a=new CheatCatalog.Entry("Mismo efecto",0,"82000000 0001","Fuente Alfa · Edición española"),
+            b=new CheatCatalog.Entry("Mismo efecto",0,"82000000 0002","Fuente Beta · Edición española"),
+            repeated=new CheatCatalog.Entry("Otro nombre",0,a.codes,"Fuente Beta · Edición española");
         CheatBatch.Selection variants=new CheatBatch.Selection();
         ok(variants.set(a,true)&&variants.set(b,true)&&variants.set(repeated,true)&&variants.size()==2);
-        ok(CheatBatch.matches(a,"fuente a",0)&&!CheatBatch.matches(b,"fuente a",0));
+        ok(CheatBatch.matches(a,"fuente alfa",0)&&!CheatBatch.matches(b,"fuente alfa",0));
         ok(variants.selected().get(1)==b);
         System.out.println("PASS filtro de trucos, selección persistente, deduplicación, ranuras, rechazo y parada durante Link");
     }
