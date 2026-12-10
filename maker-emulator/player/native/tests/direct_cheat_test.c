@@ -10,6 +10,22 @@ int main(void) {
     assert(d && !error);
     direct_frame(d,0,pixels);
     writew(d,0);
+    // Catalogue entries: validating/saving must not activate either write.
+    d->core->busWrite8(d->core,0x020375d4,11);
+    d->core->busWrite16(d->core,0x0203a04e,22);
+    assert(!direct_cheat_set(d,3,0,"320375D4 0000",false));
+    assert(!direct_cheat_set(d,4,0,"8203A04E 0258",false));
+    direct_frame(d,0,pixels);
+    assert(d->core->busRead8(d->core,0x020375d4)==11);
+    assert(d->core->busRead16(d->core,0x0203a04e)==22);
+    assert(!direct_cheat_set(d,3,0,"320375D4 0000",true));
+    assert(!direct_cheat_set(d,4,0,"8203A04E 0258",true));
+    direct_frame(d,0,pixels);
+    assert(d->core->busRead8(d->core,0x020375d4)==0);
+    assert(d->core->busRead16(d->core,0x0203a04e)==600);
+    assert(!direct_cheat_set(d,3,0,NULL,false));
+    assert(!direct_cheat_set(d,4,0,NULL,false));
+
     assert(!direct_cheat_set(d,0,5,"0203F000:CAFE",false));
     direct_frame(d,0,pixels);assert(readw(d)==0);
     assert(!direct_cheat_set(d,0,5,"0203F000:CAFE",true));

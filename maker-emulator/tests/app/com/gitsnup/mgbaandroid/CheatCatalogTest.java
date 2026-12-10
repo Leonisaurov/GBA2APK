@@ -1,0 +1,35 @@
+package com.gitsnup.mgbaandroid;
+import java.io.*;
+import java.nio.charset.StandardCharsets;
+import java.util.*;
+public final class CheatCatalogTest {
+    private static void require(boolean yes){if(!yes)throw new AssertionError();}
+    private static List<CheatCatalog.Entry> read(String f,int format)throws IOException{
+        return CheatCatalog.read(new ByteArrayInputStream(f.getBytes(StandardCharsets.UTF_8)),format);
+    }
+    public static void main(String[] args)throws IOException{
+        final long size=16777216;
+        String us=CheatCatalog.identify("BPEE",0,size,CheatCatalog.US);
+        String es=CheatCatalog.identify("BPES",0,size,CheatCatalog.ES);
+        require(CheatCatalog.suggested(us).size()==2);
+        require(es.contains("España")&&CheatCatalog.suggested(es).isEmpty());
+        for(String wrong : new String[]{
+            CheatCatalog.identify("BPES",0,size,CheatCatalog.US), CheatCatalog.identify("BPEE",1,size,CheatCatalog.US),
+            CheatCatalog.identify("BPEE",0,size+1,CheatCatalog.US), CheatCatalog.identify("BPEE",0,size,"00"+CheatCatalog.US)})
+            require(CheatCatalog.suggested(wrong).isEmpty());
+        String text="\ufeffcheats = 2\r\ncheat0_desc = \"Encuentros\"\r\ncheat0_code = \"3203F000+0000+8203F002+1234\"\ncheat0_enable = true\n"
+            +"cheat1_desc = \"Ejemplo 2\"\ncheat1_code = \"8203F004 5678\"\n";
+        List<CheatCatalog.Entry> parsed=read(text,0);
+        require(parsed.size()==2 && parsed.get(0).codes.equals("3203F000 0000\n8203F002 1234"));
+        require(read(text,3).isEmpty()); // no mislabeling CodeBreaker as Action Replay
+        require(read(text+"cheat0_code = \"8203F000 0001\"\n",0).size()==1);
+        require(read("cheat0_desc = \"Prueba\"\ncheat0_code = \"0203f000:12+0203f001:34\"",5).get(0).codes.equals("0203F000:12\n0203F001:34"));
+        require(read("cheat0_desc = \"Ejemplo\"\ncheat0_code = \"3203F000+0000+basura\"",0).isEmpty());
+        require(read("cheat0_desc = \"Ejemplo\"\ncheat0_code = \"3203F000+0000\"\ncheat0_desc = \"duplicado\"",0).isEmpty());
+        try{CheatCatalog.read(new ByteArrayInputStream(new byte[CheatCatalog.MAX_BYTES+1]),0);throw new AssertionError("cap");}
+        catch(IOException ok){}
+        try{CheatCatalog.read(new ByteArrayInputStream(new byte[]{(byte)0xff}),0);throw new AssertionError("utf8");}
+        catch(IOException ok){}
+        System.out.println("PASS cheat catalog exact identity, isolated Spain revision, .cht formats, duplicate records, wrong formats, import bounds");
+    }
+}

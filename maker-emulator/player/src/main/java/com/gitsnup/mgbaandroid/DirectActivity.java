@@ -4,6 +4,8 @@ import android.app.Activity;
 import android.app.AlertDialog;
 import android.widget.*;
 import android.content.SharedPreferences;
+import android.content.Intent;
+import android.net.Uri;
 import android.text.InputFilter;
 import java.security.MessageDigest;
 import android.graphics.*;
@@ -155,7 +157,8 @@ public final class DirectActivity extends Activity implements InputManager.Input
                 slots=new SlotPreviewStore(getFilesDir(),romFingerprint);
                 for(byte b:romFingerprint)key.append(Character.forDigit((b>>4)&15,16)).append(Character.forDigit(b&15,16));
                 final SharedPreferences prefs=getSharedPreferences(key.toString(),MODE_PRIVATE);
-                runOnUiThread(()->cheatPrefs=prefs);
+                final String identity=CheatCatalog.identify(cart,key.substring("cheats-".length()));
+                runOnUiThread(()->{cheatPrefs=prefs;cheatIdentity=identity;});
                 if(active && !closed){
                     queue.removeCallbacks(tick);
                     pacer.reset(SystemClock.uptimeMillis(),activeSpeed);
@@ -250,16 +253,101 @@ public final class DirectActivity extends Activity implements InputManager.Input
     private static final String[] CHEAT_FORMATS={"CodeBreaker","GameShark v1/v2","GameShark v1/v2 (raw)",
         "Action Replay v3","Action Replay v3 (raw)","VBA (dirección:valor)"};
     private SharedPreferences cheatPrefs;
+    private String cheatIdentity="";
+    private static final int PICK_CHEATS=7235;
     private final boolean[] cheatEnabled=new boolean[16];
     private void showCheats(){
         if(cheatPrefs==null){cheatMessage("Todavía se está abriendo el juego");return;}
-        final String[] labels=new String[16];
-        for(int i=0;i<labels.length;i++){
+        final String[] labels=new String[18];
+        labels[0]="Sugerencias para este juego";
+        labels[1]="Importar lista RetroArch (.cht)";
+        for(int i=0;i<cheatEnabled.length;i++){
             String name=cheatPrefs.getString("name"+i,"");
-            labels[i]=name.isEmpty()?"Nuevo grupo "+(i+1):(cheatEnabled[i]?"✓ ":"○ ")+name;
+            labels[i+2]=name.isEmpty()?"Nuevo grupo "+(i+1):(cheatEnabled[i]?"✓ ":"○ ")+name;
         }
         new AlertDialog.Builder(this).setTitle("Trucos locales")
-            .setItems(labels,(dialog,slot)->chooseCheat(slot)).setNegativeButton("Volver",null).show();
+            .setItems(labels,(dialog,slot)->{
+                if(slot==0)browseSuggestedCheats();
+                else if(slot==1)beginCheatImport();
+                else chooseCheat(slot-2);
+            }).setNegativeButton("Volver",null).show();
+    }
+    private void browseSuggestedCheats(){
+        java.util.List<CheatCatalog.Entry> entries=CheatCatalog.suggested(cheatIdentity);
+        if(entries.isEmpty()){
+            new AlertDialog.Builder(this).setTitle(cheatIdentity)
+                .setMessage("No hay trucos verificados para esta edición. Puedes importar una lista .cht que coincida con tu ROM. No mezcles regiones ni revisiones.")
+                .setPositiveButton("Importar .cht",(dialog,w)->beginCheatImport())
+                .setNeutralButton(cheatIdentity.contains("España")?"Ver fuente":null,(dialog,w)->{
+                    try{startActivity(new Intent(Intent.ACTION_VIEW,Uri.parse("https://gamehacking.org/game/5623")));}
+                    catch(android.content.ActivityNotFoundException e){cheatMessage("No encontré un navegador");}
+                }).setNegativeButton("Volver",null).show();
+            return;
+        }
+        showCheatChoices(entries,"Trucos sugeridos · "+cheatIdentity,true);
+    }
+    private void beginCheatImport(){
+        new AlertDialog.Builder(this).setTitle("Formato de tu lista .cht")
+            .setItems(CHEAT_FORMATS,(dialog,format)->{
+                Intent pick=new Intent(Intent.ACTION_OPEN_DOCUMENT).addCategory(Intent.CATEGORY_OPENABLE).setType("*/*");
+                try{startActivityForResult(pick,PICK_CHEATS+format);}
+                catch(android.content.ActivityNotFoundException e){cheatMessage("No encontré un selector de archivos");}
+            }).setNegativeButton("Volver",null).show();
+    }
+    @Override protected void onActivityResult(int request,int result,Intent data){
+        super.onActivityResult(request,result,data);
+        if(request<PICK_CHEATS||request>=PICK_CHEATS+CHEAT_FORMATS.length||result!=RESULT_OK||data==null||data.getData()==null)return;
+        final Uri uri=data.getData();final int format=request-PICK_CHEATS;
+        new AlertDialog.Builder(this).setTitle("¿La lista es para esta edición?")
+            .setMessage("El archivo .cht no acredita la región ni la revisión. Comprueba que es para la ROM instalada. Ningún código se activará al importarlo.")
+            .setPositiveButton("Mostrar lista",(d,w)->readCheatList(uri,format)).setNegativeButton("Cancelar",null).show();
+    }
+    private void readCheatList(Uri uri,int format){
+        new Thread(()->{
+            try(InputStream in=getContentResolver().openInputStream(uri)){
+                java.util.List<CheatCatalog.Entry> entries=CheatCatalog.read(in,format);
+                runOnUiThread(()->{
+                    if(isFinishing()||isDestroyed())return;
+                    if(entries.isEmpty())cheatMessage("No encontré códigos en ese formato");
+                    else showCheatChoices(entries,"Trucos del archivo",false);
+                });
+            }catch(IOException|SecurityException ex){
+                runOnUiThread(()->{if(!isFinishing()&&!isDestroyed())cheatMessage("No pude leer la lista .cht");});
+            }
+        },"LocalCheatImport").start();
+    }
+    private void showCheatChoices(java.util.List<CheatCatalog.Entry> entries,String title,boolean sourced){
+        String[] names=new String[entries.size()+(sourced?1:0)];
+        for(int i=0;i<entries.size();i++)names[i]=entries.get(i).name;
+        if(sourced)names[entries.size()]="Fuente y licencia";
+        new AlertDialog.Builder(this).setTitle(title).setItems(names,(d,which)->{
+            if(which==entries.size()){
+                new AlertDialog.Builder(this).setTitle("Fuente y licencia")
+                    .setMessage("Libretro Database · CC BY-SA 4.0. Selección de dos entradas, descripciones adaptadas.\n"
+                       +CheatCatalog.SOURCE+"\nhttps://creativecommons.org/licenses/by-sa/4.0/")
+                    .setPositiveButton("Cerrar",null).show();
+            }else saveSuggestedCheat(entries.get(which));
+        }).setNegativeButton("Volver",null).show();
+    }
+    private void saveSuggestedCheat(CheatCatalog.Entry entry){
+        if(cheatPrefs==null){cheatMessage("Todavía se está abriendo el juego");return;}
+        int free=-1;
+        for(int i=0;i<cheatEnabled.length;i++){
+            String name=cheatPrefs.getString("name"+i,"");
+            if(name.isEmpty()&&free<0)free=i;
+            if(cheatPrefs.getInt("format"+i,-1)==entry.format&&entry.codes.equals(cheatPrefs.getString("code"+i,""))){
+                cheatMessage("Ese truco ya está guardado");return;
+            }
+        }
+        if(free<0){cheatMessage("No quedan grupos vacíos");return;}
+        final int slot=free;
+        // Run the existing native checker with activation off before persisting.
+        applyCheat(slot,entry.format,entry.codes,false,()->{
+            cheatPrefs.edit().putString("name"+slot,entry.name).putInt("format"+slot,entry.format)
+                .putString("code"+slot,entry.codes).apply();
+            cheatMessage("Truco guardado y apagado");
+            showCheats();
+        });
     }
     private void chooseCheat(int slot){
         final String name=cheatPrefs.getString("name"+slot,"");
