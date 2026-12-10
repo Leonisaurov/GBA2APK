@@ -92,3 +92,19 @@ both async-specific markers and per-peer elapsed microseconds; plain scripted
 RFCOMM or a manual synchronous acceptance cannot satisfy these gates.
 The explicit rejection run remains first. The exact Android transcript is
 also exercised over fragmented host loopback with both TLS versions.
+
+## Native cable holdout (opt-in, host only)
+
+Set `MAKER_CLASSIC_ASYNC_NATIVE=1` when running
+`maker-emulator/player/native/tests/check-direct-link-jni.sh` with the
+normal pinned mGBA host library, JNI headers and ARM LLVM settings. The
+same test suite also runs the unchanged production Wi‑Fi/TLS control.
+The added case substitutes the asynchronous Classic channel under two
+real, independently paced `DirectLinkOwner` instances and their JNI
+mGBA cores. It uses two separately assembled synthetic cartridge roles
+and fragmented loopback byte streams. For TLS 1.2 and 1.3 it checks two
+cable epochs, exact guest counts and private save bytes, plus a mid-answer
+cut: virtual clocks remain parked pending the answer, no reply is invented,
+and solo frames/local state become available again. This is a native
+cable execution test with the same Classic channel, not a Bluetooth
+radio or Android Player test; the Android lab above is separate evidence.

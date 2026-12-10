@@ -35,3 +35,18 @@ if ! timeout 45 "${JAVA:-java}" -ea -cp "$work" com.gitsnup.mgbaandroid.DirectLi
     tail -100 "$work/tls-result" >&2; exit 1
 fi
 grep '^PASS ' "$work/tls-result"
+
+
+if [[ "${MAKER_CLASSIC_ASYNC_NATIVE:-0}" == 1 ]]; then
+    classic=../../../experiments/link-bluetooth-classic/tls-link
+    stream=../../../experiments/link-serial-only/stream-tls
+    "${JAVAC:-javac}" --release 8 -cp "$work" -d "$work" "$stream"/StreamTlsLab{,Test}.java \
+        "$classic"/ClassicAsyncChannel.java "$classic"/ClassicAsyncNativeHostTest.java
+    for role in 0 1; do
+        for mode in TLSv1.2 TLSv1.3; do
+            for variant in delay drop; do cp "$work/role$role.gba" "$work/classic-$mode-$variant-$role.gba"; done
+        done
+    done
+    timeout 70 "${JAVA:-java}" -ea -cp "$work" com.gitsnup.mgbaandroid.ClassicAsyncNativeHostTest \
+        "$work/link.so" "$work/key.p12" "$work"
+fi

@@ -144,20 +144,29 @@ public final class DirectLinkTlsHostTest {
             close(core);
         }
     }
+    static long runChannels(String left,String right,boolean drop,DirectLinkOwner.Channel host,
+            DirectLinkOwner.Channel guest,ExecutorService threads) throws Exception {
+        Experiment e=new Experiment(drop);
+        Future<Long> a=threads.submit(()->player(left,0,new Wire(host,0,e),e));
+        Future<Long> b=threads.submit(()->player(right,1,new Wire(guest,1,e),e));
+        try {
+            long ms=a.get(15,TimeUnit.SECONDS);
+            b.get(15,TimeUnit.SECONDS);
+            check(ms>=TimeUnit.NANOSECONDS.toMillis(PAUSE_NS),"did not observe a real wall-clock pause");
+            return ms;
+        } finally {
+            a.cancel(true);b.cancel(true);
+        }
+    }
     private static void scenario(KeyManagerFactory km,X509Certificate cert,String left,String right,boolean drop) throws Exception {
         InetAddress loopback=InetAddress.getByAddress(new byte[]{127,0,0,1});
         ExecutorService threads=Executors.newFixedThreadPool(3,r->{Thread t=new Thread(r,"DirectLinkTlsTest");t.setDaemon(true);return t;});
-        Experiment e=new Experiment(drop);
         try(DirectLanTls.Host h=new DirectLanTls.Host(loopback,km.getKeyManagers(),cert,true)){
             Future<DirectLanTls.AuthorizedStream> accepted=threads.submit(()->h.acceptChannel(()->true));
             // Real pin and invitation-token checks in production source.
             try(DirectLanWire guest=new DirectLanWire(DirectLanTls.joinChannel(DirectLanTls.parse(h.invite.encode(),true)));
                 DirectLanWire host=new DirectLanWire(accepted.get(8,TimeUnit.SECONDS))){
-                Future<Long> a=threads.submit(()->player(left,0,new Wire(new DirectLanChannel(host),0,e),e));
-                Future<Long> b=threads.submit(()->player(right,1,new Wire(new DirectLanChannel(guest),1,e),e));
-                long ms=a.get(15,TimeUnit.SECONDS);
-                b.get(15,TimeUnit.SECONDS);
-                check(ms>=TimeUnit.NANOSECONDS.toMillis(PAUSE_NS),"did not observe a real wall-clock pause");
+                long ms=runChannels(left,right,drop,new DirectLanChannel(host),new DirectLanChannel(guest),threads);
                 System.out.println(drop
                     ?"PASS TLS+JNI disconnect: host waited "+ms+" ms without virtual advance, no false transfer, local state file writable"
                     :"PASS TLS+JNI: two independently paced stock players re-entered Link, eight transfers per guest; host parked for at least "+ms+" ms");
