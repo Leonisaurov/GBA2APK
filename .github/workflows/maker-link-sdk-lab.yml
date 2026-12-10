@@ -98,7 +98,36 @@ jobs:
               if [[ "$LINK_TOPOLOGY" == two-android-wifi-reversed-unlink ]]; then export MAKER_LINK_DUAL_REVERSED_UNLINK=1; fi
               if [[ "$LINK_TOPOLOGY" == two-android-wifi-opt-in-lifecycle ]]; then export MAKER_LINK_DUAL_LIFECYCLE=1; fi
               bash "$scripts/prepare-sdk-link-kvm.sh" "$lab/materials"
-              if [[ "$LINK_TOPOLOGY" == two-android-wifi-presence ]]; then export MAKER_LINK_DUAL_PRESENCE=1; fi
+              if [[ "$LINK_TOPOLOGY" == two-android-wifi-presence ]]; then
+                status=0
+                MAKER_LINK_DUAL_PRESENCE=1 bash "$scripts/run-sdk-link-dual-kvm.sh" "$lab/materials" || status=$?
+                if [[ "$status" == 79 ]]; then
+                  # Same SDK/image/runner, independently built and freshly booted,
+                  # no uploaded logs and no automatic retry of the candidate.
+                  pinned=ece8694c0f378caab02900a32267ee16a3529cb6
+                  control="$lab/base-control"
+                  if ! git cat-file -e "$pinned^{commit}"; then
+                    git -c protocol.version=2 fetch --no-tags --depth=1 origin "$pinned"
+                  fi
+                  test "$(git rev-parse "$pinned^{commit}")" = "$pinned"
+                  git worktree add --detach "$control" "$pinned"
+                  cleanup_control() {
+                    git worktree remove --force "$control" >/dev/null 2>&1 || true
+                    rm -rf -- "$lab"
+                  }
+                  trap cleanup_control EXIT
+                  echo "INFO candidate stopped before Link; starting pinned .026 control without presence"
+                  bash "$control/$scripts/prepare-sdk-link-kvm.sh" "$lab/base-materials"
+                  control_status=0
+                  MAKER_LINK_DUAL_PRELINK_CONTROL=1 bash "$scripts/run-sdk-link-dual-kvm.sh" "$lab/base-materials" || control_status=$?
+                  case "$control_status" in
+                    0) echo 'CONTROL_PASSED_PRELINK: candidate-only observed block; not proof of a product regression' ;;
+                    79) echo 'CONTROL_FAILED_PRELINK: both builds blocked before Link; compare exact safe window/event markers' ;;
+                    *) echo "CONTROL_INDETERMINATE: exit $control_status before equivalent consent evidence" ;;
+                  esac
+                fi
+                exit "$status"
+              fi
               bash "$scripts/run-sdk-link-dual-kvm.sh" "$lab/materials"
               ;;
             android-keystore-probe|android-keystore-probe-api28)

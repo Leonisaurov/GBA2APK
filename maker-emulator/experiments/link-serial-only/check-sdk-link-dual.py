@@ -355,6 +355,47 @@ class Dual(unittest.TestCase):
         self.assertIsNone(presence.list_item(real+[copy],app,"Buscar personas"))
         self.assertFalse(dual.exact_idle_link(real+[copy],app))
 
+    def test_app_error_diagnostic_filters_nonplayer_and_private_content(self):
+        app="app.gbamaker.game.g1234567890abcdef"
+        def wm(name):
+            return f"  mCurrentFocus=Window{{aabb u0 {name}}}\n".encode()
+        self.assertEqual(dual.app_error_window(wm("Application Not Responding: "+app),app),
+                         ("anr","player-package"))
+        self.assertEqual(dual.app_error_window(wm("Application Error: "+app+"/.DirectActivity"),app),
+                         ("error","player-activity"))
+        self.assertEqual(dual.app_error_window(wm("Application Error: "+app+".other"),app),
+                         ("error","other-package"))
+        self.assertEqual(dual.app_error_window(wm("Application Error: private title"),app),
+                         ("error","unverified"))
+        self.assertEqual(dual.app_error_window(wm("Application Error: private title")+wm(app+"/.DirectActivity"),app),
+                         ("unknown","unverified"))
+        raw=(f"I/am_anr  ( 1720): [0,889,{app},0,private exception]\n"
+             f"I/am_crash( 1720): [0,889,{app}.other,0,private exception]\n"
+             f"I/am_crash( 1720): [0,889,{app}:other,0,private exception]\n"
+             f"I/am_crash( 1720): [0,889,other.pack,0,cause {app}]\n").encode()
+        self.assertEqual(dual.direct_player_error_events(raw,app),{"am_anr"})
+        class Device:
+            def run(self,*args,**kwargs):
+                return wm("Application Not Responding: other.pack") if "dumpsys" in args else raw
+        self.assertEqual(dual.diagnose_app_error(Device(),app),"window=anr subject=other-package player-event=am_anr")
+
+    def test_prelink_control_guard_refuses_post_consent_or_non_player_failure(self):
+        app="app.gbamaker.game.g1234567890abcdef"
+        with patch.object(dual,"verify_opt_in",side_effect=dual.lab.Fail("specific gate failed")), \
+             patch.object(dual,"diagnose_app_error",return_value="safe diagnostic"), patch.object(dual.lab,"step"):
+            for ev in ((),("CORE_OPEN",),(dual.BLUE,"LAN_CONSENT_GRANTED"),(dual.BLUE,"HOST_BOUND")):
+                with patch.object(dual,"events",return_value=ev):
+                    try:dual.verify_prelink(None,app,0,True)
+                    except dual.PreLinkFailure:self.fail("control triggered by unrelated or post-consent issue")
+                    except dual.lab.Fail:pass
+                    else:self.fail("original failure swallowed")
+            with patch.object(dual,"events",return_value=("CORE_OPEN",dual.BLUE)):
+                with self.assertRaises(dual.PreLinkFailure):dual.verify_prelink(None,app,0,True)
+                try:dual.verify_prelink(None,app,0,False)
+                except dual.PreLinkFailure:self.fail("control enabled outside isolated topology")
+                except dual.lab.Fail:pass
+                else:self.fail("original failure swallowed")
+
     def test_task_refocus_requires_existing_exact_player_and_known_different_top(self):
         app="app.gbamaker.game.g1234567890abcdef"
         actual=(f"  * Hist #0: ActivityRecord{{11 u0 {app}/.DirectActivity t9}}\n").encode()

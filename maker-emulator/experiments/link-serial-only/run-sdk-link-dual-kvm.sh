@@ -7,8 +7,9 @@ cd "$(dirname "$0")"
 presence="${MAKER_LINK_DUAL_PRESENCE:-0}"
 lifecycle="${MAKER_LINK_DUAL_LIFECYCLE:-0}"
 reversed="${MAKER_LINK_DUAL_REVERSED_UNLINK:-0}"
-case "$presence$lifecycle$reversed" in
-    000|001|010|100) ;;
+control="${MAKER_LINK_DUAL_PRELINK_CONTROL:-0}"
+case "$presence$lifecycle$reversed$control" in
+    0000|0001|0010|0100|1000) ;;
     *) echo 'Select at most one explicit dual Link lab mode using 0 or 1' >&2; exit 64 ;;
 esac
 : "${ANDROID_SDK_ROOT:?}"
@@ -106,6 +107,11 @@ if [[ $reversed == 1 ]]; then
     echo 'INFO reversed host/guest AVD assignments; checking real menu disconnect after two rounds'
 fi
 max_seconds=570
+if [[ $control == 1 ]]; then
+    more+=(--verify-prelink-control)
+    max_seconds=425
+    echo 'INFO prelink control: same fixture and runner, base Maker 0.1.26 without presence'
+fi
 if [[ $presence == 1 ]]; then
     more+=(--verify-presence)
     max_seconds=750

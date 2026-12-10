@@ -234,14 +234,17 @@ def enter(device,app,token,prior=None):
         raise
 
 
-def focus_kind(raw,app):
+def focused_name(raw):
     # WindowManager can include inactive displays with null focus. Only
     # one exact non-null window identity may authorize system-UI dismissal.
     windows=set(re.findall(rb"(?m)^[ \t]*mCurrentFocus=Window\{[^\r\n{}]*? u\d+ ([^\r\n{}]+)\}[ \t]*\r?$",
                            raw or b""))
-    if len(windows)!=1:
-        return "unknown"
-    name=windows.pop().decode("ascii",errors="replace")
+    return windows.pop().decode("ascii",errors="replace") if len(windows)==1 else None
+
+
+def focus_kind(raw,app):
+    name=focused_name(raw)
+    if name is None:return "unknown"
     if name=="ImmersiveModeConfirmation":
         return "immersive-confirmation"
     if name in (app+"/com.gitsnup.mgbaandroid.DirectActivity",app+"/.DirectActivity"):
@@ -271,6 +274,43 @@ def active_focus(device,app):
         if state!="unknown":
             return state
     return "unknown"
+
+
+def app_error_window(raw,app):
+    name=focused_name(raw) or ""
+    for prefix,kind in (("Application Not Responding:","anr"),("Application Error:","error")):
+        if name.startswith(prefix):
+            owner=name[len(prefix):].strip()
+            if owner==app:return kind,"player-package"
+            if owner.startswith(app+"/") and owner.split("/",1)[1] in (
+                    ".DirectActivity","com.gitsnup.mgbaandroid.DirectActivity"):
+                return kind,"player-activity"
+            if re.fullmatch(r"[A-Za-z_][\w]*(?:\.[A-Za-z_][\w]*)+(?::[\w]+)?",owner,re.ASCII):
+                return kind,"other-package"
+            return kind,"unverified"
+    return "unknown","unverified"
+
+
+def direct_player_error_events(raw,app):
+    # Android events: [user,pid,process,...]. Only classify the exact Player
+    # process (not prefix), never print event payloads/messages or other apps.
+    pattern=rb"(?m)^[ \t]*(?:[VDIWEF]/)?(am_anr|am_crash)[ \t]*(?:\( *\d+\))?[ \t]*:[ \t]*\[([0-9]+),([1-9][0-9]*),([^,\r\n]+),"
+    expected=app.encode("ascii")
+    return {m[1].decode("ascii") for m in re.finditer(pattern,raw or b"") if m[4]==expected}
+
+
+def diagnose_app_error(device,app):
+    window=("unknown","unverified")
+    for section in (("windows",),("displays",),()):
+        raw=device.run("shell","dumpsys","window",*section,seconds=4,optional=True)
+        window=app_error_window(raw,app)
+        if window[0]!="unknown":break
+    logs=device.run("shell","logcat","-b","events","-d","-v","brief","-s","am_anr:I","am_crash:I",
+                    seconds=6,optional=True)
+    signs=direct_player_error_events(logs,app)
+    result="player-event="+("+".join(sorted(signs)) if signs else "none")
+    if logs is None:result="player-event=unavailable"
+    return f"window={window[0]} subject={window[1]} {result}"
 
 
 def resumed_game(raw,app):
@@ -349,11 +389,15 @@ def open_android_link_menu(device,app,role,seconds=90):
     dismissed=False
     toolbar_taps=0
     details=("unknown","empty")
+    error_observed=False
     def probe():
-        nonlocal dismissed,toolbar_taps,details,recovered,keyguard_dismissed
+        nonlocal dismissed,toolbar_taps,details,recovered,keyguard_dismissed,error_observed
         nodes=device.dump()
         focus=active_focus(device,app)
         details=(focus,ui_owner(nodes,app))
+        if focus=="app-error" and not error_observed:
+            error_observed=True
+            lab.step(f"INFO first app-error role {role}: "+diagnose_app_error(device,app))
         if focus=="system-window" and not keyguard_dismissed and exact_keyguard(device):
             device.run("shell","input","keyevent","224")  # Wakeup; never a coordinate tap.
             device.run("shell","wm","dismiss-keyguard",optional=True)
@@ -400,6 +444,8 @@ def open_android_link_menu(device,app,role,seconds=90):
     except lab.Fail:
         lab.step(f"INFO dual_menu role {role}: focus={details[0]} ui={details[1]} "
                  f"toolbar-taps={toolbar_taps} fullscreen-confirmed={dismissed} refocused={recovered}")
+        if details[0]=="app-error":
+            lab.step(f"INFO app-error role {role}: "+diagnose_app_error(device,app))
         raise
 
 
@@ -757,6 +803,24 @@ def verify_disconnect(pool,devices,apps):
     lab.step("PASS dual_unlink: real guest disconnect; host resumed solo and both can start fresh invitations")
 
 
+class PreLinkFailure(lab.Fail):
+    pass
+
+
+def verify_prelink(device,app,role,gate):
+    try:
+        verify_opt_in(device,app,role)
+    except lab.Fail as exc:
+        seen=events(device)
+        # The conditional control only applies to a disposable Player that
+        # drew the fixture before failing to open or consent to Link.
+        if gate and BLUE in seen and "LAN_CONSENT_GRANTED" not in seen and not any(
+                event in seen for event in LINK_TRAFFIC):
+            lab.step(f"INFO prelink failure role {role}: "+diagnose_app_error(device,app))
+            raise PreLinkFailure(str(exc)) from None
+        raise
+
+
 def run(args):
     if args.host_serial==args.guest_serial:
         raise lab.Fail("two different disposable AVDs are required")
@@ -800,7 +864,10 @@ def run(args):
                 blue=wait_both(pool,devices,
                                lambda d:external_frame(d,devices.index(d),apps[devices.index(d)],"blue"))
                 for role,(d,app) in enumerate(zip(devices,apps)):
-                    verify_opt_in(d,app,role)
+                    verify_prelink(d,app,role,args.verify_presence or args.verify_prelink_control)
+                if args.verify_prelink_control:
+                    lab.step("PASS prelink control: both clean AVDs reached actual default-off consent, activated and returned solo")
+                    return
                 if args.verify_presence:
                     lab.presence.run(sys.modules[__name__],devices,apps)
                     return
@@ -859,9 +926,14 @@ if __name__=="__main__":
         p.add_argument("--"+name,required=True,type=Path)
     p.add_argument("--verify-disconnect",action="store_true")
     p.add_argument("--verify-lifecycle",action="store_true")
-    p.add_argument("--verify-presence",action="store_true")
+    mode=p.add_mutually_exclusive_group()
+    mode.add_argument("--verify-presence",action="store_true")
+    mode.add_argument("--verify-prelink-control",action="store_true")
     try:
         run(p.parse_args())
+    except PreLinkFailure as exc:
+        print("FAIL prelink: "+str(exc),file=sys.stderr)
+        sys.exit(79)
     except (lab.Fail,OSError,ValueError,zipfile.BadZipFile,subprocess.TimeoutExpired) as exc:
         print("FAIL "+(str(exc) if isinstance(exc,lab.Fail) else "local dual fixture/ADB preflight error"),
               file=sys.stderr)
