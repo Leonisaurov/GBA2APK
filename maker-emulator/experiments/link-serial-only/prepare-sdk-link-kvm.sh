@@ -45,10 +45,6 @@ line=s.index("\n")
 manifest.write_text(s[:line]+"\n"+"\n".join(lines)+s[line:])
 PY
 echo 'PASS build isolation: only disposable tracked source copy has Link and LAN permissions enabled'
-export NATIVE_OUT="$scratch/native" MGBA_BUILD_BASE="$scratch/native" PLAYER_LIBRARIES="$scratch/player-libs"
-bash "$q/scripts/build-native.sh" x86_64 >"$scratch/native.log" 2>&1 || { tail -30 "$scratch/native.log"; exit 1; }
-bash "$q/scripts/build-direct-native.sh" x86_64
-bash "$q/scripts/prepare-release-tools.sh" "$scratch/tools" >"$scratch/tools.log" 2>&1 || { tail -18 "$scratch/tools.log"; exit 1; }
 kit="$scratch/template"
 mkdir -p "$kit"/{src,res,lib}
 cp -- "$q/player/src/main/AndroidManifest.xml" "$kit/"
@@ -56,6 +52,32 @@ cp -a "$q/player/src/main/java/." "$kit/src/"
 # Only Android compilation sees Android logging; the JVM peer uses pristine shared TLS.
 python3 -B "$q/experiments/link-serial-only/instrument-sdk-link-lab.py" "$kit/src/com/gitsnup/mgbaandroid"
 cp -a "$q/player/src/main/res/." "$kit/res/"
+if [[ ${MAKER_LINK_LAB_COMPILE_ONLY:-} == 1 ]]; then
+    sdk_jar="$ANDROID_SDK_ROOT/platforms/android-35/android.jar"
+    d8="$ANDROID_SDK_ROOT/build-tools/35.0.0/d8"
+    [[ -s "$sdk_jar" && -x "$d8" ]] || {
+        echo 'Install Android SDK 35 and Build Tools 35.0.0 for the lab compile check.' >&2; exit 78; }
+    mkdir "$scratch/classes" "$scratch/dex"
+    mapfile -d '' -t sources < <(find "$kit/src" -type f -name '*.java' -print0)
+    "$JAVAC" -source 8 -target 8 -Xlint:-options -cp "$sdk_jar" -d "$scratch/classes" "${sources[@]}"
+    # D8 consumes the same classes that the lab APK would package. Keep
+    # intermediate files private and publish only this compile status.
+    python3 - "$scratch/classes" "$scratch/classes.jar" <<'PYZIP'
+import pathlib,sys,zipfile
+root=pathlib.Path(sys.argv[1])
+with zipfile.ZipFile(sys.argv[2],"w",zipfile.ZIP_DEFLATED) as output:
+    for cls in sorted(root.rglob("*.class")):
+        output.write(cls,cls.relative_to(root).as_posix())
+PYZIP
+    "$d8" --min-api 26 --lib "$sdk_jar" --output "$scratch/dex" "$scratch/classes.jar"
+    test -s "$scratch/dex/classes.dex"
+    echo 'PASS instrumented Link lab Java and D8 (SDK 35); no KVM, APK or keys'
+    exit 0
+fi
+export NATIVE_OUT="$scratch/native" MGBA_BUILD_BASE="$scratch/native" PLAYER_LIBRARIES="$scratch/player-libs"
+bash "$q/scripts/build-native.sh" x86_64 >"$scratch/native.log" 2>&1 || { tail -30 "$scratch/native.log"; exit 1; }
+bash "$q/scripts/build-direct-native.sh" x86_64
+bash "$q/scripts/prepare-release-tools.sh" "$scratch/tools" >"$scratch/tools.log" 2>&1 || { tail -18 "$scratch/tools.log"; exit 1; }
 cp -a "$PLAYER_LIBRARIES/." "$kit/lib/"
 key="$scratch/disposable-signing.p12"
 "$KEYTOOL" -genkeypair -keyalg RSA -keysize 2048 -alias lab -dname CN=MakerLinkEphemeralTemplate \

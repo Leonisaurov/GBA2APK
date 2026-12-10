@@ -27,7 +27,7 @@ def instrument(source):
         middle="0xffffffff" if glyph else bg
         return (f"if(!{flag} && game.getPixel(9,0)=={bg} && game.getPixel(220,100)=={bg} && "
                 f"game.getPixel(120,56)=={middle} && game.getPixel(120,64)=={bg}){{{flag}=true;"
-                + marker(phase) + "}}")
+                + marker(phase) + "}")
     blue="0xff0000ff"
     amber="0xffffff00"
     green="0xff00ff00"
