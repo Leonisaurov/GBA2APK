@@ -50,10 +50,11 @@ src='data:image/svg+xml,%3Csvg xmlns=%22http://www.w3.org/2000/svg%22 width=%228
   var planned=Math.min(Math.round(screen.width),w);
   var scroll=Math.max(root.scrollWidth,document.body.scrollWidth);
   var style=getComputedStyle(root).getPropertyValue('--bs-blue').trim().toLowerCase();
-  document.getElementById('lab').textContent=(style==='#0d6efd' && planned>=320 && w<=400 && scroll<=w+1)
-    ? 'Pantalla móvil sin desborde' : 'Viewport inválido';
+  document.getElementById('lab').textContent = style!=='#0d6efd' ? 'CSS móvil no cargado'
+    : planned<320 || w>400 ? 'Tamaño móvil inválido'
+    : scroll>w+1 ? 'Desborde horizontal' : 'Pantalla móvil sin desborde';
 }
-sample(); window.addEventListener('load',sample); window.addEventListener('resize',sample);</script></body></html>""".replace("PHOTO",photo)
+window.addEventListener('load',function(){sample(); window.addEventListener('resize',sample);});</script></body></html>""".replace("PHOTO",photo)
     replacement=(
         '        if(!options.getUseWideViewPort() || !options.getLoadWithOverviewMode() '
         '|| !options.supportZoom() || !options.getBuiltInZoomControls()) '

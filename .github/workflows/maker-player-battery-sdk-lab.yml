@@ -1,0 +1,56 @@
+name: Maker Player battery export SDK lab (manual, no artifacts)
+'on':
+  workflow_dispatch:
+permissions:
+  contents: read
+concurrency:
+  group: maker-player-battery-sdk-lab
+  cancel-in-progress: false
+jobs:
+  battery-ui:
+    if: github.repository == 'Leonisaurov/GBA2APK' && github.ref == 'refs/heads/main'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          persist-credentials: false
+      - name: Verify harness fixtures
+        run: python3 maker-emulator/scripts/smoke-player-battery-kvm.py --self-test
+      - name: Enable KVM and install API 28
+        run: |
+          set -euo pipefail
+          test -c /dev/kvm
+          echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' | sudo tee /etc/udev/rules.d/99-maker-player-battery-kvm.rules >/dev/null
+          sudo udevadm control --reload-rules
+          sudo udevadm trigger --name-match=kvm
+          for attempt in {1..20}; do test -r /dev/kvm && test -w /dev/kvm && break; sleep 1; done
+          test -r /dev/kvm && test -w /dev/kvm
+          sdk="${ANDROID_SDK_ROOT:-${ANDROID_HOME:?}}"
+          "$sdk/cmdline-tools/latest/bin/sdkmanager" --sdk_root="$sdk" 'platform-tools' 'emulator' 'build-tools;35.0.0' 'system-images;android-28;google_apis;x86_64'
+          test -s "$sdk/system-images/android-28/google_apis/x86_64/system.img"
+      - name: Export the exact 0.1.23 Player's authored SRAM via DocumentsUI
+        run: |
+          set -euo pipefail
+          sdk="${ANDROID_SDK_ROOT:-${ANDROID_HOME:?}}"
+          export PATH="$sdk/platform-tools:$sdk/build-tools/35.0.0:$PATH"
+          tmp="$(mktemp -d "$RUNNER_TEMP/maker-player-battery.XXXXXXXX")"
+          export ANDROID_USER_HOME="$tmp/android" ANDROID_AVD_HOME="$tmp/android/avd"
+          mkdir -p "$ANDROID_AVD_HOME"
+          trap 'adb -s emulator-5558 emu kill >/dev/null 2>&1 || true; rm -rf -- "$tmp"' EXIT
+          hash=df995bfa42f86f9ada35b1fd299e74e472324e0221c23c4561f923ab18f088fb
+          curl --fail --silent --show-error --location --max-time 45 \
+            https://github.com/Leonisaurov/GBA2APK/releases/download/maker-v0.1.23/GBA2APK-Maker.apk \
+            -o "$tmp/Maker.apk"
+          printf '%s  %s\n' "$hash" "$tmp/Maker.apk" | sha256sum --check
+          printf 'no\n' | "$sdk/cmdline-tools/latest/bin/avdmanager" create avd --name maker-player-battery-lab \
+            --package 'system-images;android-28;google_apis;x86_64' --device pixel_2
+          "$sdk/emulator/emulator" -avd maker-player-battery-lab -port 5558 -accel on -gpu swiftshader_indirect \
+            -no-window -noaudio -no-snapshot -no-boot-anim -no-metrics -cores 2 -memory 2048 >"$tmp/emulator.log" 2>&1 &
+          for i in {1..60}; do
+            if [[ "$(timeout 3 adb -s emulator-5558 shell getprop sys.boot_completed 2>/dev/null | tr -d '\r' || true)" == 1 ]]; then break; fi
+            sleep 2
+          done
+          [[ "$(timeout 8 adb -s emulator-5558 shell getprop sys.boot_completed | tr -d '\r')" == 1 ]] || { tail -40 "$tmp/emulator.log"; exit 1; }
+          python3 maker-emulator/scripts/smoke-player-battery-kvm.py \
+            --serial emulator-5558 --disposable-avd --maker "$tmp/Maker.apk" --sha256 "$hash" --sdk "$sdk"
