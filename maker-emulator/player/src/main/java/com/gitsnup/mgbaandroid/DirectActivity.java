@@ -446,7 +446,7 @@ public final class DirectActivity extends Activity implements InputManager.Input
     private void showSaveMenu(){
         input.cancelTouch();
         menu("Menú del juego",new String[]{"Partidas","Mandos y accesorios",
-            "Velocidad y sonido","Trucos del juego","Acerca del juego"},
+            "Sonido","Trucos del juego","Acerca del juego"},
             this::showPartidas,this::showAccessories,this::showPlayback,this::showCheats,this::showGameInfo);
     }
     private void menu(String title,String[] rows,Runnable... actions){
@@ -467,10 +467,8 @@ public final class DirectActivity extends Activity implements InputManager.Input
             ()->motion.offer(queue,()->core));
     }
     private void showPlayback(){
-        menu("Velocidad y sonido",new String[]{showSound?"Silenciar audio":"Activar audio",
-            activeSpeed==FramePacer.NORMAL?"Activar velocidad alternativa":"Volver a 1×",
-            "Elegir velocidad alternativa"},
-            ()->{showSound=!showSound;setSoundActive(active);},this::toggleSpeed,this::selectSpeed);
+        menu("Sonido",new String[]{showSound?"Silenciar audio":"Activar audio"},
+            ()->{showSound=!showSound;setSoundActive(active);});
     }
     private void showGameInfo(){
         final String credits=readCoverCredits();
