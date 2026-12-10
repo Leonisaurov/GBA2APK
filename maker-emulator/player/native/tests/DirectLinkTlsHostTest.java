@@ -22,10 +22,11 @@ public final class DirectLinkTlsHostTest {
     private static final int OFFER=DirectLinkOwner.OFFER,ANSWER=DirectLinkOwner.ANSWER;
     private static final class Experiment {
         final boolean drop;
+        final int epoch;
         final CountDownLatch started=new CountDownLatch(2);
         final CyclicBarrier finish=new CyclicBarrier(2);
         volatile boolean holding,release,finishedHold;
-        Experiment(boolean drop){this.drop=drop;}
+        Experiment(boolean drop,int epoch){this.drop=drop;this.epoch=epoch;}
     }
     private static final class Wire implements DirectLinkOwner.Channel {
         final DirectLinkOwner.Channel socket;
@@ -33,11 +34,17 @@ public final class DirectLinkTlsHostTest {
         final Experiment e;
         final int[][] sent=new int[4][3];
         final ArrayDeque<DirectLinkOwner.Packet> held=new ArrayDeque<>();
-        boolean heldOnce;
+        boolean heldOnce,receivedOldAnswer;
+        DirectLinkOwner.Packet oldAnswer;
         Wire(DirectLinkOwner.Channel socket,int side,Experiment e){this.socket=socket;this.side=side;this.e=e;}
         public boolean send(DirectLinkOwner.Packet p){
             check(p.valid() && p.epoch<sent.length,"expected small, typed traffic only");
-            if(side==1 && !heldOnce && p.kind==ANSWER && p.epoch==1 && p.round==1) {
+            if(side==1 && p.kind==ANSWER && p.epoch==1 && p.round==1)oldAnswer=p;
+            if(side==1 && !heldOnce && p.kind==ANSWER && p.epoch==e.epoch && p.round==1) {
+                if(e.epoch==2){
+                    check(oldAnswer!=null,"missing first epoch's genuine reply");
+                    check(socket.send(oldAnswer),"could not inject a duplicated delayed reply on authenticated link");
+                }
                 heldOnce=true;
                 held.add(p);
                 e.holding=true;
@@ -66,7 +73,11 @@ public final class DirectLinkTlsHostTest {
                     e.finishedHold=true;
                 }
             }
-            return socket.poll();
+            DirectLinkOwner.Packet incoming=socket.poll();
+            if(side==0 && e.epoch==2 && e.holding && !e.release && incoming!=null &&
+                    incoming.kind==ANSWER && incoming.epoch==1 && incoming.round==1)
+                receivedOldAnswer=true;
+            return incoming;
         }
         public boolean isClosed(){return socket.isClosed();}
         public void close(){held.clear();socket.close();}
@@ -99,7 +110,10 @@ public final class DirectLinkTlsHostTest {
                     long c=cycles(core);
                     if(firstPark<0){firstPark=now;lastCycles=c;}
                     else check(c==lastCycles,"host virtual cycles advanced before the peer's response");
-                    if(now-firstPark>=PAUSE_NS){parked=now-firstPark;e.release=true;}
+                    if(now-firstPark>=PAUSE_NS && (e.epoch==1 || wire.receivedOldAnswer)){
+                        parked=now-firstPark;
+                        e.release=true;
+                    }
                 }
                 if(rendered==DirectLinkOwner.SOLO){
                     check(e.drop,"unexpected disconnect: "+role+" "+session.status());
@@ -144,10 +158,10 @@ public final class DirectLinkTlsHostTest {
             close(core);
         }
     }
-    private static void scenario(KeyManagerFactory km,X509Certificate cert,String left,String right,boolean drop) throws Exception {
+    private static void scenario(KeyManagerFactory km,X509Certificate cert,String left,String right,boolean drop,int epoch) throws Exception {
         InetAddress loopback=InetAddress.getByAddress(new byte[]{127,0,0,1});
         ExecutorService threads=Executors.newFixedThreadPool(3,r->{Thread t=new Thread(r,"DirectLinkTlsTest");t.setDaemon(true);return t;});
-        Experiment e=new Experiment(drop);
+        Experiment e=new Experiment(drop,epoch);
         try(DirectLanTls.Host h=new DirectLanTls.Host(loopback,km.getKeyManagers(),cert,true)){
             Future<DirectLanTls.AuthorizedStream> accepted=threads.submit(()->h.acceptChannel(()->true));
             // Real pin and invitation-token checks in production source.
@@ -160,6 +174,7 @@ public final class DirectLinkTlsHostTest {
                 check(ms>=TimeUnit.NANOSECONDS.toMillis(PAUSE_NS),"did not observe a real wall-clock pause");
                 System.out.println(drop
                     ?"PASS TLS+JNI disconnect: host waited "+ms+" ms without virtual advance, no false transfer, local state file writable"
+                    :epoch==2?"PASS TLS+JNI stale reply: first authenticated epoch reply duplicated during a "+ms+" ms second epoch hold; matching reply required; eight exact transfers and both local SRAM markers/expected writes verified"
                     :"PASS TLS+JNI: two independently paced stock players re-entered Link, eight transfers per guest; host parked for at least "+ms+" ms");
             }
         } finally{threads.shutdownNow();}
@@ -172,7 +187,8 @@ public final class DirectLinkTlsHostTest {
         KeyManagerFactory km=KeyManagerFactory.getInstance(KeyManagerFactory.getDefaultAlgorithm());
         km.init(store,pass);
         X509Certificate cert=(X509Certificate)store.getCertificate("test");
-        scenario(km,cert,args[2],args[3],false);
-        scenario(km,cert,args[4],args[5],true);
+        scenario(km,cert,args[2],args[3],false,1);
+        scenario(km,cert,args[4],args[5],true,1);
+        scenario(km,cert,args[6],args[7],false,2);
     }
 }
