@@ -89,7 +89,8 @@ final class CoverCatalog {
 
     static final String ORIGINAL_CREDIT="Diseño original generado en tu dispositivo por GBA2APK Maker. No es una portada oficial.";
 
-    static byte[] originalIcon(CoverIdentity.Art art) throws IOException {
+    static byte[] originalIcon(CoverIdentity.Art art,int style) throws IOException {
+        if(style<0 || style>=CoverGalleryPlan.LOCAL_LABELS.length)throw new IOException("Diseño local desconocido.");
         android.graphics.Bitmap icon=android.graphics.Bitmap.createBitmap(192,192,android.graphics.Bitmap.Config.ARGB_8888);
         android.graphics.Bitmap tile=android.graphics.Bitmap.createBitmap(24,24,android.graphics.Bitmap.Config.ARGB_8888);
         try {
@@ -103,18 +104,41 @@ final class CoverCatalog {
             }
             brush.setColor(0xff172439);
             canvas.drawRect(3,15,21,21,brush);
-            for(int y=4;y<=13;y++){
-                int half=5-Math.abs(8-y);
-                if(half<=0)continue;
-                brush.setColor(0xffc6ffe3);
-                canvas.drawRect(12-half,y,12+half,y+1,brush);
+            if(style==0){
+                for(int y=4;y<=13;y++){
+                    int half=5-Math.abs(8-y);
+                    if(half<=0)continue;
+                    brush.setColor(0xffc6ffe3);
+                    canvas.drawRect(12-half,y,12+half,y+1,brush);
+                    brush.setColor(0xff75d6bf);
+                    canvas.drawRect(12,y,12+half,y+1,brush);
+                }
+                brush.setColor(0xfff6f7df);
+                int star=5+(art.seed&3);
+                canvas.drawRect(star,5,star+1,6,brush);
+                canvas.drawRect(17,10,18,11,brush);
+            }else if(style==1){
+                brush.setColor(0xfff6e6b2);
+                canvas.drawRect(5,5,19,13,brush);
+                brush.setColor(0xff172439);
+                canvas.drawRect(9,6,15,12,brush);
+                canvas.drawRect(6,9,8,10,brush);
+                canvas.drawRect(17,8,18,9,brush);
+                canvas.drawRect(16,10,17,11,brush);
                 brush.setColor(0xff75d6bf);
-                canvas.drawRect(12,y,12+half,y+1,brush);
+                canvas.drawRect(10,7,14,11,brush);
+            }else{
+                brush.setColor(0xff172439);
+                canvas.drawRect(7,4,17,14,brush);
+                brush.setColor(0xfff6e6b2);
+                canvas.drawRect(8,5,16,13,brush);
+                brush.setColor(art.color);
+                canvas.drawRect(9,6,15,12,brush);
+                brush.setColor(0xfff6e6b2);
+                canvas.drawRect(11,7,13,11,brush);
+                canvas.drawRect(10,8,14,10,brush);
             }
             brush.setColor(0xfff6f7df);
-            int star=5+(art.seed&3);
-            canvas.drawRect(star,5,star+1,6,brush);
-            canvas.drawRect(17,10,18,11,brush);
             brush.setTextAlign(android.graphics.Paint.Align.CENTER);
             brush.setTypeface(android.graphics.Typeface.create(android.graphics.Typeface.MONOSPACE,android.graphics.Typeface.BOLD));
             brush.setTextSize(6);
@@ -163,7 +187,7 @@ final class CoverCatalog {
         connection.setRequestProperty("Accept",json?"application/json":"image/png, image/jpeg");
         try{
             int status=connection.getResponseCode();
-            if(status==429)throw new IOException("El catálogo está limitando consultas. Intenta más tarde.");
+            if(status==429)throw new CoverGalleryPlan.Throttled();
             if(status!=200)throw new IOException("El catálogo no está disponible.");
             String type=connection.getContentType();
             if(type==null || !(json?type.split(";",2)[0].trim().equals("application/json")

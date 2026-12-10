@@ -386,7 +386,7 @@ public final class MakerActivity extends Activity {
         defaultIcon.setOnClickListener(v->{chosen[0]=null;cover[0]=null;credits[0]=null;icon.setText("Ícono: pixelado, según el nombre");});form.addView(defaultIcon);
         Button search=new Button(this);search.setText("Buscar portada");
         form.addView(search);
-        Button original=new Button(this);original.setText("Ver ícono original sin internet");
+        Button original=new Button(this);original.setText("Ver diseños sin internet");
         form.addView(original);
         AlertDialog dialog=new AlertDialog.Builder(this).setTitle("Personalizar juego").setView(content)
                 .setPositiveButton("Crear APK",null).setNeutralButton("Elegir ícono",null)
@@ -427,12 +427,7 @@ public final class MakerActivity extends Activity {
     }
 
     private void previewOriginal(Prepared stage,String name,AlertDialog owner,Button search,CoverChoice result){
-        if(!coverDialogActive(stage,owner))return;
-        try{
-            byte[] png=CoverCatalog.originalIcon(stage.coverIdentity.art(name,stage.patch!=null));
-            showCoverPreview(stage,owner,"Ícono original · "+labelText(name),CoverCatalog.ORIGINAL_CREDIT,
-                png,CoverCatalog.ORIGINAL_CREDIT,result);
-        }catch(IOException ex){coverError(stage,owner,search,"No pude dibujar el ícono. Puedes elegir una imagen o usar el ícono pixelado.");}
+        showCoverGallery(stage,name,owner,search,result,null,Collections.emptyList(),null);
     }
 
     private void showCoverPreview(Prepared stage,AlertDialog owner,String title,String message,
@@ -470,7 +465,7 @@ public final class MakerActivity extends Activity {
         labels.add("Usar una imagen que guardé");
         actions.add(chooseOwnImage);
         labels.add("Ver diseño original sin internet");
-        actions.add(()->previewOriginal(stage,title,owner,search,result));
+        actions.add(()->showCoverGallery(stage,title,owner,search,result,chooseOwnImage,Collections.emptyList(),null));
         if(offerOnline){
             labels.add("Buscar imágenes reutilizables en Wikimedia");
             actions.add(()->chooseCover(stage,title,owner,search,result,chooseOwnImage));
@@ -478,13 +473,6 @@ public final class MakerActivity extends Activity {
         new AlertDialog.Builder(this).setTitle("Portada o ícono").setItems(labels.toArray(new String[0]),
             (d,index)->{if(coverDialogActive(stage,owner))actions.get(index).run();})
             .setNegativeButton("Cerrar",null).show();
-    }
-
-    private void showCoverFallback(Prepared stage,String name,AlertDialog owner,Button search,CoverChoice result,
-                                   Runnable chooseOwnImage,String message){
-        new AlertDialog.Builder(this).setMessage(message).setNegativeButton("Volver",null)
-            .setNeutralButton("Otras opciones",(d,w)->showCoverRoutes(stage,name,owner,search,result,chooseOwnImage,false))
-            .setPositiveButton("Ver diseño",(d,w)->previewOriginal(stage,name,owner,search,result)).show();
     }
 
     private void chooseCover(Prepared stage,String suggested,AlertDialog owner,Button search,CoverChoice result,
@@ -500,7 +488,7 @@ public final class MakerActivity extends Activity {
         searchForm.addView(searchTitle);
         searchForm.addView(preview);
         AlertDialog consentDialog=new AlertDialog.Builder(this).setTitle("Buscar en Wikimedia Commons")
-            .setMessage("Buscar hará hasta dos consultas con los títulos que ves abajo, una más específica y otra más amplia. No se envían ROM, parche, ruta ni huella del archivo."
+            .setMessage("Buscar hará hasta dos consultas con estos títulos y cargará hasta seis miniaturas desde Wikimedia. No se envían ROM, parche, ruta ni huella del archivo."
                 +(stage.patch==null?"":" El parche puede conservar el nombre del juego original: confirma qué portada buscas."))
             .setView(searchForm).setNegativeButton("Cancelar",null)
             .setNeutralButton("Ícono sin internet",(d,w)->previewOriginal(stage,searchTitle.getText().toString(),owner,search,result))
@@ -517,23 +505,14 @@ public final class MakerActivity extends Activity {
                         runOnUiThread(()->{
                             if(!coverDialogActive(stage,owner))return;
                             search.setEnabled(true);search.setText("Buscar portada");
-                            if(options.isEmpty()){
-                                showCoverFallback(stage,query,owner,search,result,chooseOwnImage,
-                                    "Wikimedia no tiene una imagen que el Maker pueda incorporar. Puedes ver otras opciones o usar un diseño original.");
-                                return;
-                            }
-                            String[] names=new String[options.size()];
-                            for(int i=0;i<names.length;i++)names[i]=options.get(i).name();
-                            new AlertDialog.Builder(this).setTitle("Imágenes disponibles, no necesariamente oficiales")
-                                .setItems(names,(list,index)->previewCover(stage,owner,search,options.get(index),result))
-                                .setNeutralButton("Ícono sin internet",(d,w)->previewOriginal(stage,query,owner,search,result))
-                                .setNegativeButton("Cancelar",null).show();
+                            showCoverGallery(stage,query,owner,search,result,chooseOwnImage,options,
+                                options.isEmpty()?"Wikimedia no devolvió imágenes que el Maker pueda incorporar. Puedes elegir un diseño original.":null);
                         });
                     }catch(Exception e){runOnUiThread(()->{
                         if(!coverDialogActive(stage,owner))return;
                         search.setEnabled(true);search.setText("Buscar portada");
-                        showCoverFallback(stage,query,owner,search,result,chooseOwnImage,
-                            "No pude consultar Wikimedia. Puedes ver otras opciones o usar el diseño sin internet.");
+                        showCoverGallery(stage,query,owner,search,result,chooseOwnImage,Collections.emptyList(),
+                            "No pude consultar Wikimedia. Los diseños originales siguen disponibles sin internet.");
                     });}
                 });
             }).create();
@@ -564,20 +543,116 @@ public final class MakerActivity extends Activity {
         return prepared==stage && owner.isShowing() && !isFinishing() && !isDestroyed();
     }
 
-    private void previewCover(Prepared stage,AlertDialog owner,Button search,CoverCatalog.Cover cover,CoverChoice result){
-        search.setEnabled(false);
-        search.setText("Cargando portada…");
-        executor.execute(()->{
+    private void showCoverGallery(Prepared stage,String title,AlertDialog owner,Button search,CoverChoice result,
+                                  Runnable chooseOwnImage,List<CoverCatalog.Cover> covers,String message){
+        if(!coverDialogActive(stage,owner))return;
+        ScrollView scroll=new ScrollView(this);
+        LinearLayout rows=new LinearLayout(this);
+        rows.setOrientation(LinearLayout.VERTICAL);
+        rows.setPadding(coverDp(12),coverDp(8),coverDp(12),coverDp(8));
+        scroll.addView(rows);
+        if(message!=null)galleryHeading(rows,message);
+        AlertDialog.Builder builder=new AlertDialog.Builder(this).setTitle("Elige una portada o un ícono")
+            .setView(scroll).setNegativeButton("Volver",null);
+        if(chooseOwnImage!=null)builder.setNeutralButton("Otras opciones",
+            (d,w)->showCoverRoutes(stage,title,owner,search,result,chooseOwnImage,false));
+        AlertDialog gallery=builder.create();
+        CoverChoice use=(png,credit)->{result.accept(png,credit);gallery.dismiss();};
+
+        int count=Math.min(CoverSearchPlan.MAX_RESULTS,covers.size());
+        CoverTile[] remote=new CoverTile[count];
+        if(count>0){
+            galleryHeading(rows,"Imágenes reutilizables de Wikimedia · no necesariamente oficiales");
+            LinearLayout row=null;
+            for(int i=0;i<count;i++){
+                if(i%2==0)row=galleryRow(rows);
+                CoverCatalog.Cover cover=covers.get(i);
+                remote[i]=new CoverTile(row,cover.name(),"Cargando…");
+            }
+            if(count%2!=0)gallerySpacer(row);
+        }
+
+        galleryHeading(rows,"Diseños originales · sin internet");
+        CoverIdentity.Art art=stage.coverIdentity.art(title,stage.patch!=null);
+        LinearLayout row=null;
+        for(int i=0;i<CoverGalleryPlan.LOCAL_LABELS.length;i++){
+            if(i%2==0)row=galleryRow(rows);
+            String label=CoverGalleryPlan.LOCAL_LABELS[i];
+            CoverTile tile=new CoverTile(row,label,"Original");
             try{
-                byte[] png=GameArtwork.fromImage(new ByteArrayInputStream(CoverCatalog.thumbnail(cover)));
-                runOnUiThread(()->{
-                    if(!coverDialogActive(stage,owner))return;
-                    search.setEnabled(true);search.setText("Buscar portada");
-                    showCoverPreview(stage,owner,cover.name(),"Confirma que sea la edición que buscabas.\n"+cover.attribution(),
-                        png,cover.attribution(),result);
-                });
-            }catch(Exception ex){coverError(stage,owner,search,"No pude abrir esa portada.");}
-        });
+                byte[] png=CoverCatalog.originalIcon(art,i);
+                tile.show(png,"Original",()->showCoverPreview(stage,owner,label+" · "+labelText(title),
+                    CoverCatalog.ORIGINAL_CREDIT,png,CoverCatalog.ORIGINAL_CREDIT,use));
+            }catch(IOException ex){tile.label.setText(label+"\nNo disponible");}
+        }
+        if(CoverGalleryPlan.LOCAL_LABELS.length%2!=0)gallerySpacer(row);
+        gallery.show();
+        if(count==0)return;
+        java.util.concurrent.atomic.AtomicBoolean open=new java.util.concurrent.atomic.AtomicBoolean(true);
+        java.util.concurrent.Future<?> load=executor.submit(()->CoverGalleryPlan.load(covers,open::get,
+            cover->GameArtwork.fromImage(new ByteArrayInputStream(CoverCatalog.thumbnail(cover))),
+            new CoverGalleryPlan.Events<CoverCatalog.Cover>(){
+                @Override public void ready(int i,CoverCatalog.Cover cover,byte[] png){
+                    runOnUiThread(()->{
+                        if(!gallery.isShowing() || !coverDialogActive(stage,owner))return;
+                        String license=cover.license.contains("/publicdomain/")?"CC0":"CC BY 4.0";
+                        remote[i].show(png,license,()->showCoverPreview(stage,owner,cover.name(),
+                            "Confirma que sea la edición que buscabas.\n"+cover.attribution(),png,cover.attribution(),use));
+                    });
+                }
+                @Override public void unavailable(int i,CoverCatalog.Cover cover){
+                    runOnUiThread(()->{
+                        if(gallery.isShowing())remote[i].label.setText(cover.name()+"\nNo disponible");
+                    });
+                }
+            }));
+        gallery.setOnDismissListener(d->{open.set(false);load.cancel(true);});
+    }
+
+    private int coverDp(int dp){return Math.round(dp*getResources().getDisplayMetrics().density);}
+    private void galleryHeading(LinearLayout parent,String text){
+        TextView heading=new TextView(this);
+        heading.setText(text);
+        heading.setPadding(coverDp(6),coverDp(6),coverDp(6),coverDp(10));
+        parent.addView(heading);
+    }
+    private LinearLayout galleryRow(LinearLayout parent){
+        LinearLayout row=new LinearLayout(this);
+        row.setOrientation(LinearLayout.HORIZONTAL);
+        parent.addView(row);
+        return row;
+    }
+    private void gallerySpacer(LinearLayout row){row.addView(new View(this),new LinearLayout.LayoutParams(0,0,1));}
+
+    private final class CoverTile {
+        final LinearLayout item;
+        final TextView label;
+        final android.widget.ImageView image;
+        final String name;
+        CoverTile(LinearLayout row,String name,String status){
+            this.name=name;
+            item=new LinearLayout(MakerActivity.this);
+            item.setOrientation(LinearLayout.VERTICAL);
+            item.setPadding(coverDp(6),coverDp(4),coverDp(6),coverDp(12));
+            row.addView(item,new LinearLayout.LayoutParams(0,LinearLayout.LayoutParams.WRAP_CONTENT,1));
+            image=new android.widget.ImageView(MakerActivity.this);
+            image.setScaleType(android.widget.ImageView.ScaleType.FIT_CENTER);
+            item.addView(image,new LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT,coverDp(106)));
+            label=new TextView(MakerActivity.this);
+            label.setText(name+"\n"+status);
+            label.setGravity(android.view.Gravity.CENTER);
+            item.addView(label);
+        }
+        void show(byte[] png,String status,Runnable onClick){
+            image.setImageBitmap(android.graphics.BitmapFactory.decodeByteArray(png,0,png.length));
+            label.setText(name+"\n"+status);
+            item.setContentDescription(name+", "+status+", toca para ver y elegir");
+            item.setFocusable(true);
+            item.setOnClickListener(v->onClick.run());
+            android.util.TypedValue value=new android.util.TypedValue();
+            if(getTheme().resolveAttribute(android.R.attr.selectableItemBackground,value,true))
+                item.setBackgroundResource(value.resourceId);
+        }
     }
 
     private void coverError(Prepared stage,AlertDialog owner,Button search,String error){
