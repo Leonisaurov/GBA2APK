@@ -746,9 +746,12 @@ exports.emit=function(dir,plans,veneers=[],smallCopies=[]){
         "(target+child<=slot||target-16>=slot+4);",
         "}");
 
+    // A partial BitUnPack leaves destEnd after its complete words,
+    // not after the discarded logical tail (and may store nothing).
     if(plans.some(p=>p.bitPackPartial))out.push(
         "static void installBitPackPartial(Game g,int source,int dest,int info,int sourceEnd,int destEnd,String[] data){",
         "if(!Program.NO_CARTRIDGE||g.R[0]!=source||g.R[1]!=dest||g.R[2]!=info)g.unsupported(\"BitUnPack parcial fuera del recurso traducido\");",
+        "g.requireUnlockedBiosOutput(dest,destEnd-dest);",
         "int at=dest;",
         "for(String group:data)for(int i=0;i<group.length();i+=8){",
         "int word=0;for(int b=0;b<4;b++){int p=i+2*b;word|=((Character.digit(group.charAt(p),16)<<4)|Character.digit(group.charAt(p+1),16))<<(8*b);}",

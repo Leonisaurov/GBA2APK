@@ -1070,6 +1070,7 @@ public final class Game {
                 ((source|dest)&3)!=0||
                 !(biosWorkRam(dest,end)||dest>=0x06000000&&end>dest&&end<=0x06018000))
             unsupported("relleno BIOS no pertenece al recurso traducido");
+        requireUnlockedBiosOutput(dest,words*4);
         for(int addr=dest;addr<end;addr+=4)ww(addr,value);
         R[1]=end;R[3]=value;
     }
@@ -1326,10 +1327,10 @@ public final class Game {
         for(int i=0;i<bytes;i+=4)ww(to+i,(data[i]&255)|((data[i+1]&255)<<8)|((data[i+2]&255)<<16)|(data[i+3]<<24));
         R[0]=stream;R[1]=to+bytes;
     }
-    // The dynamic BIOS resource callers already bound the actual store
+    // The BIOS resource callers already bound the actual store
     // span to a canonical memory window. Refuse protected physical IWRAM
     // lanes as one output, before any prefix (or its provenance) changes.
-    private void requireUnlockedBiosOutput(int to,int bytes){
+    void requireUnlockedBiosOutput(int to,int bytes){
         if(bytes>0&&(to>>>24)==3&&lockedCrtBank!=null){
             int pos=to&0x7fff,locked=lockedCrtBank.nextSetBit(pos);
             if(locked>=0&&locked-pos<bytes)unsupported("reescritura de puente CRT traducido");
