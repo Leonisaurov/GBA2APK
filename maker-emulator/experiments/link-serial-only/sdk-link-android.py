@@ -113,19 +113,55 @@ def consent_button(nodes,app,label):
     return find_node(nodes,app,label,actionable=True)
 
 
+MENU_TITLE="Cable Link por red local"
+MANUAL=("Crear invitación","Pegar invitación")
+NEARBY=("Buscar personas","Mostrarme disponible")+MANUAL
+DISABLE="Desactivar Link"
+MENU_UNSAFE=("Desconectar","Link Wi‑Fi experimental","Pega la invitación","¿Aceptar al invitado?")
+
+def link_controls(nodes,app):
+    def matches(label,fold=False):
+        return [n for n in nodes if n.get("package")==app and
+                (n.get("text","").casefold()==label.casefold() if fold else n.get("text")==label)]
+    def button(label):
+        found=matches(label,fold=True)
+        if len(found)!=1:return None
+        n=found[0]
+        return n if n.get("clickable")=="true" and n.get("enabled")=="true" else None
+    if len(matches(MENU_TITLE))!=1 or any(matches(label) for label in MENU_UNSAFE):return None
+    disable=button(DISABLE)
+    if disable is None:return None
+    lists=[n for n in nodes if n.get("package")==app and n.get("class")=="android.widget.ListView"]
+    if not lists and not any(matches(label) for label in NEARBY[:2]):
+        controls={label:button(label) for label in MANUAL}
+        if any(node is None for node in controls.values()):return None
+    else:
+        if len(lists)!=1 or button("Volver") is None:return None
+        container=lists[0]
+        controls={}
+        for label in NEARBY:
+            found=matches(label)
+            if len(found)!=1:return None
+            row=found[0]
+            if row.get("enabled")!="true" or not any(n is row for n in container.iter("node")):return None
+            try:center(row)
+            except Fail:return None
+            controls[label]=row
+    controls[DISABLE]=disable
+    return controls
+
+
 def idle_link(nodes,app):
-    return (find_node(nodes,app,"Cable Link por red local") is not None and
-            find_node(nodes,app,"Crear invitación",actionable=True) is not None and
-            find_node(nodes,app,"Pegar invitación",actionable=True) is not None and
-            find_node(nodes,app,"Desconectar") is None)
+    return link_controls(nodes,app) is not None
 
 
-def activate_link(device,app):
+def activate_link(device,app,idle=None):
+    if idle is None:idle=lambda nodes:idle_link(nodes,app)
     button=wait("opt-in: exact experimental Link consent dialog unavailable",
                 lambda:consent_button(device.dump(),app,"Activar para este juego"),25)
     device.tap(*center(button))
     wait("opt-in: idle Link actions did not appear after consent",
-         lambda:True if idle_link(device.dump(),app) else None,25)
+         lambda:True if idle(device.dump()) else None,25)
 
 
 def center(node):
@@ -307,7 +343,7 @@ def run(args):
             return find_node(nodes,app,*labels)
         d.tap(*center(open_link_menu(d,app)))
         activate_link(d,app)
-        d.tap(*center(wait("invite_menu: paste invitation missing",lambda:node(d.dump(),"Pegar invitación"),12)))
+        d.tap(*center(wait("invite_menu: paste invitation missing",lambda:(link_controls(d.dump(),app) or {}).get("Pegar invitación"),12)))
         def invitation_dialog():
             nodes=d.dump()
             if node(nodes,"Unirme") is not None:

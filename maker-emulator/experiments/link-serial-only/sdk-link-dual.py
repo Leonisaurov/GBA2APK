@@ -84,7 +84,12 @@ def invite_from(nodes,app,host_ip):
 
 def click(device,app,label,seconds=24):
     def button():
-        return lab.find_node(device.dump(),app,label,actionable=True)
+        nodes=device.dump()
+        if label in (*lab.MANUAL,lab.DISABLE) and (label!=lab.DISABLE or
+           lab.find_node(nodes,app,lab.MENU_TITLE) is not None):
+            if active_focus(device,app) not in ("game","app-window") or ui_owner(nodes,app)!="player":return None
+            return (lab.link_controls(nodes,app) or {}).get(label)
+        return lab.find_node(nodes,app,label,actionable=True)
     try:
         node=lab.wait(f"required foreground button unavailable: {label}",button,seconds)
     except lab.Fail as exc:
@@ -528,15 +533,7 @@ def check_link_idle_events(current,allow_consent=False):
 
 
 def exact_idle_link(nodes,app):
-    def matches(label,actionable=False):
-        return sum(n.get("package")==app and n.get("text")==label and
-                   (not actionable or (n.get("enabled")=="true" and n.get("clickable")=="true"))
-                   for n in nodes)==1
-    return (ui_owner(nodes,app)=="player" and
-            matches("Cable Link por red local") and
-            all(matches(label,True) for label in ("Crear invitación","Pegar invitación","Desactivar Link")) and
-            not any(lab.find_node(nodes,app,label) is not None for label in
-                    ("Desconectar","Link Wi‑Fi experimental","Pega la invitación","¿Aceptar al invitado?")))
+    return ui_owner(nodes,app)=="player" and lab.idle_link(nodes,app)
 
 
 def dismiss_idle_link(device,app):
@@ -564,7 +561,11 @@ def verify_opt_in(device,app,role):
     check_link_idle_events(events(device))
     enter_link(device,app,role)
     # Reopening must still require consent after dismissing it; never connect yet.
-    lab.activate_link(device,app)
+    try:
+        lab.activate_link(device,app,lambda nodes:exact_idle_link(nodes,app) and
+                          active_focus(device,app) in ("game","app-window"))
+    except lab.Fail as exc:
+        raise lab.Fail(f"{exc}; focus={active_focus(device,app)} ui={ui_owner(device.dump(),app)}") from None
     expect_new(device,(),("LAN_CONSENT_SHOWN","LAN_CONSENT_SHOWN","LAN_CONSENT_GRANTED"),
                "opt_in: consent dismissal/reopen/activation events missing",LINK_TRAFFIC)
     check_link_idle_events(events(device),allow_consent=True)
@@ -583,7 +584,8 @@ def verify_opt_in(device,app,role):
 def verify_opt_out(device,app,role):
     old=events(device)
     enter_link(device,app,role)
-    lab.wait("opt_out: expected unpaired Link menu",lambda:True if lab.idle_link(device.dump(),app) else None,22)
+    lab.wait("opt_out: expected unpaired Link menu",lambda:True if exact_idle_link(device.dump(),app) and
+             active_focus(device,app) in ("game","app-window") else None,22)
     click(device,app,"Desactivar Link")
     expect_new(device,old,("LAN_CONSENT_REVOKED",),"opt_out: real revocation not observed",LINK_TRAFFIC)
     enter_link(device,app,role)

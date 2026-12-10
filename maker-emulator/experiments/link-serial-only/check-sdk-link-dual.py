@@ -4,6 +4,7 @@ from pathlib import Path
 import struct
 import zlib
 import unittest
+from unittest import mock
 import xml.etree.ElementTree as ET
 from unittest.mock import patch
 spec=importlib.util.spec_from_file_location("dual",Path(__file__).with_name("sdk-link-dual.py"))
@@ -117,7 +118,7 @@ class Dual(unittest.TestCase):
             capture_state="decoded"
             def color(self,sampler): return (720,400,"unmatched")
             def run(self,*args,**kwargs): return b""
-        with patch.object(dual.lab,"step") as record:
+        with mock.patch.object(dual.lab,"step") as record:
             self.assertEqual(dual.external_frame(Device(),0,"test.app","blue"),(720,400))
         text=record.call_args.args[0]
         self.assertTrue(text.startswith("UNVERIFIED external_visual:"))
@@ -202,7 +203,7 @@ class Dual(unittest.TestCase):
                 self.assertEqual(owner,app)
                 self.assertEqual(provided,token)
                 device.actions.append(("text",))
-            with patch.object(dual.lab,"wait",side_effect=bounded_wait), patch.object(dual.lab,"step") as log, patch.object(
+            with mock.patch.object(dual.lab,"wait",side_effect=bounded_wait), patch.object(dual.lab,"step") as log, patch.object(
                  dual,"set_invitation_text",side_effect=edited), patch.object(
                  dual,"active_focus",return_value="app-window"), patch.object(dual,"phases",return_value=["SUBMIT","INVITE_PARSED"]):
                 if scenario=="normal": dual.enter(device,app,token)
@@ -231,7 +232,7 @@ class Dual(unittest.TestCase):
                 assert all(token not in str(x) for x in args)
         for result in (True,False):
             device=Device(result)
-            with patch.object(dual.lab,"step"):
+            with mock.patch.object(dual.lab,"step"):
                 if result: dual.set_invitation_text(device,app,token)
                 else:
                     with self.assertRaisesRegex(dual.lab.Fail,"REFUSED_OVERWRITE"):
@@ -298,6 +299,49 @@ class Dual(unittest.TestCase):
             with self.assertRaises(dual.lab.Fail): dual.check_link_idle_events(unsafe)
         with self.assertRaises(dual.lab.Fail):
             dual.check_link_idle_events(("LAN_CONSENT_GRANTED","HOST_BOUND"),allow_consent=True)
+
+    def test_presence_rows_are_not_legacy_buttons_and_never_cross_window(self):
+        app="app.gbamaker.game.g1234567890abcdef"
+        def node(text="",cls="android.widget.TextView",**kw):
+            return ET.Element("node",dict({"package":app,"text":text,"class":cls,"enabled":"true",
+                                         "clickable":"false","bounds":"[1,4][50,24]"},**kw))
+        def menu():
+            root=node()
+            root.extend([node(dual.lab.MENU_TITLE),node("VOLVER","android.widget.Button",clickable="true"),
+                         node("DESACTIVAR LINK","android.widget.Button",clickable="true")])
+            rows=node(cls="android.widget.ListView")
+            root.append(rows)
+            for label in dual.lab.NEARBY:rows.append(node(label))
+            return root,rows
+        root,rows=menu()
+        nodes=list(root.iter("node"))
+        self.assertTrue(dual.exact_idle_link(nodes,app))
+        self.assertIs(dual.lab.link_controls(nodes,app)["Pegar invitación"],rows[-1])
+        class Device:
+            def __init__(self): self.actions=[]
+            def dump(self): return nodes
+            def tap(self,*args): self.actions.append(args)
+        def immediate(label,probe,_seconds):
+            result=probe()
+            if result is None:raise dual.lab.Fail(label)
+            return result
+        d=Device()
+        with mock.patch.object(dual.lab,"wait",side_effect=immediate),mock.patch.object(dual,"active_focus",return_value="app-window"):
+            dual.click(d,app,"Pegar invitación")
+        self.assertEqual(len(d.actions),1)
+        with mock.patch.object(dual.lab,"wait",side_effect=immediate),mock.patch.object(dual,"active_focus",return_value="other-window"):
+            with self.assertRaises(dual.lab.Fail):dual.click(d,app,"Pegar invitación")
+        self.assertEqual(len(d.actions),1)
+        for defect in ("foreign","disabled","duplicate","bounds","outside","partial"):
+            root,rows=menu()
+            target=rows[-1]
+            if defect=="foreign":target.set("package","other.app")
+            if defect=="disabled":target.set("enabled","false")
+            if defect=="duplicate":rows.append(node("Pegar invitación"))
+            if defect=="bounds":target.set("bounds","[1,2][1,2]")
+            if defect=="outside":rows.remove(target);root.append(target)
+            if defect=="partial":rows.remove(rows[0])
+            self.assertFalse(dual.exact_idle_link(list(root.iter("node")),app),defect)
 
     def test_back_requires_known_player_idle_dialog_and_returns_to_game(self):
         app="app.gbamaker.game.g1234567890abcdef"
