@@ -150,6 +150,36 @@ def png_viewport(data):
     return w,h
 
 
+def window_override(raw, *, density=False):
+    pattern=r"^Override density:[ \t]*(\d+)[ \t]*\r?$" if density else (
+        r"^Override size:[ \t]*(\d+)x(\d+)[ \t]*\r?$")
+    values=re.findall(pattern,raw,re.M)
+    if len(values)!=1:
+        return None
+    return int(values[0]) if density else tuple(map(int,values[0]))
+
+
+def logical_viewport(raw):
+    # AOSP Pie InputReaderConfiguration::dumpViewport prints one internal,
+    # one external and maybe virtual viewports. Only internal display 0
+    # describes the physical built-in screen's *logical* coordinate space.
+    pattern=(r"^[ \t]*ViewportInternal:[ \t]*\r?\n[ \t]*Viewport:[ \t]*"
+             r"displayId=0,\s*orientation=(\d+),[^\n]*?\blogicalFrame=\["
+             r"(-?\d+),\s*(-?\d+),\s*(-?\d+),\s*(-?\d+)\]")
+    matches=re.findall(pattern,raw,re.M)
+    if len(matches)!=1:
+        return None
+    orientation,x,y,right,bottom=map(int,matches[0])
+    if (x,y)!=(0,0) or not(1<=right<=4096 and 1<=bottom<=4096):
+        return None
+    return (right,bottom,orientation)
+
+
+def compact_viewport(size,density,dump):
+    return (window_override(size)==(400,720) and window_override(density,density=True)==160
+            and logical_viewport(dump) in ((720,400,1),(720,400,3)))
+
+
 def focus_marker(snapshot,package):
     value=next((line.split("=",1)[1].strip() for line in snapshot.splitlines()
                 if line.lstrip().startswith("mCurrentFocus=")), None)
@@ -200,10 +230,28 @@ class PlayerDevice(cover.Device):
         return self.fresh_ui_tree("/data/local/tmp/maker-player-cheats-dump.xml").findall(".//node")
 
     def viewport(self):
-        # Read only during this guarded, synthetic AVD run. The raster is
-        # never stored, attached, or logged; only its dimensions are reported.
-        frame=subprocess.check_output(self.cmd+["exec-out","screencap","-p"],timeout=10)
-        return png_viewport(frame)
+        until=time.monotonic()+15
+        size=density=None
+        for_read=None
+        while time.monotonic()<until:
+            a=self.lab_output("shell","wm","size") or ""
+            b=self.lab_output("shell","wm","density") or ""
+            c=self.lab_output("shell","dumpsys","input") or ""
+            size=window_override(a)
+            density=window_override(b,density=True)
+            for_read=logical_viewport(c)
+            if compact_viewport(a,b,c):
+                return for_read[:2]
+            time.sleep(.25)
+        # On Android 9, SurfaceFlinger can return a scaled *physical* PNG.
+        # This size is diagnostic only; never use it to satisfy the viewport.
+        try:
+            physical=png_viewport(subprocess.check_output(
+                self.cmd+["exec-out","screencap","-p"],timeout=10))
+        except (ValueError,subprocess.CalledProcessError,subprocess.TimeoutExpired):physical=None
+        raise AssertionError(f"Expected logical 720x400 @160 with landscape rotation; "
+                             f"wm_override={size}, density={density}, logical={for_read}, "
+                             f"capture_dimensions={physical}")
 
     def wake(self):
         # The caller already attested this is a booted disposable API 28 AVD.
@@ -287,13 +335,14 @@ class PlayerDevice(cover.Device):
         return lambda n:n.get("package")==self.player and norm(text) in (norm(n.get("text")),norm(n.get("content-desc")))
 
     def tap_player(self,text):
-        self.click(self.finds(self.word(text),label="Player expected control"))
+        self.click(self.finds(lambda n:self.word(text)(n) and fully_visible(n)
+                              and n.get("enabled")=="true",label="visible enabled Player control"))
 
     def cheat_hub(self):
         self.click(self.wait_toolbar())
         nodes=self.menu_actions()
         self.click(nodes["Trucos"])
-        self.finds(self.word("Trucos"),label="cheats hub")
+        self.finds(lambda n:self.word("Importar")(n) and actionable(n),label="cheats hub import control")
 
     def menu_actions(self):
         def check(nodes):
@@ -319,7 +368,7 @@ class PlayerDevice(cover.Device):
     def swipe_results(self,down=True):
         panes=[n for n in self.dump() if n.get("package")==self.player and
               n.get("class") in ("android.widget.ListView","android.widget.ScrollView")
-              and n.get("scrollable")=="true" and rect(n)]
+              and n.get("scrollable")=="true" and fully_visible(n)]
         # Only scroll a visible, real list or ScrollView. Never swipe the canvas.
         if not panes:raise AssertionError("No bounded landscape results list can scroll")
         x1,y1,x2,y2=max((rect(n) for n in panes),key=lambda r:(r[2]-r[0])*(r[3]-r[1]))
@@ -332,7 +381,7 @@ class PlayerDevice(cover.Device):
     def find_row(self,text,down=True):
         for _ in range(18):
             for n in self.dump():
-                if n.get("package")==self.player and text in n.get("text","") and rect(n):return n
+                if self.word(text)(n) and fully_visible(n):return n
             self.swipe_results(down=down)
         raise AssertionError("Synthetic late row unreachable by scrolling")
 
@@ -515,7 +564,7 @@ def run(args):
         dev.open(package)
         actual=dev.viewport()
         assert actual==LANDSCAPE,f"Expected 720x400 Player display; actual display dimensions {actual}"
-        print("PASS actionable Player toolbar and compositor-confirmed 720x400 landscape",flush=True)
+        print("PASS actionable Player toolbar and logical 720x400 landscape at 160 dpi",flush=True)
         dev.screen=actual
         batch=VERSIONS[args.maker_version]>=VERSIONS["0.1.17"]
         imported_selection(dev,cht.name,batch=batch)
@@ -604,6 +653,29 @@ def self_test():
             raise AssertionError("invalid compositor input accepted")
         except ValueError:
             pass
+    # Reconstructed from android-vts-9.0_r4 InputReaderConfiguration::dump;
+    # physical planes deliberately use captured 1920x1080 device geometry.
+    size="Physical size: 1080x1920\nOverride size: 400x720\n"
+    density="Physical density: 440\nOverride density: 160\n"
+    pie=("Input Reader State:\n  Configuration:\n    ViewportInternal:\n"
+         "      Viewport: displayId=0, orientation=1, uniqueId='local:0', logicalFrame=[0, 0, 720, 400], "
+         "physicalFrame=[0, 7, 1920, 1073], deviceSize=[1920, 1080]\n    ViewportExternal:\n"
+         "      Viewport: displayId=-1, orientation=0, uniqueId='', logicalFrame=[0, 0, 0, 0], "
+         "physicalFrame=[0, 0, 0, 0], deviceSize=[0, 0]\n")
+    assert compact_viewport(size,density,pie) and logical_viewport(pie)==(720,400,1)
+    assert compact_viewport(size,density,pie.replace("orientation=1","orientation=3"))
+    assert compact_viewport(size,density,pie.replace("\n","\r\n"))
+    for bad in (pie.replace("orientation=1","orientation=0"),
+                pie.replace("720, 400","400, 720"),pie.replace("720, 400","1920, 1080"),
+                pie.replace("displayId=0","displayId=2"),
+                pie.replace("0, 0, 720, 400","1, 0, 721, 400"),
+                pie.replace("ViewportInternal","ViewportVirtual"),
+                pie + pie):
+        assert not compact_viewport(size,density,bad)
+    assert not compact_viewport("Physical size: 400x720",density,pie)
+    assert not compact_viewport(size,"Physical density: 160",pie)
+    assert not compact_viewport(size,density.replace("160","240"),pie)
+    assert not compact_viewport(size+size,density,pie)
     print("PASS authored ROM, 24 disabled WRAM-only entries, safe startup diagnostics; no Android ran")
 
 
