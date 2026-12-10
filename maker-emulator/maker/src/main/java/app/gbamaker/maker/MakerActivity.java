@@ -455,9 +455,9 @@ public final class MakerActivity extends Activity {
         java.util.ArrayList<Runnable> actions=new java.util.ArrayList<>();
         List<CoverCatalog.Cover> retail=CoverCatalog.retailCovers(stage.coverIdentity,alias,stage.patch!=null);
         if(!retail.isEmpty()){
-            labels.add("Libretro · carátulas y capturas de Esmeralda");
+            labels.add("Libretro · carátulas y capturas");
             actions.add(()->chooseCuratedSource(stage,title,owner,search,result,chooseOwnImage,retail,
-                "Se cargarán hasta cinco imágenes desde el catálogo de Libretro en GitHub: carátulas regionales, pantalla de título y captura. El arte del editor sigue siendo de sus titulares. No hay una licencia libre verificada; solo puedes usarlo si tienes derecho a hacerlo."));
+                "GitHub servirá "+retail.size()+" "+(retail.size()==1?"imagen":"imágenes")+" del catálogo de Libretro. No se envía la ROM ni su huella. El arte sigue siendo de sus titulares y no tiene una licencia libre verificada."));
         }
         List<CoverCatalog.Cover> hardware=CoverCatalog.cartridgePhotos(stage.coverIdentity,stage.patch!=null);
         if(!hardware.isEmpty()){
