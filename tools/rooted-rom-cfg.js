@@ -264,6 +264,16 @@ function analyze(rom,entry,blocks,{derivedWordLoads=false,sparseInventory=false}
                 next(fall,key,"sequential",set(registers,dst,
                     base===undefined?undefined:base+(subtract?-amount:amount)));
             }
+            else if(derivedWordLoads&&(op&0xe000)===0&&(op&0x1800)!==0x1800){
+                // Thumb format 1 shifts are immediate. LSR/ASR encode
+                // shift by 32 as zero; LSL zero is the no-shift alias.
+                // Arithmetic never transfers a caller-bound LR witness.
+                const mode=(op>>>11)&3,amount=(op>>>6)&31,value=registers[(op>>>3)&7];
+                const shifted=value===undefined?undefined:mode===0?value<<amount:
+                    mode===1?(amount?value>>>amount:0):
+                    value>>(amount||31);
+                next(fall,key,"sequential",set(registers,op&7,shifted));
+            }
             else if((op&0xf800)===0x2000)
                 next(fall,key,"sequential",set(registers,(op>>>8)&7,op&255));
             else if((op&0xf800)===0x2800)next(fall,key,"sequential",registers); // CMP imm8
