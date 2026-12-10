@@ -18,6 +18,7 @@ import android.hardware.input.InputManager;
 import java.util.HashMap;
 import static com.gitsnup.mgbaandroid.InputState.*;
 import android.view.*;
+import android.view.accessibility.*;
 import java.io.*;
 
 public final class DirectActivity extends Activity implements InputManager.InputDeviceListener {
@@ -668,6 +669,7 @@ public final class DirectActivity extends Activity implements InputManager.Input
         private PadLayout layout=new PadLayout(0,0,settings);
         private final RectF touchMenuHit=new RectF(),speedHit=new RectF();
         private boolean editing;
+        private ToolbarGeometry toolbar=new ToolbarGeometry(0,0,1);
         private int speedPointer=-1;
         private boolean speedCaptured,speedArmed;
         private float speedDownX,speedDownY;
@@ -690,35 +692,64 @@ public final class DirectActivity extends Activity implements InputManager.Input
             removeCallbacks(longSpeed);
             speedPointer=-1;speedCaptured=speedArmed=false;
         }
-        private void drawFastForward(Canvas c,float base){
-            paint.setColor(activeSpeed==FramePacer.NORMAL?0xd0282835:0xeb16495d);
-            c.drawRoundRect(speedHit,base*.018f,base*.018f,paint);
+        private void drawFastForward(Canvas c,float radius){
+            final boolean fast=activeSpeed!=FramePacer.NORMAL;
+            float cx=speedHit.centerX(),cy=speedHit.centerY();
+            paint.setColor(fast?0xf532737a:0xe3282835);
+            c.drawCircle(cx,cy,radius,paint);
             paint.setColor(Color.WHITE);
-            float cx=speedHit.centerX()-base*.054f,cy=speedHit.centerY();
-            float tip=base*.052f,r=base*.025f;
             for(int i=0;i<2;i++){
-                float left=cx+i*tip;
+                float left=cx+radius*(-.52f+i*.49f);
                 fastIcon.reset();
-                fastIcon.moveTo(left,cy-r);
-                fastIcon.lineTo(left+tip,cy);
-                fastIcon.lineTo(left,cy+r);
+                fastIcon.moveTo(left,cy-radius*.35f);
+                fastIcon.lineTo(left+radius*.57f,cy);
+                fastIcon.lineTo(left,cy+radius*.35f);
                 fastIcon.close();
                 c.drawPath(fastIcon,paint);
             }
-            paint.setTextSize(base*.039f);
-            c.drawText((activeSpeed/2)+"×",speedHit.centerX()+base*.071f,
-                cy-(paint.ascent()+paint.descent())/2,paint);
         }
         private final Path fastIcon=new Path();
+        private void setToolbarHit(RectF bounds,float x,float y,float touch){
+            float r=touch/2f;bounds.set(x-r,y-r,x+r,y+r);
+        }
+        private void layoutToolbar(){
+            ToolbarGeometry g=toolbar=new ToolbarGeometry(getWidth(),getHeight(),getResources().getDisplayMetrics().density);
+            setToolbarHit(saveMenuHit,g.x(0),g.centerY,g.hit);
+            setToolbarHit(touchMenuHit,g.x(-1),g.centerY,g.hit);
+            setToolbarHit(speedHit,g.x(1),g.centerY,g.hit);
+            if(editing)saveMenuHit.inset(-g.hit*.35f,0);
+        }
+        private void drawToolbarIcons(Canvas c,float radius){
+            float cx=saveMenuHit.centerX(),cy=saveMenuHit.centerY();
+            paint.setColor(0xe3282835);c.drawCircle(cx,cy,radius,paint);
+            paint.setColor(Color.WHITE);
+            for(int i=-1;i<=1;i++){
+                float y=cy+i*radius*.32f;
+                c.drawRoundRect(cx-radius*.45f,y-radius*.06f,cx+radius*.45f,y+radius*.06f,
+                    radius*.06f,radius*.06f,paint);
+            }
+            cx=touchMenuHit.centerX();cy=touchMenuHit.centerY();
+            paint.setColor(0xe3282835);c.drawCircle(cx,cy,radius,paint);
+            paint.setColor(Color.WHITE);
+            c.drawRoundRect(cx-radius*.62f,cy-radius*.35f,cx+radius*.62f,cy+radius*.35f,
+                radius*.20f,radius*.20f,paint);
+            paint.setColor(0xff282835);
+            c.drawRect(cx-radius*.43f,cy-radius*.08f,cx-radius*.12f,cy+radius*.08f,paint);
+            c.drawRect(cx-radius*.35f,cy-radius*.16f,cx-radius*.20f,cy+radius*.16f,paint);
+            c.drawCircle(cx+radius*.22f,cy+radius*.09f,radius*.08f,paint);
+            c.drawCircle(cx+radius*.40f,cy-radius*.09f,radius*.08f,paint);
+        }
         void startEdit(){
             beforeEdit=settings;
-            editing=true;setPad(settings.copy(),false);
+            editing=true;layoutToolbar();setPad(settings.copy(),false);
+            sendAccessibilityEvent(AccessibilityEvent.TYPE_WINDOW_CONTENT_CHANGED);
             Toast.makeText(DirectActivity.this,"Arrastra cada control y toca GUARDAR. Atrás cancela.",Toast.LENGTH_LONG).show();
         }
         void finishEdit(boolean keep){
-            editing=false;dragId=dragTarget=-1;
+            editing=false;layoutToolbar();dragId=dragTarget=-1;
             setPad(keep?settings:beforeEdit,keep);
             beforeEdit=null;
+            sendAccessibilityEvent(AccessibilityEvent.TYPE_WINDOW_CONTENT_CHANGED);
         }
         boolean editTouch(MotionEvent e){
             int action=e.getActionMasked(), index=e.getActionIndex();
@@ -754,11 +785,116 @@ public final class DirectActivity extends Activity implements InputManager.Input
         }
         private final HashMap<Integer,Integer> pointers=new HashMap<>();
         @Override protected void onSizeChanged(int w,int h,int ow,int oh){
-            layout=new PadLayout(w,h,settings);
+            layout=new PadLayout(w,h,settings);layoutToolbar();
             cancelSpeed();clearStick();dragId=dragTarget=-1;
             input.cancelTouch();
         }
-        Display(){super(DirectActivity.this);paint.setFilterBitmap(false);}
+        Display(){
+            super(DirectActivity.this);
+            paint.setFilterBitmap(false);
+            setImportantForAccessibility(IMPORTANT_FOR_ACCESSIBILITY_YES);
+        }
+        private static final int TOUCH=1, MENU=2, FAST=3, NONE=-1;
+        private int accessibilityFocus=NONE, hovered=NONE;
+        private RectF toolbarBounds(int id){
+            if(id==MENU)return saveMenuHit;
+            if(editing)return null;
+            return id==TOUCH?touchMenuHit:id==FAST?speedHit:null;
+        }
+        private CharSequence toolbarLabel(int id){
+            if(id==TOUCH)return "Controles táctiles";
+            if(id==MENU)return editing?"Guardar controles":"Menú del juego";
+            return activeSpeed==FramePacer.NORMAL?"Avance rápido desactivado":"Avance rápido activado";
+        }
+        private void toolbarEvent(int id,int type){
+            if(id==NONE||getParent()==null)return;
+            AccessibilityEvent ev=AccessibilityEvent.obtain(type);
+            ev.setPackageName(getContext().getPackageName());
+            ev.setClassName("android.widget.Button");
+            ev.setContentDescription(toolbarLabel(id));
+            ev.setSource(this,id);
+            ev.setEnabled(isEnabled());
+            getParent().requestSendAccessibilityEvent(this,ev);
+        }
+        private final AccessibilityNodeProvider toolbarNodes=new AccessibilityNodeProvider(){
+            @Override public AccessibilityNodeInfo createAccessibilityNodeInfo(int id){
+                if(id==NONE){
+                    AccessibilityNodeInfo host=AccessibilityNodeInfo.obtain(Display.this);
+                    Display.this.onInitializeAccessibilityNodeInfo(host);
+                    if(!editing)host.addChild(Display.this,TOUCH);
+                    host.addChild(Display.this,MENU);
+                    if(!editing)host.addChild(Display.this,FAST);
+                    return host;
+                }
+                RectF region=toolbarBounds(id);
+                if(region==null||region.isEmpty())return null;
+                AccessibilityNodeInfo node=AccessibilityNodeInfo.obtain();
+                node.setSource(Display.this,id);node.setParent(Display.this);
+                node.setPackageName(getContext().getPackageName());
+                node.setClassName("android.widget.Button");
+                node.setContentDescription(toolbarLabel(id));
+                node.setVisibleToUser(isShown());
+                node.setEnabled(isEnabled());node.setFocusable(true);node.setClickable(true);
+                node.setAccessibilityFocused(accessibilityFocus==id);
+                node.addAction(AccessibilityNodeInfo.ACTION_CLICK);
+                node.addAction(accessibilityFocus==id?AccessibilityNodeInfo.ACTION_CLEAR_ACCESSIBILITY_FOCUS:
+                    AccessibilityNodeInfo.ACTION_ACCESSIBILITY_FOCUS);
+                if(id==FAST){
+                    node.setLongClickable(true);
+                    node.addAction(new AccessibilityNodeInfo.AccessibilityAction(
+                        AccessibilityNodeInfo.ACTION_LONG_CLICK,"Elegir velocidad"));
+                }
+                Rect bounds=new Rect();region.roundOut(bounds);node.setBoundsInParent(bounds);
+                int[] xy=new int[2];getLocationOnScreen(xy);bounds.offset(xy[0],xy[1]);node.setBoundsInScreen(bounds);
+                return node;
+            }
+            @Override public AccessibilityNodeInfo findFocus(int focus){
+                return focus==AccessibilityNodeInfo.FOCUS_ACCESSIBILITY&&accessibilityFocus!=NONE?
+                    createAccessibilityNodeInfo(accessibilityFocus):null;
+            }
+            @Override public boolean performAction(int id,int action,Bundle args){
+                if(toolbarBounds(id)==null)return false;
+                if(action==AccessibilityNodeInfo.ACTION_ACCESSIBILITY_FOCUS&&accessibilityFocus!=id){
+                    toolbarEvent(accessibilityFocus,AccessibilityEvent.TYPE_VIEW_ACCESSIBILITY_FOCUS_CLEARED);
+                    accessibilityFocus=id;toolbarEvent(id,AccessibilityEvent.TYPE_VIEW_ACCESSIBILITY_FOCUSED);
+                    return true;
+                }
+                if(action==AccessibilityNodeInfo.ACTION_CLEAR_ACCESSIBILITY_FOCUS&&accessibilityFocus==id){
+                    accessibilityFocus=NONE;toolbarEvent(id,AccessibilityEvent.TYPE_VIEW_ACCESSIBILITY_FOCUS_CLEARED);
+                    return true;
+                }
+                if(action==AccessibilityNodeInfo.ACTION_CLICK){
+                    if(id==MENU){if(editing)finishEdit(true);else showSaveMenu();}
+                    else if(id==TOUCH)showTouchMenu();
+                    else if(id==FAST)toggleSpeed();
+                    toolbarEvent(id,AccessibilityEvent.TYPE_VIEW_CLICKED);
+                    return true;
+                }
+                if(id==FAST&&action==AccessibilityNodeInfo.ACTION_LONG_CLICK){
+                    selectSpeed();toolbarEvent(id,AccessibilityEvent.TYPE_VIEW_LONG_CLICKED);return true;
+                }
+                return false;
+            }
+        };
+        @Override public AccessibilityNodeProvider getAccessibilityNodeProvider(){return toolbarNodes;}
+        @Override public boolean dispatchHoverEvent(MotionEvent event){
+            AccessibilityManager manager=(AccessibilityManager)getContext().getSystemService(ACCESSIBILITY_SERVICE);
+            if(manager!=null&&manager.isTouchExplorationEnabled()){
+                int next=NONE;
+                if(event.getActionMasked()!=MotionEvent.ACTION_HOVER_EXIT)
+                    for(int i=TOUCH;i<=FAST;i++){
+                        RectF hit=toolbarBounds(i);
+                        if(hit!=null&&hit.contains(event.getX(),event.getY())){next=i;break;}
+                    }
+                if(next!=hovered){
+                    toolbarEvent(next,AccessibilityEvent.TYPE_VIEW_HOVER_ENTER);
+                    toolbarEvent(hovered,AccessibilityEvent.TYPE_VIEW_HOVER_EXIT);
+                    hovered=next;
+                }
+                if(next!=NONE)return true;
+            }
+            return super.dispatchHoverEvent(event);
+        }
         @Override protected void onDraw(Canvas c){
             c.drawColor(Color.BLACK);
             float scale=Math.min(getWidth()/240f,getHeight()/160f);
@@ -803,22 +939,16 @@ public final class DirectActivity extends Activity implements InputManager.Input
                     c.drawText(arrows[i],pX+dx,pY+dy-(paint.ascent()+paint.descent())/2,paint);
                 }
             }
-            float saveW=base*.28f,saveH=base*.09f;
-            saveMenuHit.set(getWidth()*.5f-saveW*.5f,base*.018f,getWidth()*.5f+saveW*.5f,base*.018f+saveH);
-            paint.setColor(0xd0282835);
-            c.drawRoundRect(saveMenuHit,base*.018f,base*.018f,paint);
-            paint.setColor(Color.WHITE);
-            paint.setTextSize(base*.043f);
-            c.drawText(editing?"GUARDAR":"MENÚ",saveMenuHit.centerX(),saveMenuHit.centerY()-(paint.ascent()+paint.descent())/2,paint);
-            if(!editing){
-                touchMenuHit.set(saveMenuHit);touchMenuHit.offset(-base*.30f,0);
-                paint.setColor(0xd0282835);
-                c.drawRoundRect(touchMenuHit,base*.018f,base*.018f,paint);
+            if(editing){
+                float middle=saveMenuHit.centerY(),radius=toolbar.radius;
+                paint.setColor(0xe3282835);
+                c.drawRoundRect(saveMenuHit.left,middle-radius,saveMenuHit.right,middle+radius,radius,radius,paint);
                 paint.setColor(Color.WHITE);
-                paint.setTextSize(base*.039f);
-                c.drawText("CONTROLES",touchMenuHit.centerX(),touchMenuHit.centerY()-(paint.ascent()+paint.descent())/2,paint);
-                speedHit.set(saveMenuHit);speedHit.offset(base*.30f,0);
-                drawFastForward(c,base);
+                paint.setTextSize(radius*.78f);
+                c.drawText("GUARDAR",saveMenuHit.centerX(),middle-(paint.ascent()+paint.descent())/2,paint);
+            }else{
+                drawToolbarIcons(c,toolbar.radius);
+                drawFastForward(c,toolbar.radius);
             }
             paint.setTextAlign(Paint.Align.LEFT);
             if(fresh && !canvasReported){canvasReported=true;drawn=true;Log.i(TAG,"First mGBA bitmap drawn on Android Canvas");setSoundActive(active);}
