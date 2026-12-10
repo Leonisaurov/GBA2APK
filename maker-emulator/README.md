@@ -28,8 +28,9 @@ encontrada en línea se conserva localmente para reconstruir desde el historial 
    por origen cuando corresponde, y confirma la instalación por separado.
 3. En **Controles**, elige tema, cruceta o joystick y modifica la posición.
    **Guardar** confirma la distribución; **Atrás** cancela los cambios.
-4. **Vel.** alterna entre 1× y la velocidad elegida en **Partidas** (0.5×–5×).
-   El audio se silencia fuera de 1×; alcanzar el multiplicador depende del dispositivo.
+4. El botón de avance rápido alterna entre 1× y la velocidad elegida. Mantén
+   pulsado para guardar un valor entre 2× y 5×. El audio sigue activo y sube
+   de tono al acelerar; alcanzar el multiplicador depende del dispositivo.
 5. En **Partidas** están el guardado rápido, el autoguardado y cinco ranuras,
    el mapeo de mandos HID reconocidos por Android, los grupos locales de trucos
    y el sensor solar manual o la vibración opcional en juegos compatibles. Los trucos afectan solo RAM
