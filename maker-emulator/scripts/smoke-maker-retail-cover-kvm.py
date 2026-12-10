@@ -125,6 +125,13 @@ def tile(name):
                      and n.get("content-desc","").startswith("Carátula · "+name+","))
 
 
+def preview_title(name):
+    # MakerActivity.showCoverPreview passes the cover title through labelText,
+    # which uses at most 48 Unicode code points. These fixtures lack controls
+    # or surrounding whitespace. A truncated title alone cannot prove variant.
+    return ("Carátula · "+name)[:48]
+
+
 def preview_pixels(dev, target):
     capture=subprocess.check_output(dev.cmd+["exec-out","screencap","-p"],timeout=10)
     frame=png.decode(capture); w,h=frame[:2]
@@ -172,10 +179,14 @@ def run(args,work,rom,cache):
     for name in (MAIN,ALT):dev.finds(tile(name),scroll=True,label=name)
     assert not any(tile(FOREIGN)(node) or tile(DEMO)(node) for node in dev.dump())
     dev.click(dev.finds(tile(ALT),scroll=True,label="select alternate"))
-    dev.see("Carátula · "+ALT)
-    dev.see("Al usarla confirmas que tienes permiso.")
+    dev.see(preview_title(ALT),label="truncated preview title")
+    dev.see("Al usarla confirmas que tienes permiso.",label="artwork preview permission notice")
+    use=dev.finds(lambda n:cover.consent_button("positive")(n) and
+                  dev.exact("Usar portada")(n) and n.get("enabled")=="true",
+                  label="enabled Use Cover button in artwork preview")
     preview_pixels(dev,ART[ALT])
-    dev.tap("Usar portada")
+    print("PASS alternate preview shows exact fixture pixels and an enabled selection button",flush=True)
+    dev.click(use)
     dev.tap("Crear APK",scroll=True)
     exported=work/"synthetic-export.apk"
     dev.exported(exported)
@@ -200,6 +211,8 @@ def self_test(work,rom,cache):
             try:verify_export(probe,rom.read_bytes())
             except AssertionError:pass
             else:raise AssertionError("base icon wrongly accepted as alternate")
+    assert preview_title(ALT)=="Carátula · QA Cover Lab (Europe) (En,Fr,De,Es,It"
+    assert preview_title(ALT)==preview_title(MAIN) and preview_title(ALT)!="Carátula · "+ALT
     assert tile(ALT)(ET.Element("node",{"package":MAKER,"clickable":"true","enabled":"true",
         "content-desc":"Carátula · "+ALT+", Libretro"}))
     print("PASS authored media, APK colour/credit control, and owned tile oracle; Android not run")
