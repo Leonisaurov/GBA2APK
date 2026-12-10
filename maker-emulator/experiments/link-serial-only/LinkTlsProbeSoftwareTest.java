@@ -1,0 +1,55 @@
+package com.gitsnup.mgbaandroid;
+
+import java.net.InetAddress;
+import java.security.KeyPair;
+import java.security.KeyPairGenerator;
+import java.security.PrivateKey;
+import java.security.cert.X509Certificate;
+import java.util.concurrent.FutureTask;
+import java.util.concurrent.TimeUnit;
+import java.util.concurrent.atomic.AtomicInteger;
+import javax.net.ssl.KeyManager;
+import javax.net.ssl.SSLHandshakeException;
+import javax.net.ssl.SSLSocket;
+
+public final class LinkTlsProbeSoftwareTest {
+    static String protocol="TLSv1.2";
+    private static void check(boolean v){if(!v)throw new AssertionError("TLS probe software control");}
+
+    public static void main(String[] args)throws Exception{
+        KeyPairGenerator rsa=KeyPairGenerator.getInstance("RSA");rsa.initialize(2048);
+        KeyPair pair=rsa.generateKeyPair();
+        X509Certificate cert=LinkTlsProbeCertificate.create(pair);
+        cert.checkValidity();cert.verify(pair.getPublic());
+        java.lang.reflect.Constructor<?> constructor=Class.forName("com.gitsnup.mgbaandroid.DirectLanKeys$HostKey")
+            .getDeclaredConstructor(String.class,PrivateKey.class,X509Certificate.class);
+        constructor.setAccessible(true);
+        KeyManager mgr=(KeyManager)constructor.newInstance("jvm-control",pair.getPrivate(),cert);
+        InetAddress loop=InetAddress.getByAddress(new byte[]{127,0,0,1});
+        for(String p:new String[]{"TLSv1.2","TLSv1.3"}){
+            protocol=p;
+            AtomicInteger approvals=new AtomicInteger();
+            for(boolean wrongPin:new boolean[]{false,true}){
+                try(DirectLanTls.Host host=new DirectLanTls.Host(loop,new KeyManager[]{mgr},cert,true)){
+                    FutureTask<Boolean> peer=new FutureTask<>(()->{
+                        try(SSLSocket accepted=host.accept(()->{approvals.incrementAndGet();return true;})){
+                            return p.equals(accepted.getSession().getProtocol());
+                        }catch(java.io.IOException rejected){return false;}
+                    });
+                    Thread t=new Thread(peer,"provider-jvm-control");t.setDaemon(true);t.start();
+                    String[] bits=host.invite.encode().split(":");
+                    if(wrongPin)bits[3]="AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA";
+                    try(SSLSocket client=DirectLanTls.join(DirectLanTls.parse(String.join(":",bits),true))){
+                        check(!wrongPin&&p.equals(client.getSession().getProtocol()));
+                        check(peer.get(10,TimeUnit.SECONDS));
+                    }catch(SSLHandshakeException rejection){
+                        check(wrongPin&&"GUEST_FAILURE_CERT".equals(LinkLabTlsTrace.failure(false,rejection)));
+                        check(!peer.get(10,TimeUnit.SECONDS));
+                    }
+                }
+            }
+            check(approvals.get()==1);
+            System.out.println("PASS JVM software "+p+" exact pin and wrong-pin refusal before approval");
+        }
+    }
+}
