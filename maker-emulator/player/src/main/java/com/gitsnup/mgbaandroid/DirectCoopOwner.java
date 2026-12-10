@@ -253,6 +253,11 @@ final class DirectCoopOwner {
                     return profile.abi()==4&&DirectCoopNative.arm(c,profile.romSha256(),profile.romSize());
                 }catch(UnsatisfiedLinkError off){return false;}
             }
+            public int keyboardStage(){
+                if(!exactChatProfile())return -1;
+                long[] row=DirectCoopNative.chatContact(c);
+                return row!=null&&row.length==2&&row[0]>=0&&row[0]<=8?(int)row[0]:-1;
+            }
             public byte[] confirmedText(){return exactChatProfile()?DirectCoopNative.confirmedText(c):null;}
             public boolean ackText(long e,long t){return exactChatProfile()&&DirectCoopNative.ackText(c,e,t);}
             public long[] menuPoll(){return DirectCoopNative.menuPoll(c);}
