@@ -453,12 +453,8 @@ public final class MakerActivity extends Activity {
         String reference=CoverCatalogPolicy.referencePage(alias);
         java.util.ArrayList<String> labels=new java.util.ArrayList<>();
         java.util.ArrayList<Runnable> actions=new java.util.ArrayList<>();
-        List<CoverCatalog.Cover> retail=CoverCatalog.retailCovers(stage.coverIdentity,alias,stage.patch!=null);
-        if(!retail.isEmpty()){
-            labels.add("Libretro · carátulas y capturas");
-            actions.add(()->chooseCuratedSource(stage,title,owner,search,result,chooseOwnImage,retail,
-                "GitHub servirá "+retail.size()+" "+(retail.size()==1?"imagen":"imágenes")+" del catálogo de Libretro. No se envía la ROM ni su huella. El arte sigue siendo de sus titulares y no tiene una licencia libre verificada."));
-        }
+        labels.add("Buscar carátulas y capturas en Libretro");
+        actions.add(()->chooseRetailIndex(stage,title,owner,search,result,chooseOwnImage));
         List<CoverCatalog.Cover> hardware=CoverCatalog.cartridgePhotos(stage.coverIdentity,stage.patch!=null);
         if(!hardware.isEmpty()){
             labels.add("GB Hardware Database · fotos de la placa");
@@ -489,6 +485,75 @@ public final class MakerActivity extends Activity {
         new AlertDialog.Builder(this).setTitle("Portada o ícono").setItems(labels.toArray(new String[0]),
             (d,index)->{if(coverDialogActive(stage,owner))actions.get(index).run();})
             .setNegativeButton("Cerrar",null).show();
+    }
+
+    private void chooseRetailIndex(Prepared stage,String title,AlertDialog owner,Button search,
+                                   CoverChoice result,Runnable chooseOwnImage){
+        if(!coverDialogActive(stage,owner))return;
+        LinearLayout form=new LinearLayout(this);
+        form.setOrientation(LinearLayout.VERTICAL);
+        form.setPadding(coverDp(18),0,coverDp(18),0);
+        EditText typed=new EditText(this);
+        typed.setSingleLine(true);
+        typed.setHint("Título exacto en el catálogo");
+        typed.setFilters(new android.text.InputFilter[]{new android.text.InputFilter.LengthFilter(160)});
+        typed.setText(title);
+        form.addView(typed);
+        TextView regionHeader=new TextView(this);
+        regionHeader.setText("Filtrar edición por región");
+        form.addView(regionHeader);
+        android.widget.Spinner regions=new android.widget.Spinner(this);
+        android.widget.ArrayAdapter<String> choices=new android.widget.ArrayAdapter<>(this,
+            android.R.layout.simple_spinner_dropdown_item,RetailCoverCatalog.REGIONS);
+        regions.setAdapter(choices);
+        form.addView(regions);
+        new AlertDialog.Builder(this).setTitle("Buscar en Libretro")
+            .setMessage("Se consulta el índice público de GBA en GitHub y se cargan hasta seis imágenes. "
+                +"El título, la región y los datos de tu ROM se comparan en tu dispositivo. "
+                +"El arte sigue siendo de sus titulares; úsalo solo si tienes derecho a hacerlo.")
+            .setView(form).setNegativeButton("Cancelar",null).setPositiveButton("Buscar",(d,w)->{
+                final String name=typed.getText().toString().trim();
+                final String alias=stage.coverIdentity.suggestedQuery(CoverSearchPlan.normalizeTitle(name),stage.patch!=null);
+                final int region=regions.getSelectedItemPosition();
+                if(name.length()<2 || name.indexOf('/')>=0 || name.indexOf('\\')>=0){
+                    coverError(stage,owner,search,"Escribe solo el título del juego, no una ruta.");return;
+                }
+                search.setEnabled(false);
+                search.setText("Consultando Libretro…");
+                java.util.concurrent.atomic.AtomicBoolean active=new java.util.concurrent.atomic.AtomicBoolean(true);
+                AlertDialog progress=new AlertDialog.Builder(this).setTitle("Consultando Libretro")
+                    .setMessage("La primera búsqueda descarga el índice público. Puedes cancelar.")
+                    .setNegativeButton("Cancelar",null).create();
+                java.util.concurrent.Future<?> task=executor.submit(()->{
+                    try{
+                        RetailIndex.Snapshot index=RetailIndex.load(getCacheDir());
+                        if(!active.get())return;
+                        List<CoverCatalog.Cover> matches=CoverCatalog.retailCovers(index,name,alias,region,
+                            stage.patch==null?stage.coverIdentity.code:"");
+                        runOnUiThread(()->{
+                            if(!active.getAndSet(false) || !coverDialogActive(stage,owner))return;
+                            progress.dismiss();
+                            search.setEnabled(true);search.setText("Buscar portada");
+                            String note=matches.isEmpty()?"No encontré ese título en esa región. Prueba el nombre exacto de la edición, otro idioma o Cualquier región.":null;
+                            if(index.cached)note=(note==null?"":note+"\n")+"Libretro no respondió; resultados del último índice guardado.";
+                            showCoverGallery(stage,name,owner,search,result,chooseOwnImage,matches,note);
+                        });
+                    }catch(IOException e){
+                        runOnUiThread(()->{
+                            if(!active.getAndSet(false) || !coverDialogActive(stage,owner))return;
+                            progress.dismiss();
+                            coverError(stage,owner,search,"No pude consultar Libretro. "+message(e));
+                        });
+                    }
+                });
+                progress.setOnDismissListener(dismissed->{
+                    if(active.getAndSet(false)){
+                        task.cancel(true);
+                        search.setEnabled(true);search.setText("Buscar portada");
+                    }
+                });
+                progress.show();
+            }).show();
     }
 
     private void chooseCuratedSource(Prepared stage,String title,AlertDialog owner,Button search,CoverChoice result,

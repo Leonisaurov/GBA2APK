@@ -94,9 +94,9 @@ final class CoverCatalog {
         return covers;
     }
 
-    static List<Cover> retailCovers(CoverIdentity identity,String canonicalTitle,boolean patched){
+    static List<Cover> retailCovers(RetailIndex.Snapshot index,String title,String alias,int region,String localCodeHint){
         List<Cover> covers=new ArrayList<>();
-        for(RetailCoverCatalog.Entry e:RetailCoverCatalog.find(identity.code,canonicalTitle,patched))
+        for(RetailCoverCatalog.Entry e:RetailCoverCatalog.find(index.paths,title,alias,region,localCodeHint))
             covers.add(new Cover(e.title,e.url,e.page,"", "",e.credit(),"Imagen de la edición indicada, no implica permiso ni aprobación del editor."));
         return covers;
     }
