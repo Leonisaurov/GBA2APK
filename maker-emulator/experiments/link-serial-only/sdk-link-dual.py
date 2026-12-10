@@ -15,6 +15,45 @@ spec=importlib.util.spec_from_file_location("lab",Path(__file__).with_name("sdk-
 lab=importlib.util.module_from_spec(spec)
 spec.loader.exec_module(lab)
 ROUTE=ipaddress.IPv4Network("10.0.2.0/24")
+WIFI_SSID=b"AndroidWifi"
+
+
+def wifi_status(raw,ssid=WIFI_SSID):
+    lines={line.strip() for line in (raw or b"").splitlines()}
+    enabled=b"Wifi is enabled" in lines
+    associated=(b"Wifi is connected to "+ssid in lines or
+                b'Wifi is connected to "'+ssid+b'"' in lines)
+    return enabled, enabled and associated
+
+
+def provision_wifi(device,role):
+    def snapshot():
+        return wifi_status(device.run("shell","cmd","wifi","status",seconds=5,optional=True))
+    device.run("shell","svc","wifi","enable",seconds=7)
+    lab.wait(f"shared_wifi_enabled: role {role} did not enable Wi-Fi",
+             lambda:True if snapshot()[0] else None,24)
+    if not snapshot()[1]:
+        # Explicitly request the official emulator AP exactly once; this is
+        # neither a fabricated IP nor an adb redirect.
+        reply=device.run("shell","cmd","wifi","connect-network",WIFI_SSID.decode("ascii"),"open",
+                         seconds=8,optional=True)
+        if reply is None:
+            raise lab.Fail(f"shared_wifi_associate: role {role} shell connect command unavailable")
+    lab.wait(f"shared_wifi_associate: role {role} did not join AndroidWifi",
+             lambda:True if snapshot()[1] else None,36)
+    lab.step(f"PASS shared_wifi_associate: role {role} joined AndroidWifi")
+    def dhcp():
+        raw=device.run("shell","ip","-o","-4","addr","show","dev","wlan0",seconds=5,optional=True)
+        if raw is None:
+            return None
+        try:
+            return wifi_ip(raw)
+        except lab.Fail:
+            return None
+    result=lab.wait(f"shared_wifi_dhcp: role {role} associated but did not obtain one usable WLAN IPv4",
+                    dhcp,45)
+    lab.step(f"PASS shared_wifi_dhcp: role {role} got a usable WLAN IPv4")
+    return result
 
 
 def wifi_ip(raw):
@@ -125,7 +164,9 @@ def run(args):
         if any(d.run("shell","getprop","ro.kernel.qemu").strip()!=b"1" for d in devices):
             raise lab.Fail("refusing anything other than two disposable SDK emulators")
         try:
-            ips=[wifi_ip(d.run("shell","ip","-o","-4","addr","show","dev","wlan0")) for d in devices]
+            with ThreadPoolExecutor(max_workers=2) as network:
+                requests=[network.submit(provision_wifi,d,i) for i,d in enumerate(devices)]
+                ips=[job.result() for job in requests]
             if ips[0]==ips[1]:
                 raise lab.Fail("shared_wifi: isolated/duplicate AVD WLAN addresses; no direct test")
             for role,(d,path) in enumerate(zip(devices,endpoint_paths)):

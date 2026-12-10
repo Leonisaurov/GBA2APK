@@ -72,7 +72,13 @@ Run the manual workflow with `topology=two-android-wifi` or set both
 runner and Android Emulator 36.5+; see
 [Android's shared Wi-Fi and legacy isolation documentation](https://developer.android.com/studio/run/emulator-networking-interconnect).
 
-Both AVDs boot fresh with API 28. The gate requires distinct `wlan0`
+The dual topology boots both AVDs with API 35. The successful single-AVD
+Android↔desktop control intentionally still uses API 28. The initial dual
+API 28 attempt booted both AVDs but never obtained a usable WLAN IPv4 on
+role 0. For API 35, the lab separately checks Wi-Fi enabled, actual
+association to the emulator's AndroidWifi AP, and WLAN IPv4 assignment;
+it requests association once if it didn't happen automatically.
+The gate requires distinct `wlan0`
 addresses and the Android host's unchanged invitation for its real WLAN
 IP: no loopback alias as destination, port forwarding, native desktop peer,
 or relay. It uses both exact authored fixture APKs, confirms the host ACCEPT

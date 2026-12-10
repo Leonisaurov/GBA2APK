@@ -12,12 +12,13 @@ mat="$(realpath "$1")"
 emu="$ANDROID_SDK_ROOT/emulator/emulator"
 adb="$ANDROID_SDK_ROOT/platform-tools/adb"
 avd="$(realpath "$ANDROID_SDK_ROOT/cmdline-tools/latest/bin/avdmanager")"
-image="system-images;android-28;google_apis;x86_64"
+api=35
+image="system-images;android-$api;google_apis;x86_64"
 aapt="$ANDROID_SDK_ROOT/build-tools/35.0.0/aapt2"
 [[ "$avd" == "$ANDROID_SDK_ROOT/cmdline-tools/"*/bin/avdmanager &&
     -x "$avd" && -x "$emu" && -x "$adb" && -x "$aapt" &&
-    -s "$ANDROID_SDK_ROOT/system-images/android-28/google_apis/x86_64/system.img" ]] || {
-    echo 'Dual lab needs a physical isolated SDK cmdline-tools + Android 28 image' >&2; exit 78; }
+    -s "$ANDROID_SDK_ROOT/system-images/android-$api/google_apis/x86_64/system.img" ]] || {
+    echo 'Dual lab needs a physical isolated SDK cmdline-tools + Android 35 image' >&2; exit 78; }
 version="$(bash ./sdk-link-wifi-version.sh "$ANDROID_SDK_ROOT/emulator/source.properties")"
 echo "PASS dual_emulator_version: SDK Emulator $version advertises shared Wi-Fi"
 if ! accel="$("$emu" -accel-check 2>&1)" ||
@@ -43,8 +44,15 @@ trap 'exit 143' TERM
 for role in 0 1; do
     path="$mat/player"; [[ "$role" == 0 ]] && path="$mat/player-host"
     "$aapt" dump badging "$path/link-role$role-qa.apk" >"$tmp/apk-$role"
-    grep -Eq "^package: name='app[.]gbamaker[.]game[.]g[0-9a-f]{16}'.* versionName='[0-9.]+-lab'" "$tmp/apk-$role" || {
-        echo 'Refusing any APK other than a -lab role fixture' >&2; exit 64; }
+    grep -Eq "^package: name='app[.]gbamaker[.]game[.]g[0-9a-f]{16}'.* versionName='[0-9.]+-lab'" "$tmp/apk-$role" ||
+        { echo 'Refusing any APK other than a -lab role fixture' >&2; exit 64; }
+    grep -Fxq "targetSdkVersion:'34'" "$tmp/apk-$role" ||
+        { echo 'Unexpected lab target SDK; no permission assumptions made' >&2; exit 64; }
+    "$aapt" dump permissions "$path/link-role$role-qa.apk" >"$tmp/permissions-$role"
+    for permission in INTERNET ACCESS_NETWORK_STATE; do
+        grep -Eq "uses-permission: name='android[.]permission[.]$permission'$" "$tmp/permissions-$role" ||
+            { echo "Missing required lab permission: $permission" >&2; exit 64; }
+    done
 done
 unset ANDROID_SDK_HOME
 export ANDROID_USER_HOME="$tmp/android-user" ANDROID_EMULATOR_HOME="$tmp/android-user"
@@ -75,20 +83,13 @@ for i in 0 1; do
         fi
         sleep 2
     done
+    actual_api="$(timeout 5 "$adb" -s "${serial[i]}" shell getprop ro.build.version.sdk | tr -d '\r')"
+    [[ "$actual_api" == "$api" ]] || { echo "FAIL dual_boot: role $i did not boot the selected API $api"; exit 78; }
     "$adb" -s "${serial[i]}" shell wm size 400x720
     "$adb" -s "${serial[i]}" shell wm density 160
     "$adb" -s "${serial[i]}" shell input keyevent 82
     "$adb" -s "${serial[i]}" shell wm dismiss-keyguard || true
-    "$adb" -s "${serial[i]}" shell svc wifi enable
 done
-echo "PASS dual_boot: two disposable Android 28 AVDs, emulator $version"
-# Distinct IPs are checked before installing; give virtual DHCP bounded time.
-for i in 0 1; do
-    end=$((SECONDS+35))
-    while ! timeout 5 "$adb" -s "${serial[i]}" shell ip -o -4 addr show dev wlan0 | grep -Eq 'inet 10[.]0[.]2[.]'; do
-        if ((SECONDS>=end)); then echo "FAIL shared_wifi: role $i never got WLAN DHCP"; exit 78; fi
-        sleep 2
-    done
-done
+echo "PASS dual_boot: two disposable Android API $api AVDs, emulator $version"
 timeout 430 python3 -B sdk-link-dual.py --adb "$adb" --host-serial "${serial[0]}" \
     --guest-serial "${serial[1]}" --materials "$mat" --private "$tmp"
