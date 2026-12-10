@@ -28,6 +28,8 @@ final class DirectCoopPanel {
     private final BooleanSupplier permitted;
     private final Runnable disable;
     private final VerifiedCoopProfile profile;
+    private final BooleanSupplier chatAvailable,chatEnabled;
+    private final java.util.function.Consumer<Boolean> enableChat;
     private final ThreadPoolExecutor work=new ThreadPoolExecutor(1,1,0,TimeUnit.MILLISECONDS,
         new ArrayBlockingQueue<>(1),r->background("MakerLanPair",r));
     private Attempt attempt;
@@ -40,6 +42,8 @@ final class DirectCoopPanel {
         boolean reaches(InetAddress other){return DirectLanOptIn.sameSubnet(address,prefix,other);}
     }
     private static final class Attempt {
+        final boolean chat;
+        Attempt(boolean chat){this.chat=chat;}
         volatile boolean cancelled;
         volatile DirectCoopLanTls.Host host;
         volatile DirectCoopSession wire;
@@ -54,8 +58,10 @@ final class DirectCoopPanel {
             if(h!=null)background("MakerLanCancel",()->{try{h.close();}catch(Exception ignored){}}).start();
         }
     }
-    DirectCoopPanel(Activity a,Peer p,BooleanSupplier allow,Runnable revoke,VerifiedCoopProfile verified){
+    DirectCoopPanel(Activity a,Peer p,BooleanSupplier allow,Runnable revoke,VerifiedCoopProfile verified,
+                    BooleanSupplier chatAvailable,BooleanSupplier chatEnabled,java.util.function.Consumer<Boolean> enableChat){
         activity=a;peer=p;permitted=allow;disable=revoke;profile=java.util.Objects.requireNonNull(verified);
+        this.chatAvailable=chatAvailable;this.chatEnabled=chatEnabled;this.enableChat=enableChat;
     }
     private static Thread background(String name,Runnable r){
         Thread t=new Thread(r,name);t.setDaemon(true);return t;
@@ -98,16 +104,26 @@ final class DirectCoopPanel {
                     }).setNegativeButton("Volver",null).create());
                 return;
             }
-            show(new AlertDialog.Builder(activity).setTitle("Co‑op")
+            AlertDialog.Builder linked=new AlertDialog.Builder(activity).setTitle("Co‑op")
                 .setMessage(channel==null?"Emparejamiento pendiente.":"Link conectado. En el juego, entra a Start > Coop. Los avatares solo aparecen si ambos aceptan.")
-                .setNeutralButton("Desactivar Link",(d,w)->disable.run())
-                .setNegativeButton("Volver",null).setPositiveButton("Desconectar",(d,w)->stop()).create());
+                .setNegativeButton("Volver",null).setPositiveButton("Desconectar",(d,w)->stop());
+            if(chatAvailable.getAsBoolean()&&chatEnabled.getAsBoolean())
+                linked.setNeutralButton("Desactivar chat",(d,w)->{enableChat.accept(false);stop();});
+            else linked.setNeutralButton("Desactivar Link",(d,w)->disable.run());
+            show(linked.create());
             return;
         }
-        show(new AlertDialog.Builder(activity).setTitle("Co‑op · Link por Wi‑Fi")
+        AlertDialog.Builder ready=new AlertDialog.Builder(activity).setTitle("Co‑op · Link por Wi‑Fi")
             .setMessage("Ambos necesitan la misma ROM parcheada. Conectar Link no comparte nada del juego. Dentro del juego, una persona invita y la otra acepta. Así comparten el nombre, el avatar y la posición. Tu aspecto se elige en Start > Aspecto. La partida no se comparte.")
             .setNegativeButton("Pegar invitación",(d,w)->selectNetwork(false))
-            .setPositiveButton("Crear invitación",(d,w)->selectNetwork(true)).create());
+            .setPositiveButton("Crear invitación",(d,w)->selectNetwork(true));
+        if(chatAvailable.getAsBoolean()){
+            ready.setNeutralButton(chatEnabled.getAsBoolean()?"Chat activado":"Chat desactivado",(d,w)->{
+                if(!permitted.getAsBoolean())return;
+                enableChat.accept(!chatEnabled.getAsBoolean());showMenu();
+            });
+        }
+        show(ready.create());
     }
     private void selectNetwork(boolean host){
         if(!permitted.getAsBoolean())return;
@@ -139,7 +155,7 @@ final class DirectCoopPanel {
         if(!permitted.getAsBoolean())return;
         if(invite!=null&&!local.reaches(invite.addr)){toast("La invitación apunta a otra red local");return;}
         if(attempt!=null||channel!=null)return;
-        Attempt p=new Attempt();attempt=p;
+        Attempt p=new Attempt(chatAvailable.getAsBoolean()&&chatEnabled.getAsBoolean());attempt=p;
         show(new AlertDialog.Builder(activity).setTitle("Preparando co‑op")
             .setMessage("Mantén esta aplicación abierta.").setNegativeButton("Cancelar",(d,w)->stop())
             .setOnCancelListener(d->stop()).create());
@@ -149,7 +165,7 @@ final class DirectCoopPanel {
                 try{
                     if(p.cancelled)return;
                     DirectCoopLanTls.Authenticated socket=role==0?hostSocket(local,p):DirectCoopLanTls.join(invite,local.net.getSocketFactory(),p.guest);
-                    p.wire=DirectCoopSession.fromLan(socket,profile);
+                    p.wire=DirectChatEndpoints.pair(socket,profile,p.chat);
                     if(p.cancelled){p.wire.close();return;}
                     activity.runOnUiThread(()->{
                         if(!current(p)){p.wire.close();return;}

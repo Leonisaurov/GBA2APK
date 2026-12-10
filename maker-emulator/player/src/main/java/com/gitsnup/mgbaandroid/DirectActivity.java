@@ -94,6 +94,43 @@ public final class DirectActivity extends Activity implements InputManager.Input
     private volatile DirectCoopOwner coopOwner;
     private volatile VerifiedCoopProfile coopProfile;
     private DirectCoopPanel coopPanel;
+    private static final String CHAT_OPT_IN="coop_chat_opt_in_v1";
+    private DirectChatOverlay chatOverlay;
+    private volatile boolean chatEnabled;
+    private volatile long chatGeneration;
+    private long chatSerial;
+    private volatile DirectCoopOwner chatOwner;
+    private boolean chatProfileEligible(){return DirectChatEndpoints.profileSupportsChat(coopProfile);}
+    private void setChatEnabled(boolean enabled){
+        chatEnabled=enabled&&chatProfileEligible();
+        getPreferences(MODE_PRIVATE).edit().putBoolean(CHAT_OPT_IN,chatEnabled).apply();
+        if(!chatEnabled)clearChatPresentation();
+    }
+    private void clearChatPresentation(){
+        if(chatOverlay!=null)chatOverlay.endScope();
+        ++chatGeneration;
+    }
+    private void refreshChatPresentation(){
+        clearChatPresentation();
+        if(active&&!closed&&hasWindowFocus()&&chatEnabled&&chatOwner!=null)
+            chatOverlay.startScope(chatGeneration);
+    }
+    private void pollChat(DirectCoopOwner expected){
+        if(expected!=chatOwner||!chatEnabled)return;
+        String line=DirectChatEndpoints.poll(expected);
+        if(line==null)return;
+        long generation=chatGeneration, id=++chatSerial;
+        runOnUiThread(()->{
+            if(active&&!closed&&hasWindowFocus()&&chatEnabled&&chatOwner==expected&&coopOwner==expected
+                    &&generation==chatGeneration)chatOverlay.onVerifiedText(generation,id,line);
+        });
+    }
+    private void removeChatOwner(DirectCoopOwner expected){
+        if(expected!=null&&chatOwner==expected){
+            chatOwner=null;
+            runOnUiThread(()->{if(chatOwner==null)clearChatPresentation();});
+        }
+    }
     private boolean coopMenuEligible(){return coopProfile!=null;}
     private boolean mayUseCoop(){
         return coopMenuEligible()&&lanOptIn!=null&&lanOptIn.permits(active&&!closed&&!isFinishing()&&!isDestroyed());
@@ -109,7 +146,7 @@ public final class DirectActivity extends Activity implements InputManager.Input
                 raw.write(buffer,0,n);
             }
             VerifiedCoopProfile profile=CoopTrust.verifier().parseVerified(raw.toByteArray(),rom,size);
-            return profile!=null&&profile.abi()==4&&profile.romSize()==16*1024*1024?profile:null;
+            return profile!=null&&(profile.abi()==4||DirectChatEndpoints.profileSupportsChat(profile))&&profile.romSize()==16*1024*1024?profile:null;
         }catch(java.io.IOException|RuntimeException bad){return null;}
     }
     private void showCoopMenu(){
@@ -141,7 +178,7 @@ public final class DirectActivity extends Activity implements InputManager.Input
         },this::mayUseCoop,()->{
             if(coopPanel!=null){coopPanel.destroy();coopPanel=null;}
             disableLanLink();
-        },coopProfile);
+        },coopProfile,this::chatProfileEligible,()->chatEnabled,this::setChatEnabled);
         coopPanel.showMenu();
     }
     boolean linkControlsLocked(){return cableStarting || cable.running() || coopOwner!=null;}
@@ -152,7 +189,13 @@ public final class DirectActivity extends Activity implements InputManager.Input
             if(profile==null||profile!=coopProfile||core==0||closed||!active||!drawn||linkControlsLocked()
                 ||activeSpeed!=FramePacer.NORMAL){admitted.close();coopNotice("Vuelve al mapa y desactiva el avance rápido antes de conectar.");return;}
             DirectCoopOwner owner=new DirectCoopOwner(DirectCoopOwner.nativeCore(core,profile),admitted,this::coopNotice);
-            if(owner.startAndBind(admitted::start)){coopOwner=owner;coopNotice("Link conectado. Abre Start > Coop para invitar; estar conectados no comparte datos del juego.");}
+            if(owner.startAndBind(admitted::start)){
+                coopOwner=owner;
+                if(chatEnabled&&chatProfileEligible()&&DirectChatEndpoints.negotiated(admitted)){
+                    DirectChatEndpoints.optIn(owner,true);chatOwner=owner;chatSerial=0;
+                    runOnUiThread(()->{if(coopOwner==owner&&chatOwner==owner)refreshChatPresentation();});
+                }
+                coopNotice("Link conectado. Abre Start > Coop para invitar; estar conectados no comparte datos del juego.");}
             else {coopNotice("No se pudo vincular el mapa. Abre el juego sin cargar un estado rápido e inténtalo desde el mapa.");}
         });
     }
@@ -161,7 +204,7 @@ public final class DirectActivity extends Activity implements InputManager.Input
     }
     private void stopCoop(){
         DirectCoopOwner old=coopOwner;
-        if(old!=null){old.retire(true);coopOwner=null;}
+        if(old!=null){removeChatOwner(old);old.retire(true);coopOwner=null;}
     }
     String linkStatus(){return cable.status();}
     private SlotPreviewStore slots;
@@ -249,7 +292,8 @@ public final class DirectActivity extends Activity implements InputManager.Input
             DirectCoopOwner mod=coopOwner;
             if(mod!=null){
                 mod.pulse(SystemClock.elapsedRealtime());
-                if(mod.retired())coopOwner=null;
+                if(mod.retired()){removeChatOwner(mod);coopOwner=null;}
+                else pollChat(mod);
             }
             rumble.ownerFrame(core);
             synchronized(bitmapLock){game.setPixels(pixels,0,240,0,0,240,160);fresh=true;}
@@ -281,7 +325,12 @@ public final class DirectActivity extends Activity implements InputManager.Input
         if(LAN_LINK_MENU||DirectCoopNative.built())lanOptIn=new DirectLanOptIn(getPreferences(MODE_PRIVATE).getBoolean(LAN_LINK_OPT_IN,false));
         motion=new DirectMotion(this);
         display=new Display();
-        setContentView(display);
+        chatEnabled=getPreferences(MODE_PRIVATE).getBoolean(CHAT_OPT_IN,false);
+        chatOverlay=new DirectChatOverlay(this);
+        FrameLayout scene=new FrameLayout(this);
+        scene.addView(display,new FrameLayout.LayoutParams(-1,-1));
+        scene.addView(chatOverlay,new FrameLayout.LayoutParams(-1,-1));
+        setContentView(scene);
         queue.post(()->{
             try{
                 File cart=new File(getFilesDir(),"cartridge.gba");
@@ -351,6 +400,7 @@ public final class DirectActivity extends Activity implements InputManager.Input
         });
     }
     @Override public void onPause(){
+        clearChatPresentation();
         if(display!=null)display.cancelSpeed();
         rumble.running(false);
         motion.running(false);
@@ -363,6 +413,7 @@ public final class DirectActivity extends Activity implements InputManager.Input
         super.onPause();
     }
     @Override public void onDestroy(){
+        clearChatPresentation();
         battery.close();
         if(lanPanel!=null)lanPanel.destroy();
         if(coopPanel!=null)coopPanel.destroy();
@@ -376,6 +427,7 @@ public final class DirectActivity extends Activity implements InputManager.Input
     }
     @Override public void onWindowFocusChanged(boolean focused){
         super.onWindowFocusChanged(focused);
+        if(focused)refreshChatPresentation();else clearChatPresentation();
         if(!focused){input.clear();if(display!=null){display.cancelSpeed();display.clearStick();display.invalidate();}}
     }
     @Override public void onInputDeviceAdded(int id){}
