@@ -1,5 +1,8 @@
 #include "direct.h"
 #include "direct_motion.h"
+#ifdef MAKER_LINK
+#include "direct_link_bridge.h"
+#endif
 #include <mgba/core/config.h>
 #include <mgba/internal/gba/cheats.h>
 #include <mgba/core/core.h>
@@ -19,6 +22,10 @@
 
 struct Direct {
     struct mCore *core;
+#ifdef MAKER_LINK
+    struct DirectLink *link;
+    bool link_lock;
+#endif
     char *path;
     struct DirectMotion motion;
     struct mCheatSet *cheats[DIRECT_CHEAT_SLOTS];
@@ -215,6 +222,9 @@ int direct_cheat_set(struct Direct *d,int index,int format,const char *lines,boo
     if(!d || index<0 || index>=DIRECT_CHEAT_SLOTS)return -1;
     if(!lines) { cheat_remove(d,index); return 0; }
     if(d->cheat_locked && enable)return -2;
+#ifdef MAKER_LINK
+    if(d->link_lock && enable)return -2;
+#endif
     if(format<0 || format>5 || !*lines || strlen(lines)>8192)return -1;
     struct mCheatDevice *dev=d->core->cheatDevice(d->core);
     struct mCheatSet *set=dev->createSet(dev,NULL);
@@ -257,6 +267,9 @@ invalid:
 
 void direct_close(struct Direct *d) {
     if(!d)return;
+#ifdef MAKER_LINK
+    direct_link_destroy(d->link);  // detach before freeing the mCore owner
+#endif
     direct_audio_enable(d,false);
     direct_rumble_enable(d,false);
     direct_cheat_lock(d,true);
@@ -295,9 +308,7 @@ struct Direct *direct_open(const char *path, const char **error) {
     *error=NULL;
     return d;
 }
-uint32_t direct_frame(struct Direct *d, uint32_t keys, uint32_t *argb) {
-    d->core->setKeys(d->core,keys & 1023);
-    d->core->runFrame(d->core);
+static void copy_frame(const struct Direct *d,uint32_t *argb) {
     for(unsigned i=0;i<DIRECT_PIXELS;i++) {
         uint32_t v=d->pixels[i];
 #ifdef COLOR_16_BIT
@@ -311,8 +322,60 @@ uint32_t direct_frame(struct Direct *d, uint32_t keys, uint32_t *argb) {
         argb[i]=0xff000000U|M_RGB8_TO_NATIVE(v);
 #endif
     }
+}
+uint32_t direct_frame(struct Direct *d, uint32_t keys, uint32_t *argb) {
+#ifdef MAKER_LINK
+    // With a cable active, only the sliced owner path may advance CPU time.
+    if(d->link_lock) return UINT32_MAX;
+#endif
+    d->core->setKeys(d->core,keys & 1023);
+    d->core->runFrame(d->core);
+    copy_frame(d,argb);
     return d->core->frameCounter(d->core);
 }
+#ifdef MAKER_LINK
+int direct_link_begin_game(struct Direct *d,uint64_t generation,unsigned role) {
+    if (!d || d->link_lock) return DIRECT_LINK_BEGIN_FAILED;
+    for (unsigned i=0;i<DIRECT_CHEAT_SLOTS;++i)
+        if (d->cheats[i]) return DIRECT_LINK_BEGIN_CHEATS;  // never silently remove a user's active groups
+    if (!d->link) {
+        d->link=direct_link_create(d->core);
+        if (d->link) direct_link_guard_receiver(d->link,true);
+    }
+    if (!d->link || !direct_link_attach(d->link,generation,role)) return DIRECT_LINK_BEGIN_FAILED;
+    d->link_lock=true;
+    return DIRECT_LINK_BEGIN_OK;
+}
+bool direct_link_game_multi(const struct Direct *d) {
+    return d && d->link && direct_link_is_multi(d->link);
+}
+bool direct_link_game_peer(struct Direct *d,uint64_t generation,bool multi) {
+    return d && d->link_lock && direct_link_peer_multi(d->link,generation,multi);
+}
+enum DirectLinkSlice direct_link_game_work(struct Direct *d,uint32_t keys,unsigned steps,uint32_t *frame) {
+    if (!d || !frame) return DIRECT_LINK_INVALID;
+    if (!d->link_lock) return DIRECT_LINK_LOCAL;
+    enum DirectLinkSlice slice=direct_link_slice(d->link,keys,steps);
+    if (slice==DIRECT_LINK_FRAME) *frame=d->core->frameCounter(d->core);
+    if (slice==DIRECT_LINK_END || slice==DIRECT_LINK_LOCAL) d->link_lock=false;
+    return slice;
+}
+void direct_link_game_pixels(const struct Direct *d,uint32_t *argb) { copy_frame(d,argb); }
+unsigned direct_link_game_transfer(const struct Direct *d) {
+    return d && d->link_lock ? direct_link_transfer(d->link):0;
+}
+bool direct_link_game_take(struct Direct *d,struct DirectLinkEvent *out) {
+    return d && d->link_lock && direct_link_take(d->link,out);
+}
+enum DirectLinkReceived direct_link_game_accept(struct Direct *d,const struct DirectLinkEvent *event) {
+    return d && d->link_lock ? direct_link_receive(d->link,event) : DIRECT_LINK_REFUSED;
+}
+void direct_link_end_game(struct Direct *d) {
+    if (!d || !d->link_lock) return;
+    direct_link_cancel(d->link);
+    d->link_lock=false;
+}
+#endif
 
 // State wrappers are private to this backend. The wrapper binds a snapshot to
 // the loaded ROM and catches incomplete/corrupted files before mGBA sees them.
@@ -361,6 +424,9 @@ static bool readAll(int fd,void *ptr,size_t n) {
 }
 
 int direct_save(struct Direct *d,int slot) {
+#ifdef MAKER_LINK
+    if(d && d->link_lock)return DIRECT_STATE_LINK_ACTIVE;
+#endif
     char dest[PATH_MAX],scratch[PATH_MAX];
     if (!d || !statePath(d,slot,dest)) return DIRECT_STATE_INVALID;
     int pathLength=snprintf(scratch,sizeof scratch,"%s.XXXXXX",dest);
@@ -395,6 +461,9 @@ int direct_save(struct Direct *d,int slot) {
 }
 
 int direct_load(struct Direct *d,int slot) {
+#ifdef MAKER_LINK
+    if(d && d->link_lock)return DIRECT_STATE_LINK_ACTIVE;
+#endif
     char name[PATH_MAX];
     if (!d || !statePath(d,slot,name)) return DIRECT_STATE_INVALID;
     int fd=open(name,O_RDONLY|O_NONBLOCK);

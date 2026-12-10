@@ -93,3 +93,35 @@ foreground lifecycle, and release-gate tests over Android. Cooperative
 cycle balancing in this proof is not a substitute for solving independent
 guest scheduling and real transport latency. Native test success does not
 mean Wi-Fi, Bluetooth or USB are connected.
+
+## JNI/owner bridge increment
+
+`DirectLinkNative` now wraps an actual `Direct` session without duplicating
+cartridge, live memory or battery saves. Its separate frame path only copies
+pixels on FRAME, never while waiting or yielding. `DirectLinkOwner` accepts a
+bounded nonblocking authenticated/preconfirmed Channel; MODE envelopes have
+no game content, and OFFER/ANSWER envelopes only have lease, round, baud and
+the actual serial word. The owner negotiates fresh in-channel epochs after
+mode exit. Only the owner HandlerThread can touch the handles. The Activity
+entry points take an already admitted channel and do not themselves listen,
+pair or authorize. An ordinary single-player launch never creates a link
+driver and keeps the old Direct frame path.
+
+The guest may stage its send word later than an offer arrives. Keep one
+pending offer while allowing at most two guest frames for its latch to be
+prepared, then sample the actual latch to allow legitimate repeated words.
+It is not a substitute for arbitrary Internet latency. An outgoing cable
+word is flushed before additional guest slices may clear it on mode exit.
+For an already admitted clock, a remote mode-exit notice does not cut off
+the completion and its IRQ halfway. A lost response is a bounded host-side
+failure, not a fabricated result; once any peer has observed a word, Link
+cannot guarantee an atomic exchange if another player disconnects.
+
+`bash player/native/tests/check-direct-link-jni.sh` (with pinned PIC mGBA,
+ARM LLVM, and JNI headers as indicated in the script) runs Linux JVM/JNI
+against two real Direct cores over a private in-memory typed channel. The
+test proves reentry, video, distinct local SRAM, native lock of save states
+and cheats, and return to standalone playback/state save after a dropped
+answer. It is not a two-Android network test. LAN pairing/UI, a real two-APK
+validated transport path, performance measurement and hardware acceptance
+remain separate release gates.

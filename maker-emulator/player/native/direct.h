@@ -11,7 +11,7 @@ uint32_t direct_frame(struct Direct *d, uint32_t keys, uint32_t *argb);
 enum { DIRECT_SAVE_QUICK=-1, DIRECT_SAVE_AUTO=0, DIRECT_SAVE_SLOT_COUNT=5 };
 enum DirectStateResult {
     DIRECT_STATE_OK=0, DIRECT_STATE_MISSING=1, DIRECT_STATE_INVALID=2,
-    DIRECT_STATE_IO=3, DIRECT_STATE_INCOMPATIBLE=4
+    DIRECT_STATE_IO=3, DIRECT_STATE_INCOMPATIBLE=4, DIRECT_STATE_LINK_ACTIVE=5
 };
 int direct_save(struct Direct *d, int slot);
 int direct_load(struct Direct *d, int slot);

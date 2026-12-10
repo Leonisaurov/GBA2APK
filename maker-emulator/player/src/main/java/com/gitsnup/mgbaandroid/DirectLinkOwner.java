@@ -1,0 +1,211 @@
+package com.gitsnup.mgbaandroid;
+
+/** The owner never opens sockets, uses filesystem data or waits for a peer.
+ * The caller MUST supply an authenticated and user-confirmed peer channel.
+ * All methods except status()/running() execute on the Direct core owner. */
+final class DirectLinkOwner {
+    static final int MODE=0,OFFER=1,ANSWER=2;
+    static final int SOLO=-1,PENDING=-2;
+    static final int NATIVE_LOCAL=-1,NATIVE_WAIT=-2,NATIVE_YIELD=-3,NATIVE_END=-4,NATIVE_BAD=-5;
+    private static final int MAX_IO=8,MAX_BAD=16,MAX_SLICES=20,STEPS=4096;
+    private static final long MY_BUDGET_NS=4_000_000L,WAIT_TIMEOUT_MS=1500L;
+
+    static final class Packet {
+        public final int kind,word,baud;
+        public final long epoch,round;
+        Packet(int kind,long epoch,long round,int word,int baud){
+            this.kind=kind;this.epoch=epoch;this.round=round;this.word=word;this.baud=baud;
+        }
+        boolean valid() {
+            if(epoch<=0 || kind<MODE || kind>ANSWER) return false;
+            return kind==MODE?round==0 && baud==0 && (word==0 || word==1):
+                    round>0 && round<=0xffffffffL && word>=0 && word<=0xffff && baud>=0 && baud<=3;
+        }
+    }
+    interface Channel {
+        // Reliable and ordered. Return false if enqueue failed. No blocking.
+        boolean send(Packet packet);
+        Packet poll();
+        boolean isClosed();
+        void close(); // schedule transport teardown; don't wait for socket I/O
+    }
+    interface Core {
+        int begin(long core,long generation,int role);
+        boolean multi(long core);
+        boolean peer(long core,long generation,boolean mode);
+        int transfer(long core);
+        boolean take(long core,long[] event);
+        boolean accept(long core,long generation,Packet packet);
+        int work(long core,int keys,int budget,int[] pixels);
+        void cancel(long core);
+    }
+
+    private final Core api;
+    private final long[] event=new long[5];
+    private Channel channel;
+    private long core,nextNativeGeneration,nativeGeneration,epoch,waitSince=-1;
+    private int role,bad,exchange;
+    private boolean local,remote,linked,announced,peerLeftDuringClock;
+    private volatile boolean running;
+    private volatile String status="Enlace desconectado";
+    DirectLinkOwner(){this(DirectLinkNative.API);}
+    DirectLinkOwner(Core api){this.api=api;}
+    boolean running(){return running;}
+    String status(){return status;}
+
+    boolean start(long core,int role,Channel endpoint) {
+        if(core==0 || role<0 || role>1 || endpoint==null) return false;
+        if(running || endpoint.isClosed()){
+            if(endpoint!=channel)endpoint.close();
+            return false;
+        }
+        this.core=core;
+        this.role=role;
+        channel=endpoint;
+        epoch=1;
+        if(!beginEpoch())return false;
+        running=true;
+        return true;
+    }
+    private boolean beginEpoch() {
+        if(nextNativeGeneration==Long.MAX_VALUE)return fail("Se agotó el identificador de enlace");
+        nativeGeneration=++nextNativeGeneration;
+        int rc=api.begin(core,nativeGeneration,role);
+        if(rc!=1) return fail(rc==-1?"Desactiva los trucos antes de enlazar":
+            "El juego está ocupado. Vuelve al menú del juego e inténtalo");
+        linked=remote=announced=peerLeftDuringClock=false;
+        bad=exchange=0;
+        waitSince=-1;
+        status="Ambos: abre el multijugador por cable dentro del juego";
+        return true;
+    }
+    private boolean fail(String why) {
+        status=why;
+        Channel old=channel;
+        channel=null;
+        running=false;
+        if(core!=0)api.cancel(core);
+        core=0;
+        if(old!=null)old.close();
+        return false;
+    }
+    void stop(){fail("Enlace desconectado");}
+    private boolean send(Packet p) {
+        if(channel!=null && p.valid() && channel.send(p))return true;
+        return fail("Se cortó el envío del enlace");
+    }
+    private boolean mode() {
+        boolean present=api.multi(core);
+        if(!announced || present!=local) {
+            local=present;
+            announced=true;
+            if(!send(new Packet(MODE,epoch,0,local?1:0,0)))return false;
+        }
+        if(local && remote && !linked) {
+            if(!api.peer(core,nativeGeneration,true))return fail("No se pudo iniciar el cable GBA");
+            linked=true;
+            status="Cable listo: continúa el multijugador del juego";
+        }
+        return true;
+    }
+    private boolean nextEpoch() {
+        if(epoch==Long.MAX_VALUE)return fail("Se agotó la sesión de enlace");
+        api.cancel(core);
+        ++epoch;
+        return beginEpoch() && mode();
+    }
+    private boolean leaveLocalMode() {
+        if(!send(new Packet(MODE,epoch,0,0,0)))return false;
+        return nextEpoch();
+    }
+    private boolean recv() {
+        if(peerLeftDuringClock)return true;
+        for(int n=0;n<MAX_IO;n++){
+            Packet p=channel.poll();
+            if(p==null)return true;
+            if(!p.valid())return fail("Llegó un paquete de enlace no válido");
+            if(p.epoch<epoch)continue;
+            if(p.epoch>epoch) {
+                if(epoch==Long.MAX_VALUE || p.epoch!=epoch+1 || p.kind!=MODE)
+                    return fail("Llegaron rondas de enlace fuera de orden");
+                if(!nextEpoch())return false;
+            }
+            if(p.kind==MODE){
+                if(p.word==0 && linked) {
+                    if(api.transfer(core)==2) {
+                        // Announced exit is ordered after the already accepted
+                        // word. Do not cancel a valid clock/IRQ just because
+                        // the guest reached its menu ahead of this core.
+                        peerLeftDuringClock=true;
+                        return true;
+                    }
+                    if(!nextEpoch())return false;
+                    continue;
+                }
+                remote=p.word==1;
+                if(!mode())return false;
+                continue;
+            }
+            if(!linked || p.kind!=(role==0?ANSWER:OFFER) || !api.accept(core,nativeGeneration,p)){
+                if(++bad>=MAX_BAD)return fail("Demasiados paquetes de cable fuera de ronda");
+                continue;
+            }
+            if(exchange++==0)status="Intercambiando datos del cable GBA";
+        }
+        return true;
+    }
+    private boolean flush() {
+        for(int i=0;i<MAX_IO;i++){
+            if(!api.take(core,event))return true;
+            if(event[0]!=nativeGeneration || event[2]<0 || event[2]>0xffff ||
+               event[3]!=(role==0?OFFER:ANSWER) || event[4]<0 || event[4]>3)
+                return fail("Salida de cable GBA no válida");
+            if(!send(new Packet((int)event[3],epoch,event[1],(int)event[2],(int)event[4])))return false;
+        }
+        return true;
+    }
+    int render(long player,int keys,int[] argb,long nowMs) {
+        if(!running)return SOLO;
+        if(player!=core || channel.isClosed()){
+            fail("Se desconectó el otro dispositivo");
+            return SOLO;
+        }
+        if(!mode() || !recv() || (!peerLeftDuringClock && !flush()))return SOLO;
+        long start=System.nanoTime();
+        for(int i=0;i<MAX_SLICES;i++){
+            int r=api.work(core,keys,STEPS,argb);
+            if(r==NATIVE_END) {
+                if(linked && !api.multi(core) && leaveLocalMode())return PENDING;
+                fail("El cable se interrumpió; la partida local continúa");
+                return SOLO;
+            }
+            if(r==NATIVE_BAD || r==NATIVE_LOCAL || r<NATIVE_BAD) {
+                fail("El juego soltó el cable GBA");
+                return SOLO;
+            }
+            if(peerLeftDuringClock && api.transfer(core)!=2) {
+                // Do not send a fresh offer after the other game has left.
+                // Give the guest at least an ordinary slice to observe the
+                // completed IRQ and payload before changing the mode.
+                if(r==NATIVE_YIELD && !nextEpoch())return SOLO;
+                if(r==NATIVE_WAIT) {
+                    if(!nextEpoch())return SOLO;
+                    return PENDING;
+                }
+            }
+            if(!mode() || (!peerLeftDuringClock && !flush()))return SOLO;
+            if(r>=0){waitSince=-1;return r;}
+            if(r==NATIVE_WAIT){
+                if(waitSince<0)waitSince=nowMs;
+                else if(nowMs<waitSince || nowMs-waitSince>=WAIT_TIMEOUT_MS){
+                    fail("El cable no respondió; comprueba el resultado dentro del juego");
+                    return SOLO;
+                }
+                return PENDING;
+            }
+            waitSince=-1;
+            if(System.nanoTime()-start>=MY_BUDGET_NS)return PENDING;
+        }
+        return PENDING;
+    }
+}

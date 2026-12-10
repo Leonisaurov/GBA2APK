@@ -39,6 +39,12 @@ enum DirectLinkReceived {
  * block on I/O. Before unloading/resetting the core, cancel and free Link. */
 struct DirectLink *direct_link_create(struct mCore *core);
 void direct_link_destroy(struct DirectLink *link);
+/* Player receiver cadence guard: give the guest a short chance to arm its
+ * own serial latch before delivering an early remote offer. Must be set
+ * before attaching; it never substitutes payloads or spins on the transport. */
+bool direct_link_guard_receiver(struct DirectLink *link,bool enable);
+/* 0 idle, 1 still awaiting peer word, 2 exchange accepted and clocking. */
+unsigned direct_link_transfer(const struct DirectLink *link);
 /* Generation is a nonzero, increasing local lease chosen by the coordinator
  * for this same authenticated pairing. Unlike guest state, it never rewinds. */
 bool direct_link_attach(struct DirectLink *link,uint64_t generation,unsigned role);

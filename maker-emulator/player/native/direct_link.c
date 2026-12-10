@@ -15,7 +15,10 @@ struct DirectLink {
     uint32_t round, frame;
     uint64_t generation;
     unsigned baud;
-    uint16_t words[4];
+    uint16_t words[4],lastPeerWord;
+    struct DirectLinkEvent deferredOffer;
+    uint32_t deferredFrame;
+    bool guardReceiver,deferred,guestArmed,multiEntry,internalWrite;
     bool attached, ended, peer, local, wasReady, starts, pending, waiting, frameBegun;
 };
 
@@ -33,6 +36,8 @@ static void stop(struct DirectLink *d) {
     mTimingDeschedule(&d->gba->timing,&d->complete);
     d->ended=true;
     d->peer=d->starts=d->pending=d->waiting=d->frameBegun=false;
+    d->deferred=d->guestArmed=d->multiEntry=d->internalWrite=false;
+    memset(&d->deferredOffer,0,sizeof d->deferredOffer);
     wipeQueue(d);
     memset(d->words,0,sizeof d->words);
 }
@@ -64,7 +69,7 @@ static void finish(struct mTiming *t,void *context,uint32_t late) {
     if (!ready(d) || !d->pending || d->waiting || d->gba->sio.driver!=&d->driver ||
             d->gba->sio.mode!=GBA_SIO_MULTI) return;
     GBASIOMultiplayerFinishTransfer(&d->gba->sio,d->words,late);
-    d->pending=false;
+    d->pending=d->guestArmed=false;
     if (d->round==UINT32_MAX) stop(d);
     else ++d->round;
 }
@@ -72,6 +77,9 @@ static void finish(struct mTiming *t,void *context,uint32_t late) {
 static void setMode(struct GBASIODriver *driver,enum GBASIOMode mode) {
     struct DirectLink *d=owner(driver);
     d->local=mode==GBA_SIO_MULTI;
+    d->multiEntry=d->local;
+    d->lastPeerWord=d->gba->memory.io[GBA_REG(SIOMLT_SEND)];
+    d->guestArmed=false;
     if (!d->local && d->wasReady) stop(d);
     if (ready(d)) d->wasReady=true;
 }
@@ -97,10 +105,26 @@ static uint16_t writeSio(struct GBASIODriver *driver,uint16_t val) {
         d->words[0]=d->gba->memory.io[GBA_REG(SIOMLT_SEND)];
         queue(d,DIRECT_LINK_OFFER,d->words[0]);
     }
+    if(d->role==1 && d->guardReceiver && !d->internalWrite) {
+        // A real subsequent guest SIOCNT write can stage the same send word
+        // twice. The first mode-select write alone is not a transaction.
+        if(!d->multiEntry && !d->pending) d->guestArmed=true;
+        d->multiEntry=false;
+    }
     if (!ready(d)) return (val&~0xfcU)|0x44U;
     return (val&~0xfcU)|(d->role?0x14U:0)|(d->pending?0x88U:0x08U);
 }
 
+static void refresh(struct DirectLink *d) {
+    d->internalWrite=true;
+    GBASIOWriteSIOCNT(&d->gba->sio,d->gba->sio.siocnt&~0x80U);
+    d->internalWrite=false;
+}
+bool direct_link_guard_receiver(struct DirectLink *d,bool enable) {
+    if(!d || d->attached)return false;
+    d->guardReceiver=enable;
+    return true;
+}
 struct DirectLink *direct_link_create(struct mCore *core) {
     if (!core || !core->platform || core->platform(core)!=mPLATFORM_GBA || !core->board ||
             !core->step || !core->frameCounter || !core->setKeys) return NULL;
@@ -125,12 +149,15 @@ bool direct_link_attach(struct DirectLink *d,uint64_t generation,unsigned localR
     d->role=localRole;
     d->round=1;
     d->ended=d->peer=d->wasReady=d->starts=d->pending=d->waiting=d->frameBegun=false;
+    d->deferred=d->guestArmed=d->multiEntry=d->internalWrite=false;
+    d->lastPeerWord=d->gba->memory.io[GBA_REG(SIOMLT_SEND)];
+    memset(&d->deferredOffer,0,sizeof d->deferredOffer);
     d->local=d->gba->sio.mode==GBA_SIO_MULTI;
     d->attached=true;
     wipeQueue(d);
     GBASIOSetDriver(&d->gba->sio,&d->driver);
     if (d->local) {
-        GBASIOWriteSIOCNT(&d->gba->sio,d->gba->sio.siocnt&~0x80U);
+        refresh(d);
         d->gba->sio.rcnt=GBASIORegisterRCNTSetSi(d->gba->sio.rcnt,localRole!=0);
     }
     return true;
@@ -145,9 +172,14 @@ bool direct_link_peer_multi(struct DirectLink *d,uint64_t generation,bool remote
     if (ready(d)) {
         d->wasReady=true;
         // Do not manufacture a BUSY rising edge on a repeated ready notice.
-        if (!d->pending) GBASIOWriteSIOCNT(&d->gba->sio,d->gba->sio.siocnt&~0x80U);
+        if (!d->pending) refresh(d);
     }
     return true;
+}
+unsigned direct_link_transfer(const struct DirectLink *d) {
+    if(!d || !ready(d))return 0;
+    if(d->waiting || d->deferred)return 1;
+    return d->pending?2:0;
 }
 bool direct_link_take(struct DirectLink *d,struct DirectLinkEvent *out) {
     if (!d || !out || !d->count || d->ended || d->gba->sio.driver!=&d->driver) return false;
@@ -157,7 +189,7 @@ bool direct_link_take(struct DirectLink *d,struct DirectLinkEvent *out) {
     --d->count;
     return true;
 }
-enum DirectLinkReceived direct_link_receive(struct DirectLink *d,const struct DirectLinkEvent *in) {
+static enum DirectLinkReceived apply(struct DirectLink *d,const struct DirectLinkEvent *in) {
     if (!d || !in || !ready(d) || in->generation!=d->generation || in->round!=d->round ||
             in->baud>3 || mTimingIsScheduled(&d->gba->timing,&d->complete))
         return DIRECT_LINK_REFUSED;
@@ -172,6 +204,7 @@ enum DirectLinkReceived direct_link_receive(struct DirectLink *d,const struct Di
         d->pending=true;
         d->words[0]=in->word;
         d->words[1]=d->gba->memory.io[GBA_REG(SIOMLT_SEND)];
+        d->guestArmed=false;
         if (!queue(d,DIRECT_LINK_ANSWER,d->words[1])) return DIRECT_LINK_REFUSED;
         d->gba->sio.siocnt|=0x80U;
         d->gba->memory.io[GBA_REG(SIOMULTI0)]=0xffff;
@@ -183,6 +216,35 @@ enum DirectLinkReceived direct_link_receive(struct DirectLink *d,const struct Di
     mTimingSchedule(&d->gba->timing,&d->complete,GBASIOTransferCycles(GBA_SIO_MULTI,d->baud,1));
     return DIRECT_LINK_APPLIED;
 }
+enum DirectLinkReceived direct_link_receive(struct DirectLink *d,const struct DirectLinkEvent *in) {
+    if(!d || !in)return DIRECT_LINK_REFUSED;
+    if(d->role==1 && d->guardReceiver && !d->guestArmed) {
+        if(!ready(d) || d->pending || d->deferred || in->kind!=DIRECT_LINK_OFFER ||
+                in->generation!=d->generation || in->round!=d->round || in->baud>3)
+            return DIRECT_LINK_REFUSED;
+        d->deferredOffer=*in;
+        d->deferredFrame=d->core->frameCounter(d->core);
+        d->deferred=true;
+        return DIRECT_LINK_APPLIED;
+    }
+    return apply(d,in);
+}
+static void offerAfterGuestStep(struct DirectLink *d) {
+    if(!d->guardReceiver || d->role!=1 || !d->local || d->ended)return;
+    const uint16_t sample=d->gba->memory.io[GBA_REG(SIOMLT_SEND)];
+    if(sample!=d->lastPeerWord) {
+        d->lastPeerWord=sample;
+        if(!d->pending)d->guestArmed=true;
+    }
+    if(!d->deferred || !ready(d))return;
+    // A game can legally reuse a latched word without updating SIOCNT/SEND.
+    // Two guest frames is the upper grace bound; then use the real latch.
+    if(!d->guestArmed && (uint32_t)(d->core->frameCounter(d->core)-d->deferredFrame)<2)return;
+    const struct DirectLinkEvent offer=d->deferredOffer;
+    d->deferred=false;
+    memset(&d->deferredOffer,0,sizeof d->deferredOffer);
+    if(apply(d,&offer)!=DIRECT_LINK_APPLIED)stop(d);
+}
 enum DirectLinkSlice direct_link_slice(struct DirectLink *d,uint32_t keys,unsigned steps) {
     if (!d || !steps || steps>DIRECT_LINK_STEP_CAP) return DIRECT_LINK_INVALID;
     if (d->ended) { restore(d); d->ended=false; return DIRECT_LINK_END; }
@@ -191,6 +253,7 @@ enum DirectLinkSlice direct_link_slice(struct DirectLink *d,uint32_t keys,unsign
         stop(d); restore(d); d->ended=false; return DIRECT_LINK_END;
     }
     if (d->waiting) return DIRECT_LINK_WAIT;
+    if (d->count) return DIRECT_LINK_YIELD;
     if (!d->frameBegun) {
         d->frame=d->core->frameCounter(d->core);
         d->frameBegun=true;
@@ -198,12 +261,16 @@ enum DirectLinkSlice direct_link_slice(struct DirectLink *d,uint32_t keys,unsign
     }
     for (unsigned i=0;i<steps;++i) {
         d->core->step(d->core);
+        offerAfterGuestStep(d);
         if (d->ended) { restore(d); d->ended=false; return DIRECT_LINK_END; }
         if (d->core->frameCounter(d->core)!=d->frame) {
             d->frameBegun=false;
             return DIRECT_LINK_FRAME;
         }
         if (d->waiting) return DIRECT_LINK_WAIT;
+        // A guest ACK from a latched word must get a chance to leave the
+        // owner before the CPU reaches its next mode exit and clears the queue.
+        if (d->count) return DIRECT_LINK_YIELD;
     }
     return DIRECT_LINK_YIELD;
 }
