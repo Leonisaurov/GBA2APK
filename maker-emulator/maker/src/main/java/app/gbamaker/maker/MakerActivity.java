@@ -726,7 +726,8 @@ public final class MakerActivity extends Activity {
             }
             gallery=builder.create();
             use=(png,credit)->{result.accept(png,credit);gallery.dismiss();};
-            if(compare)launchbox.setOnClickListener(v->startLaunchBox(stage,owner,search,use));
+            if(compare)launchbox.setOnClickListener(v->startLaunchBox(stage,owner,search,use,
+                lastTitle==null?stage.coverIdentity.suggestedQuery(title,stage.patch!=null):lastTitle));
 
             galleryHeading(rows,compare?"Diseños sin internet":"Elige un diseño");
             CoverIdentity.Art art=stage.coverIdentity.art(title,stage.patch!=null);
@@ -857,11 +858,6 @@ public final class MakerActivity extends Activity {
                     }
                 })));
         }
-    }
-
-    private void startLaunchBox(Prepared stage,AlertDialog owner,Button search,CoverChoice result){
-        startLaunchBox(stage,owner,search,result,
-            stage.coverIdentity.suggestedQuery(stage.defaultLabel,stage.patch!=null));
     }
 
     private void startLaunchBox(Prepared stage,AlertDialog owner,Button search,CoverChoice result,String title){
