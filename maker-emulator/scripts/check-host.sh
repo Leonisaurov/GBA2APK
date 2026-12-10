@@ -20,7 +20,4 @@ P=player/src/main/java/com/gitsnup/mgbaandroid
 for test in GamepadProfileTest FramePacerTest PadLayoutTest RumblePulseTest MotionSampleTest SpeedPcmTest SlotPreviewStoreTest CheatCatalogTest OnlineCheatCatalogTest LibretroCheatCatalogTest CheatIndexTest CheatBatchTest ToolbarGeometryTest PlayerMenuLayoutTest BatteryBackupTest; do
   "$JAVA" -cp "$OUT" "com.gitsnup.mgbaandroid.$test"
 done
-cc -std=c11 -Wall -Wextra -Werror -O2 player/native/tests/emerald_candy_test.c -o "$OUT/emerald-candy"
-"$OUT/emerald-candy"
-
 bash player/native/tests/check-direct-lan.sh

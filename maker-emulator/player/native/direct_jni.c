@@ -48,11 +48,6 @@ JNIEXPORT jint JNICALL CLS(nativeCheat)(JNIEnv *env,jclass type,jlong ptr,jint i
     return result;
 }
 
-JNIEXPORT jint JNICALL CLS(nativeEmeraldItem)(JNIEnv *env,jclass type,jlong ptr,jint item) {
-    (void)env;(void)type;
-    return direct_emerald_item((struct Direct*)(uintptr_t)ptr,item);
-}
-
 JNIEXPORT jint JNICALL Java_com_gitsnup_mgbaandroid_DirectMotion_kind(
         JNIEnv *e,jclass c,jlong ptr){
     (void)e;(void)c;
