@@ -51,6 +51,8 @@
         "bus-oracle",
         "block-oracle",
         "arm-block-runtime-parity",
+        "arm-spsr-adr-return",
+        "arm-spsr-ldm-stack-return",
         "architectural-pc-dispatch",
         "thumb-mov-pc-provenance",
         "banked-register-transfers",
@@ -368,6 +370,9 @@
     "rooted-rom-literal-claims": {
       "node": "tools/tests/rooted-rom-literal-claims.js",
       "quick": true
+    },
+    "arm-spsr-ldm-stack-return": {
+      "node": "tools/tests/arm-spsr-ldm-stack-return.js"
     },
     "arm-spsr-adr-return": {
       "node": "tools/tests/arm-spsr-adr-return.js"
