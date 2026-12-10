@@ -74,6 +74,7 @@
         "rooted-rom-literal-claims",
         "rooted-scalar-rom-loads",
         "rooted-arm-scaled-address",
+        "arm-copied-adr-transfer",
         "rooted-arm-right-shifted-address",
         "arm-predicated-undefined",
         "rooted-fastset-ownership",
@@ -372,6 +373,9 @@
     "rooted-rom-literal-claims": {
       "node": "tools/tests/rooted-rom-literal-claims.js",
       "quick": true
+    },
+    "arm-copied-adr-transfer": {
+      "node": "tools/tests/arm-copied-adr-transfer.js"
     },
     "arm-spsr-ldm-stack-return": {
       "node": "tools/tests/arm-spsr-ldm-stack-return.js"
