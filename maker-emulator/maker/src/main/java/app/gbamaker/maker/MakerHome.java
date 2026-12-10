@@ -2,12 +2,25 @@ package app.gbamaker.maker;
 
 import android.content.Context;
 import android.content.res.ColorStateList;
+import android.graphics.Bitmap;
+import android.graphics.Canvas;
+import android.graphics.ColorFilter;
+import android.graphics.Paint;
+import android.graphics.Path;
+import android.graphics.PixelFormat;
+import android.graphics.Rect;
 import android.graphics.Typeface;
+import android.graphics.drawable.Drawable;
 import android.graphics.drawable.GradientDrawable;
 import android.graphics.drawable.RippleDrawable;
 import android.graphics.drawable.StateListDrawable;
 import android.os.Build;
 import android.text.Editable;
+import android.text.TextUtils;
+import android.widget.ImageButton;
+import android.widget.ImageView;
+import java.util.ArrayList;
+import java.util.List;
 import android.text.TextWatcher;
 import android.view.Gravity;
 import android.view.View;
@@ -23,8 +36,20 @@ final class MakerHome extends ScrollView {
         WHITE=0xfff2f7f8, SOFT=0xffb7c9cf, ACCENT=0xff9de9cf, INK=0xff102922;
     private static final int MATCH=LayoutParams.MATCH_PARENT,WRAP=LayoutParams.WRAP_CONTENT;
 
-    final Button pick,pickPatch,history,install,save,update;
+    final Button pick,pickPatch,install,save,update;
     final TextView status;
+    private final LinearLayout gameRows;
+    private final ScrollView gameList;
+    private final ArrayList<ImageButton> gameButtons=new ArrayList<>();
+    private boolean gamesEnabled=true;
+
+    static final class GameRow {
+        final MakerHistory.Entry entry;
+        final Bitmap icon;
+        GameRow(MakerHistory.Entry entry,Bitmap icon){this.entry=entry;this.icon=icon;}
+    }
+    interface GameAction { void run(MakerHistory.Entry entry,int action); }
+    static final int REBUILD=0,EDIT=1,PLAY=2,FORGET=3;
 
     MakerHome(Context context){
         super(context);
@@ -95,16 +120,148 @@ final class MakerHome extends ScrollView {
             @Override public void afterTextChanged(Editable e){}
         });
 
+        update=button("Buscar actualizaciones",false);
+        add(body,update,12);
+
         LinearLayout previous=card(body,12);
         add(previous,label("Juegos anteriores",20,WHITE,true,true),0);
-        add(previous,label("Vuelve a crear una APK sin buscar los archivos otra vez.",14,SOFT,false,false),4);
-        history=button("Historial",false);
-        add(previous,history,10);
+        gameList=new ScrollView(context){
+            @Override protected void onMeasure(int widthSpec,int heightSpec){
+                int limit=dp(400);
+                int mode=MeasureSpec.getMode(heightSpec);
+                if(mode!=MeasureSpec.UNSPECIFIED)limit=Math.min(limit,MeasureSpec.getSize(heightSpec));
+                super.onMeasure(widthSpec,MeasureSpec.makeMeasureSpec(limit,MeasureSpec.AT_MOST));
+            }
+        };
+        gameList.setNestedScrollingEnabled(true);
+        setNestedScrollingEnabled(true);
+        gameList.setFillViewport(false);
+        gameList.setScrollBarStyle(View.SCROLLBARS_INSIDE_INSET);
+        gameList.setScrollbarFadingEnabled(false);
+        gameRows=column();
+        gameList.addView(gameRows,new LayoutParams(MATCH,WRAP));
+        add(previous,gameList,7);
+        add(gameRows,label("Cargando juegos…",14,SOFT,false,false),0);
 
-        add(body,label("Mantenimiento",16,SOFT,true,true),18);
-        update=button("Buscar actualizaciones de Maker",false);
-        add(body,update,7);
         add(body,label("Maker no sube tu ROM. La APK la incluye: compártela solo si tienes permiso.",13,SOFT,false,false),13);
+    }
+
+    void setGames(List<GameRow> rows,String problem,GameAction listener){
+        gameRows.removeAllViews();
+        gameButtons.clear();
+        if(problem!=null || rows.isEmpty()){
+            add(gameRows,label(problem!=null?problem:"Todavía no hay juegos en el historial.",14,SOFT,false,false),0);
+            return;
+        }
+        for(GameRow item:rows){
+            MakerHistory.Entry entry=item.entry;
+            String name=entry.displayName();
+            boolean narrow=getResources().getConfiguration().screenWidthDp<465 ||
+                getResources().getConfiguration().fontScale>1.2f;
+            LinearLayout tile=new LinearLayout(getContext());
+            tile.setOrientation(narrow?LinearLayout.VERTICAL:LinearLayout.HORIZONTAL);
+            tile.setGravity(Gravity.CENTER_VERTICAL);
+            tile.setPadding(dp(8),dp(7),dp(6),dp(7));
+            tile.setBackground(rect(0xff1c3038,EDGE,12));
+            LinearLayout details=new LinearLayout(getContext());
+            details.setGravity(Gravity.CENTER_VERTICAL);
+            ImageView art=new ImageView(getContext());
+            art.setImportantForAccessibility(View.IMPORTANT_FOR_ACCESSIBILITY_NO);
+            art.setBackground(rect(0xff182432,0,8));
+            art.setClipToOutline(true);
+            art.setScaleType(ImageView.ScaleType.FIT_CENTER);
+            if(item.icon!=null)art.setImageBitmap(item.icon);
+            else art.setImageResource(android.R.drawable.ic_menu_gallery);
+            LinearLayout.LayoutParams artParams=new LinearLayout.LayoutParams(dp(42),dp(42));
+            artParams.setMarginEnd(dp(9));
+            details.addView(art,artParams);
+            LinearLayout title=column();
+            TextView gameName=label(name,16,WHITE,true,false);
+            gameName.setMaxLines(2);gameName.setEllipsize(TextUtils.TruncateAt.END);
+            add(title,gameName,0);
+            TextView pack=label(entry.packageName.isEmpty()?"Identificador no registrado":entry.packageName,
+                    12,SOFT,false,false);
+            pack.setTextDirection(View.TEXT_DIRECTION_LTR);
+            pack.setMaxLines(2);pack.setEllipsize(TextUtils.TruncateAt.END);
+            add(title,pack,2);
+            details.addView(title,new LinearLayout.LayoutParams(0,WRAP,1));
+            tile.addView(details,new LinearLayout.LayoutParams(narrow?MATCH:0,WRAP,narrow?0:1));
+            LinearLayout controls=new LinearLayout(getContext());
+            controls.setGravity(Gravity.END);
+            addGameAction(controls,entry,REBUILD,"Regenerar APK",listener);
+            addGameAction(controls,entry,EDIT,"Editar",listener);
+            addGameAction(controls,entry,PLAY,"Jugar",listener);
+            addGameAction(controls,entry,FORGET,"Quitar del historial",listener);
+            if(narrow)add(tile,controls,5);
+            else tile.addView(controls,new LinearLayout.LayoutParams(WRAP,WRAP));
+            add(gameRows,tile,gameRows.getChildCount()==0?0:7);
+        }
+    }
+
+    void setGamesEnabled(boolean enabled){
+        gamesEnabled=enabled;
+        for(ImageButton button:gameButtons){button.setEnabled(enabled);button.setAlpha(enabled?1f:.65f);}
+    }
+
+    private void addGameAction(LinearLayout row,MakerHistory.Entry game,int action,String name,GameAction listener){
+        ImageButton v=new ImageButton(getContext());
+        v.setPadding(dp(10),dp(10),dp(10),dp(10));
+        v.setScaleType(ImageView.ScaleType.FIT_CENTER);
+        v.setContentDescription(name+": "+game.displayName());
+        v.setTooltipText(name);
+        v.setImageDrawable(new ActionIcon(action));
+        v.setImageTintList(new ColorStateList(new int[][]{{-android.R.attr.state_enabled},{}},
+                new int[]{0xff879da5,action==PLAY?ACCENT:WHITE}));
+        v.setBackgroundTintList(null);
+        StateListDrawable base=new StateListDrawable();
+        base.addState(new int[]{android.R.attr.state_focused},rect(0xff233941,ACCENT,10));
+        base.addState(new int[]{},rect(0x00000000,0,10));
+        v.setBackground(new RippleDrawable(ColorStateList.valueOf(0x44ffffff),base,rect(WHITE,0,10)));
+        v.setStateListAnimator(null);
+        v.setEnabled(gamesEnabled);v.setAlpha(gamesEnabled?1f:.65f);
+        v.setOnClickListener(pressed->listener.run(game,action));
+        gameButtons.add(v);
+        row.addView(v,new LinearLayout.LayoutParams(dp(48),dp(48)));
+    }
+
+    /** Vector shapes rendered locally; no font or asset lookup for actions. */
+    private static final class ActionIcon extends Drawable {
+        final int action;
+        final Paint paint=new Paint(Paint.ANTI_ALIAS_FLAG);
+        ActionIcon(int action){this.action=action;paint.setColor(WHITE);}
+        @Override public void draw(Canvas canvas){
+            Rect b=getBounds();
+            canvas.save();canvas.translate(b.left,b.top);canvas.scale(b.width()/24f,b.height()/24f);
+            paint.setStyle(Paint.Style.STROKE);paint.setStrokeWidth(1.8f);
+            paint.setStrokeCap(Paint.Cap.ROUND);paint.setStrokeJoin(Paint.Join.ROUND);
+            Path path=new Path();
+            switch(action){
+                case REBUILD:
+                    canvas.drawArc(4,4,20,20,-92,298,false,paint);
+                    path.moveTo(12,1);path.lineTo(12,7);path.lineTo(18,4);
+                    break;
+                case EDIT:
+                    path.moveTo(4,20);path.lineTo(5,15);path.lineTo(16,4);
+                    path.lineTo(20,8);path.lineTo(9,19);path.close();
+                    canvas.drawLine(13,7,17,11,paint);
+                    break;
+                case PLAY:
+                    paint.setStyle(Paint.Style.FILL);
+                    path.moveTo(7,4);path.lineTo(20,12);path.lineTo(7,20);path.close();
+                    break;
+                default:
+                    canvas.drawLine(4,6,20,6,paint);
+                    canvas.drawLine(9,3,15,3,paint);
+                    path.moveTo(6,6);path.lineTo(7,20);path.lineTo(17,20);path.lineTo(18,6);
+                    canvas.drawLine(10,9,10,17,paint);canvas.drawLine(14,9,14,17,paint);
+            }
+            canvas.drawPath(path,paint);canvas.restore();
+        }
+        @Override public void setAlpha(int alpha){paint.setAlpha(alpha);invalidateSelf();}
+        @Override public void setColorFilter(ColorFilter filter){paint.setColorFilter(filter);invalidateSelf();}
+        @Override public int getOpacity(){return PixelFormat.TRANSLUCENT;}
+        @Override public int getIntrinsicWidth(){return 24;}
+        @Override public int getIntrinsicHeight(){return 24;}
     }
 
     private void setPaddingForInsets(LinearLayout frame,int left,int top,int right,int bottom){

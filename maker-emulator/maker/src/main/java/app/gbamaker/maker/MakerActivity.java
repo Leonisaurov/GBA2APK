@@ -3,6 +3,10 @@ package app.gbamaker.maker;
 import android.app.Activity;
 import android.app.AlertDialog;
 import android.content.Intent;
+import android.content.ComponentName;
+import android.graphics.Bitmap;
+import android.graphics.BitmapFactory;
+import java.util.ArrayList;
 import android.content.ClipData;
 import android.content.ActivityNotFoundException;
 import android.provider.DocumentsContract;
@@ -34,7 +38,8 @@ public final class MakerActivity extends Activity {
     private static final String KEY="gba-maker-player-v1";
     private final ExecutorService executor=Executors.newSingleThreadExecutor();
     private final ExecutorService updates=Executors.newSingleThreadExecutor();
-    private Button pick, pickPatch, save, install, historyButton, update;
+    private Button pick, pickPatch, save, install, update;
+    private MakerHome home;
     private MakerUpdates.Release availableUpdate;
     private boolean checkingUpdate, controlsBusy, resumed, updatePromptShown;
     private File updateArchive;
@@ -50,18 +55,16 @@ public final class MakerActivity extends Activity {
     @Override public void onCreate(Bundle state) {
         super.onCreate(state);
         history=new MakerHistory(this);
-        MakerHome home=new MakerHome(this);
+        home=new MakerHome(this);
         setContentView(home);
         pick=home.pick;
         pickPatch=home.pickPatch;
-        historyButton=home.history;
         install=home.install;
         save=home.save;
         update=home.update;
         status=home.status;
         pick.setOnClickListener(v->chooseDocument(PICK));
         pickPatch.setOnClickListener(v->chooseDocument(PICK_PATCH_BASE));
-        historyButton.setOnClickListener(v->showHistory());
         install.setOnClickListener(v->requestInstall());
         save.setOnClickListener(v->{
             if(pending==null)return;
@@ -100,6 +103,7 @@ public final class MakerActivity extends Activity {
                 }catch(IOException ex){status.setText("La actualización temporal ya no está disponible.");}
             }
         }
+        refreshHistory();
         // Check once for this cold open, but never interrupt a restored installer.
         if(state==null&&!controlsBusy)checkUpdates(false);
     }
@@ -506,29 +510,72 @@ public final class MakerActivity extends Activity {
         executor.execute(()->build(stage,c));
     }
 
-    private void showHistory(){
-        List<MakerHistory.Entry> entries;
-        try{entries=history.list();}
-        catch(IOException ex){finishStatus("No pude abrir el historial.");return;}
-        if(entries.isEmpty()){finishStatus("Todavía no hay juegos en el historial.");return;}
-        String[] labels=new String[entries.size()];
-        for(int i=0;i<labels.length;i++)labels[i]=entries.get(i).displayName()+"\n"+entries.get(i).packageName;
-        new AlertDialog.Builder(this).setTitle("Historial de juegos").setItems(labels,(list,index)->{
-            MakerHistory.Entry e=entries.get(index);
-            new AlertDialog.Builder(this).setTitle(e.displayName()).setItems(
-                new String[]{"Regenerar APK","Editar y regenerar","Quitar del historial"},(d,i)->{
-                if(i==0 || i==1)prepare(e.romUri,e.patchUri,e,i==1);
-                else new AlertDialog.Builder(this).setTitle("¿Quitar del historial?")
+    private void refreshHistory(){
+        executor.execute(()->{
+            final List<MakerHome.GameRow> rows=new ArrayList<>();
+            String error=null;
+            try{
+                for(MakerHistory.Entry entry:history.list()){
+                    Bitmap icon=null;
+                    try{
+                        HistoryCoverStore.Cover cover=history.readCover(entry);
+                        if(cover!=null)icon=BitmapFactory.decodeByteArray(cover.png,0,cover.png.length);
+                    }catch(IOException | RuntimeException unavailable){/* Use a deterministic local fallback. */}
+                    if(icon==null)try{
+                        byte[] fallback=GameArtwork.titleIcon(entry.displayName());
+                        icon=BitmapFactory.decodeByteArray(fallback,0,fallback.length);
+                    }catch(IOException | RuntimeException unavailable){/* MakerHome uses a system fallback. */}
+                    rows.add(new MakerHome.GameRow(entry,icon));
+                }
+            }catch(IOException | RuntimeException unreadable){error="No pude abrir el historial.";}
+            final String warning=error;
+            runOnUiThread(()->{
+                if(!isFinishing()&&!isDestroyed())home.setGames(rows,warning,this::historyAction);
+            });
+        });
+    }
+
+    private void historyAction(MakerHistory.Entry entry,int action){
+        if(controlsBusy)return;
+        switch(action){
+            case MakerHome.REBUILD: prepare(entry.romUri,entry.patchUri,entry,false); break;
+            case MakerHome.EDIT: prepare(entry.romUri,entry.patchUri,entry,true); break;
+            case MakerHome.PLAY: playHistory(entry); break;
+            case MakerHome.FORGET:
+                new AlertDialog.Builder(this).setTitle("¿Quitar del historial?")
                     .setMessage("La ROM, el parche y las partidas no se borrarán.")
-                    .setNegativeButton("Cancelar",null).setPositiveButton("Quitar",(b,c)->{
+                    .setNegativeButton("Cancelar",null).setPositiveButton("Quitar",(dialog,which)->{
                         busy("Quitando del historial…");
                         executor.execute(()->{
-                            try{history.forget(e.id);finishStatus("Juego quitado del historial.");}
-                            catch(IOException ex){finishStatus("No pude quitarlo del historial.");}
+                            try{
+                                history.forget(entry.id);
+                                finishStatus("Juego quitado del historial.");
+                                runOnUiThread(()->{if(!isFinishing()&&!isDestroyed())refreshHistory();});
+                            }catch(IOException ex){finishStatus("No pude quitarlo del historial.");}
                         });
                     }).show();
-            }).show();
-        }).setNegativeButton("Cerrar",null).show();
+                break;
+            default: break;
+        }
+    }
+
+    private void playHistory(MakerHistory.Entry entry){
+        try{
+            PackageId.validateId(entry.packageName);
+            // Explicit, user-initiated launch does not require enumerating
+            // installed apps or broad visibility permissions.
+            Intent play=new Intent(Intent.ACTION_MAIN);
+            play.addCategory(Intent.CATEGORY_LAUNCHER);
+            play.setComponent(new ComponentName(entry.packageName,"com.gitsnup.mgbaandroid.DirectActivity"));
+            play.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
+            startActivity(play);
+        }catch(IOException | ActivityNotFoundException | SecurityException unavailable){
+            new AlertDialog.Builder(this).setTitle("No pude abrir el juego")
+                .setMessage("Si aún no está instalado, regenera su APK e instálala desde Maker.")
+                .setNegativeButton("Cancelar",null)
+                .setPositiveButton("Regenerar APK",(d,w)->historyAction(entry,MakerHome.REBUILD))
+                .show();
+        }
     }
 
     private static long copy(InputStream in,OutputStream out,long limit) throws IOException {
@@ -602,6 +649,7 @@ public final class MakerActivity extends Activity {
                 pending=finished;
                 fileName=displayName;
                 finishStatus("APK firmada. Puedes instalarla o guardar una copia."+warning);
+                refreshHistory();
             });
         }catch(Exception failure){finishStatus("No pude crear la APK: "+message(failure));}
         finally{delete(stage.game);delete(un);delete(signed);}
@@ -665,7 +713,7 @@ public final class MakerActivity extends Activity {
     private void refreshUpdate(){
         update.setEnabled(!controlsBusy&&!checkingUpdate);
         update.setText(updateArchive!=null?"Instalar actualización":availableUpdate==null
-                ?"Buscar actualizaciones de Maker":"Descargar e instalar Maker "+availableUpdate.version);
+                ?"Buscar actualizaciones":"Descargar e instalar Maker "+availableUpdate.version);
     }
 
     @Override protected void onResume(){super.onResume();resumed=true;offerUpdateWhenIdle();}
@@ -680,11 +728,11 @@ public final class MakerActivity extends Activity {
 
     private void busy(String text){
         controlsBusy=true;
-        pick.setEnabled(false);pickPatch.setEnabled(false);historyButton.setEnabled(false);save.setEnabled(false);install.setEnabled(false);refreshUpdate();status.setText(text);
+        pick.setEnabled(false);pickPatch.setEnabled(false);home.setGamesEnabled(false);save.setEnabled(false);install.setEnabled(false);refreshUpdate();status.setText(text);
     }
     private void ready(){
         controlsBusy=false;
-        pick.setEnabled(true);pickPatch.setEnabled(true);historyButton.setEnabled(true);save.setEnabled(pending!=null);install.setEnabled(pending!=null);
+        pick.setEnabled(true);pickPatch.setEnabled(true);home.setGamesEnabled(true);save.setEnabled(pending!=null);install.setEnabled(pending!=null);
         refreshUpdate();
     }
     private void finishStatus(String text){runOnUiThread(()->{
