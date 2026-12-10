@@ -2,8 +2,7 @@
 
 No se cambia el lienzo, el tamaño del juego, las teclas, los guardados ni los
 trucos. El menú raíz ya tiene su cuadrícula compacta. El nuevo contenedor
-`CompactPlayerDialog` es para menús secundarios; aún no reemplaza ninguno de
-los existentes.
+`CompactPlayerDialog` es para menús secundarios; ahora lo usan Partidas, Sonido, Mandos, Controles táctiles y las ranuras.
 
 | Pantalla | Hallazgo en la implementación actual | Cambio recomendado |
 | --- | --- | --- |

@@ -778,14 +778,21 @@ public final class DirectActivity extends Activity implements InputManager.Input
         new PlayerMenu(this).show(cards.toArray(new PlayerMenu.Item[0]));
     }
     private void menu(String title,String[] rows,Runnable... actions){
-        new AlertDialog.Builder(this).setTitle(title)
-            .setItems(rows,(d,i)->actions[i].run()).setNegativeButton("Cerrar",null).show();
+        CompactPlayerDialog.Action[] items=new CompactPlayerDialog.Action[rows.length];
+        for(int i=0;i<rows.length;i++)items[i]=new CompactPlayerDialog.Action(rows[i],"",true,actions[i]);
+        new CompactPlayerDialog(this,title).show(items);
     }
     private void showPartidas(){
-        menu("Partidas",new String[]{"Guardar rápido","Cargar rápido","Guardar en ranura",
-            "Cargar ranura","Cargar autoguardado","Exportar guardado del cartucho"},
-            ()->stateAction(-1,false),()->stateAction(-1,true),()->pickSlot(false),
-            ()->pickSlot(true),()->stateAction(0,true),this::exportBattery);
+        boolean available=!linkControlsLocked();
+        String blocked=available?"":"No disponible durante Link";
+        new CompactPlayerDialog(this,"Partidas").show(
+            new CompactPlayerDialog.Action("Guardar rápido",blocked,available,()->stateAction(-1,false)),
+            new CompactPlayerDialog.Action("Cargar rápido",blocked,available,()->stateAction(-1,true)),
+            new CompactPlayerDialog.Action("Guardar en ranura",blocked,available,()->pickSlot(false)),
+            new CompactPlayerDialog.Action("Cargar ranura",blocked,available,()->pickSlot(true)),
+            new CompactPlayerDialog.Action("Cargar autoguardado",blocked,available,()->stateAction(0,true)),
+            new CompactPlayerDialog.Action("Exportar guardado del cartucho",
+                available?"Crea una copia .sav, no un estado del juego":blocked,available,this::exportBattery));
     }
     private void exportBattery(){
         if(linkControlsLocked()){
@@ -802,8 +809,9 @@ public final class DirectActivity extends Activity implements InputManager.Input
             ()->motion.offer(queue,()->core));
     }
     private void showPlayback(){
-        menu("Sonido",new String[]{showSound?"Silenciar audio":"Activar audio"},
-            ()->{showSound=!showSound;setSoundActive(active);});
+        new CompactPlayerDialog(this,"Sonido").show(new CompactPlayerDialog.Action(
+            showSound?"Silenciar audio":"Activar audio",showSound?"Audio activado":"Audio silenciado",true,
+            ()->{showSound=!showSound;setSoundActive(active);}));
     }
     private void showGameInfo(){
         final String credits=readCoverCredits();
@@ -848,22 +856,18 @@ public final class DirectActivity extends Activity implements InputManager.Input
         input.cancelTouch();
         display.clearStick();
         PadSettings profile=display.settings;
-        final String[] items={"Mover controles",profile.stick?"Cambiar a cruceta":"Cambiar a joystick","Tema y colores","Restablecer controles"};
-        new AlertDialog.Builder(this).setTitle("Controles táctiles").setItems(items,(dialog,which)->{
-            if(which==0){display.startEdit();return;}
-            if(which==1){profile.stick=!profile.stick;savePad(profile);display.invalidate();return;}
-            if(which==2){
-                new AlertDialog.Builder(this).setTitle("Tema y colores")
-                    .setSingleChoiceItems(PadSettings.THEMES,profile.theme,(picker,theme)->{
-                        profile.theme=theme;savePad(profile);display.invalidate();picker.dismiss();
-                    }).setNegativeButton("Volver",null).show();
-                return;
-            }
-            new AlertDialog.Builder(this).setTitle("Restablecer controles")
+        menu("Controles táctiles",new String[]{"Mover controles",profile.stick?"Cambiar a cruceta":"Cambiar a joystick",
+            "Tema y colores","Restablecer controles"},
+            ()->display.startEdit(),
+            ()->{profile.stick=!profile.stick;savePad(profile);display.invalidate();},
+            ()->new AlertDialog.Builder(this).setTitle("Tema y colores")
+                .setSingleChoiceItems(PadSettings.THEMES,profile.theme,(picker,theme)->{
+                    profile.theme=theme;savePad(profile);display.invalidate();picker.dismiss();
+                }).setNegativeButton("Volver",null).show(),
+            ()->new AlertDialog.Builder(this).setTitle("Restablecer controles")
                 .setMessage("Se restaurarán las posiciones, la cruceta y los colores originales.")
                 .setPositiveButton("Restablecer",(confirm,button)->display.setPad(new PadSettings(),true))
-                .setNegativeButton("Cancelar",null).show();
-        }).setNegativeButton("Volver",null).show();
+                .setNegativeButton("Cancelar",null).show());
     }
     @Override public void onBackPressed(){
         if(display!=null&&display.editing){display.finishEdit(false);return;}
