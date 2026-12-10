@@ -24,26 +24,29 @@ export MAKER_CERT=001af7901ae175352ee125888c7d1d2019d3940ef8dc1aa30d89b35d8d2092
 export GITHUB_REF_NAME=maker-v0.1.4
 bash maker-emulator/scripts/verify-release.sh /path/to/GBA2APK-Maker.apk
 # After creating/pushing the annotated tag at the exact source commit:
-# From a clean staging directory containing only the verified APK:
+# Resolve the exact commit before moving to the clean APK staging directory:
+SOURCE_SHA="$(git rev-parse "$GITHUB_REF_NAME^{commit}")"
+# From the staging directory containing only the verified APK:
 sha256sum GBA2APK-Maker.apk > GBA2APK-Maker.apk.sha256
-gh release create "$GITHUB_REF_NAME" -R Leonisaurov/GBA2APK --verify-tag \
+gh release create "$GITHUB_REF_NAME" -R Leonisaurov/GBA2APK --verify-tag --target "$SOURCE_SHA" \
   --draft --latest=false --title "GBA2APK Maker ${GITHUB_REF_NAME#maker-v}" \
   --notes 'Standalone mGBA-based Maker. Bring your own ROM.' \
   GBA2APK-Maker.apk GBA2APK-Maker.apk.sha256
 ```
 
 Dispatch the normal publication workflow on `main` with the draft tag, its
-exact source commit and the local APK's SHA-256:
+exact source commit and the local APK's SHA-256. Always pass the exact commit as
+`--target` when creating the draft, even if the tag already exists. Otherwise
+GitHub can record a branch name and the publication workflow will refuse the draft.
 
 ```sh
-SOURCE_SHA="$(git rev-parse "$GITHUB_REF_NAME^{commit}")"
 APK_SHA256="$(sha256sum GBA2APK-Maker.apk | cut -d ' ' -f 1)"
 gh workflow run maker-publish-signed.yml --repo Leonisaurov/GBA2APK --ref main \
   -f tag="$GITHUB_REF_NAME" -f target_sha="$SOURCE_SHA" -f apk_sha256="$APK_SHA256"
 ```
 
 This route verifies the exact source and both draft assets before publishing
-without making Maker the repository's default latest release. The signing key
+and checks that the new Maker is the public latest release for its updater. The signing key
 stays off GitHub. An incomplete failed draft requires owner inspection; do not
 publish or replace it blindly.
 
