@@ -539,16 +539,29 @@ for(const [t,variant,reason] of [
     [false,"shift-register","unsupported-rooted-transfer"],[false,"rrx","unsupported-rooted-transfer"],
     [false,"pc-index","unsupported-rooted-transfer"],
     [true,"unknown-base","unknown-derived-word-base"],[true,"unknown-index","unknown-derived-word-base"],
-    [true,"unaligned","unaligned-derived-word"],[true,"byte","unsupported-rooted-transfer"],
+    [true,"unaligned","unaligned-derived-word"],
 ]){
     const f=indexedTableFixture(0x80,t,variant),
         r=analyze(f.rom,f.root,f.blocks,{derivedWordLoads:true,sparseInventory:true});
-    const site=t&&variant==="byte"?f.xfer:f.load;
-    assert(unresolved(r,site,reason),JSON.stringify({t,variant,r}));
+    assert(unresolved(r,f.load,reason),JSON.stringify({t,variant,r}));
     // The unknown paths have a valid sibling. An unresolved result even
     // after a successful sibling proves it did not borrow that witness.
     if(!variant.startsWith("unknown-"))assert(!r.indirectExamples.some(e=>e.from===f.xfer));
     assert(!rooted(r,f.decoy));assert.equal(r.admission,false);
+}
+// A Thumb LDRB can recover the original unsigned byte, but replacing a
+// word pointer load with it must not authenticate the full ROM address.
+// The numeric branch attempt is informative; no such block is admitted.
+for(const offset of [0x80,0x420]){
+    const f=indexedTableFixture(offset,true,"byte"),operand=f.value&255,
+        r=analyze(f.rom,f.root,f.blocks,{derivedWordLoads:true,sparseInventory:true});
+    assert.deepEqual(r.derivedScalarReadExamples.filter(x=>x.key===f.load),
+        [{key:f.load,address:f.pool,width:1,signed:false,value:operand}]);
+    assert.equal(r.derivedWordReadExamples.filter(x=>x.key===f.load).length,0);
+    assert.deepEqual(r.indirectExamples.filter(x=>x.from===f.xfer).map(x=>x.key),[operand]);
+    assert(operand!==f.target&&unresolved(r,operand,"missing-decoded-entry"));
+    assert(!rooted(r,operand)&&!rooted(r,f.decoy));
+    assert.equal(r.linkedReturnEdges,0);assert.equal(r.admission,false);
 }
 {
     const f=indexedTableFixture(0x40,false,"overlap"),
