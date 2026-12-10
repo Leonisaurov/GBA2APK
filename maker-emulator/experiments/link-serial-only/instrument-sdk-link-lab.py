@@ -52,4 +52,4 @@ def instrument(source):
 
 
 if __name__ == "__main__":
-    instrument(Path(sys.argv[1])/"player/src/main/java/com/gitsnup/mgbaandroid")
+    instrument(Path(sys.argv[1]))

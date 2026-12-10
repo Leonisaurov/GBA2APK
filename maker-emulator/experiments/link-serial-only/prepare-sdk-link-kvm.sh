@@ -44,7 +44,6 @@ for p in ("INTERNET","ACCESS_NETWORK_STATE"):
 line=s.index("\n")
 manifest.write_text(s[:line]+"\n"+"\n".join(lines)+s[line:])
 PY
-python3 -B "$q/experiments/link-serial-only/instrument-sdk-link-lab.py" "$q"
 echo 'PASS build isolation: only disposable tracked source copy has Link and LAN permissions enabled'
 export NATIVE_OUT="$scratch/native" MGBA_BUILD_BASE="$scratch/native" PLAYER_LIBRARIES="$scratch/player-libs"
 bash "$q/scripts/build-native.sh" x86_64 >"$scratch/native.log" 2>&1 || { tail -30 "$scratch/native.log"; exit 1; }
@@ -54,6 +53,8 @@ kit="$scratch/template"
 mkdir -p "$kit"/{src,res,lib}
 cp -- "$q/player/src/main/AndroidManifest.xml" "$kit/"
 cp -a "$q/player/src/main/java/." "$kit/src/"
+# Only Android compilation sees Android logging; the JVM peer uses pristine shared TLS.
+python3 -B "$q/experiments/link-serial-only/instrument-sdk-link-lab.py" "$kit/src/com/gitsnup/mgbaandroid"
 cp -a "$q/player/src/main/res/." "$kit/res/"
 cp -a "$PLAYER_LIBRARIES/." "$kit/lib/"
 key="$scratch/disposable-signing.p12"
