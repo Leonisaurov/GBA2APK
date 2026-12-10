@@ -1,0 +1,14 @@
+GBA2APK Maker is distinct from the GBA2APK ahead-of-time translator.
+The Player contains no ROM until its owner deliberately imports their own file.
+
+mGBA: Mozilla Public License 2.0. Player base source, exact revision:
+https://github.com/Gitsnup/mgba-android/tree/5013c5a96bc724178a7dcc2beac549a86068a828
+The public parent project is https://github.com/mgba-emu/mgba .
+SDL 2.30.9: zlib license. Exact version:
+https://github.com/libsdl-org/SDL/releases/tag/release-2.30.9
+
+The source archive accompanying this build includes the modified Player
+Android sources and integration scripts. The native core and SDL can be
+rebuilt from the exact source versions above plus any provided patches.
+The separately assembled Maker APK uses Android SDK 35.0.0 apksig:
+https://android.googlesource.com/platform/tools/apksig/ (Apache-2.0).

@@ -1,0 +1,17 @@
+<manifest xmlns:android="http://schemas.android.com/apk/res/android" package="app.gbamaker.maker" android:versionCode="4" android:versionName="0.1.3">
+    <uses-permission android:name="android.permission.REQUEST_INSTALL_PACKAGES"/>
+    <application android:allowBackup="false" android:label="GBA2APK Maker"
+        android:theme="@android:style/Theme.Material.NoActionBar"
+        android:supportsRtl="true">
+        <provider android:name="app.gbamaker.maker.InstallArchiveProvider"
+            android:authorities="app.gbamaker.maker.install" android:exported="false"
+            android:grantUriPermissions="true"/>
+        <activity android:name="app.gbamaker.maker.MakerActivity" android:exported="true"
+            android:configChanges="orientation|screenSize|keyboardHidden">
+            <intent-filter>
+                <action android:name="android.intent.action.MAIN"/>
+                <category android:name="android.intent.category.LAUNCHER"/>
+            </intent-filter>
+        </activity>
+    </application>
+</manifest>

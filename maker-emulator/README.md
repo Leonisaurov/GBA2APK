@@ -1,0 +1,63 @@
+# GBA2APK Maker · beta 0.1
+
+Un proyecto aparte del traductor GBA2APK. Aquí la APK creada sí lleva mGBA y
+una copia de la ROM elegida. El Maker se entrega sin ROM ni BIOS y no solicita
+permisos de Internet.
+
+## En Android
+
+1. Instala GBA2APK-Maker.apk (Android 8 o posterior, procesador ARM64).
+2. Desde Maker elige tu .gba y guarda la APK que genera. Para mantener la ROM en
+   el teléfono, guarda esa APK en una carpeta local.
+3. Instala esa segunda APK y abre Juego GBA. Android puede pedir permiso para
+   instalar desde Archivos cuando abres una APK por primera vez.
+4. En AJUSTES del juego: tamaño, opacidad, altura y visibilidad de controles;
+   guardado/carga rápidos, restauración manual del autoguardado y cinco ranuras.
+   El guardado de cartucho es independiente. El autoguardado toma un estado cada
+   30 segundos de juego activo y no se restaura por sí solo.
+
+Los mandos que Android presenta a SDL usan la asignación predeterminada de
+mGBA, incluido el joystick a direcciones. No se probó un mando físico ni se
+integró un editor de asignaciones. No desinstales un juego con una partida
+importante: esta beta aún no exporta guardados. La misma ROM genera el mismo
+identificador, pero una APK firmada por otro Maker no puede actualizar la de
+tu teléfono. Comparte sólo APKs cuyos contenidos tengas derecho a distribuir.
+
+Esta beta es de un jugador. Wi-Fi, Bluetooth y USB para Link aún no se integran.
+El fork mGBA Wi-Fi Link 0.2.0 requiere dos ROMs idénticas y un frontend Netpacket.
+Cable Club de FireRed sigue pendiente de prueba; Union Room es otro protocolo.
+Mando Bluetooth no equivale a Link Bluetooth. USB-IP no es USB-C directo.
+
+## Construcción
+
+Linux, JDK 17 o 21, Python 3, platform SDK 35, Build Tools 35.0.0,
+NDK 28.1.13356709 y CMake 3.22.1. Exporta ANDROID_SDK_ROOT y ejecuta
+bash scripts/build-native.sh arm64-v8a. Usa estas variables para producción:
+
+- MGBA_ANDROID_SRC: build/native/upstream (fuentes fijadas y parche aplicado).
+- SDL2_SRC: build/native/SDL2-2.30.9.
+- PLAYER_LIBRARIES: build/native/libs.
+- MAKER_KEYSTORE: ruta privada a una clave propia; MAKER_KEY_PASS: contraseña
+  de la clave en entorno, nunca en repositorio. El alias predeterminado es maker.
+
+Ejecuta bash scripts/build-manual.sh para la ruta independiente de APKC,
+luego bash scripts/check-host.sh y bash scripts/check-signed.sh.
+Para APKC, usa el commit e7bfd01bdd76f829fe6a714dabb0749298efb629.
+Configura ANDROID_HOME, JAVA_HOME y APKSIG_LIBRARY (con el JAR filtrado de
+build/manual/apksig.jar), y corre bash scripts/build-apkc.sh. El Maker firma
+cada juego en AndroidKeyStore, no ejecutando APKC en el teléfono.
+
+La salida de esta beta fue construida con APKC. Las verificaciones de escritorio
+cubrieron la firma, identidad y empaquetado de tres juegos sintéticos; dos de
+la misma ROM y uno distinto, más controles de formato, tamaño y almacenamiento.
+Figura también un workflow no ejecutado aquí que instala Maker y un Player
+sintético y espera un cuadro presentado por el núcleo, no sólo la pantalla
+de inicio. No prueba el selector del Maker, persistencia real en Android,
+FireRed completo ni Link. Los prototipos JVM de reasignación y archivos de
+estado son independientes de las interfaces nativas.
+
+NOTICE.txt y licenses/ contienen las revisiones exactas y las licencias.
+
+Aparte del empaquetado, `tests/runtime/check-sram-frame.sh` verifica cuadros y SRAM
+en el núcleo mGBA de escritorio. `experiments/link-netpacket/` contiene una prueba
+local de dos procesos contra la variante experimental y no integra Link al Player.

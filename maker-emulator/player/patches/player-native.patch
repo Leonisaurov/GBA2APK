@@ -1,0 +1,1003 @@
+--- a/src/platform/android/android-main.c
++++ b/src/platform/android/android-main.c
+@@ -18,62 +18,290 @@
+ #include <mgba-util/vfs.h>
+ 
+ #include <SDL.h>
++#include <SDL_system.h>
++#include <jni.h>
+ 
+ #define PORT "android"
+ #include <stdlib.h>
++#include <errno.h>
++#include <android/log.h>
++#include <fcntl.h>
++#include <stdio.h>
++#include <unistd.h>
+ #include <string.h>
+ 
+ static struct mStandardLogger _logger;
++// Send only fixed diagnostic stages; don't expose card names, paths or dumps.
++// A missing callback (e.g. the standalone SDL Activity) falls back to logcat.
++static void _reportPlayerStartup(jint stage, const char* checkpoint) {
++	__android_log_print(stage >= 100 ? ANDROID_LOG_ERROR : ANDROID_LOG_INFO,
++	                   "GbaMakerPlayer", "Startup %d: %s", (int) stage, checkpoint);
++	JNIEnv* env = (JNIEnv*) SDL_AndroidGetJNIEnv();
++	if (!env || (*env)->ExceptionCheck(env)) {
++		return;
++	}
++	jobject activity = (jobject) SDL_AndroidGetActivity();
++	if (activity && !(*env)->ExceptionCheck(env)) {
++		jclass type = (*env)->GetObjectClass(env, activity);
++		if (type && !(*env)->ExceptionCheck(env)) {
++			jmethodID callback = (*env)->GetMethodID(env, type, "onPlayerStartup", "(I)V");
++			if (callback) {
++				(*env)->CallVoidMethod(env, activity, callback, stage);
++			}
++			(*env)->DeleteLocalRef(env, type);
++		}
++	}
++	if ((*env)->ExceptionCheck(env)) {
++		(*env)->ExceptionClear(env);
++	}
++	if (activity) {
++		(*env)->DeleteLocalRef(env, activity);
++	}
++}
++
++
++static bool _audioReady;
++static bool _renderFailed;
++
++static bool _androidRendererInit(struct mSDLRenderer* renderer) {
++	const unsigned w = renderer->width, h = renderer->height;
++	if (!w || !h || w > 1024 || h > 1024) {
++		return false;
++	}
++	renderer->window = SDL_CreateWindow("Juego GBA", SDL_WINDOWPOS_UNDEFINED,
++		SDL_WINDOWPOS_UNDEFINED, (int) w, (int) h, SDL_WINDOW_FULLSCREEN_DESKTOP);
++	if (!renderer->window) {
++		__android_log_print(ANDROID_LOG_ERROR, "GbaMakerPlayer", "Window creation failed: %s", SDL_GetError());
++		return false;
++	}
++	const Uint32 flags[] = {
++#ifdef GBA_MAKER_TEST_SOFTWARE
++		SDL_RENDERER_SOFTWARE
++#else
++		SDL_RENDERER_ACCELERATED | SDL_RENDERER_PRESENTVSYNC,
++		SDL_RENDERER_ACCELERATED,
++		SDL_RENDERER_SOFTWARE
++#endif
++	};
++	for (size_t i = 0; i < sizeof(flags) / sizeof(flags[0]); ++i) {
++		renderer->sdlRenderer = SDL_CreateRenderer(renderer->window, -1, flags[i]);
++		if (renderer->sdlRenderer) break;
++		__android_log_print(ANDROID_LOG_WARN, "GbaMakerPlayer", "Renderer mode %u unavailable: %s",
++			(unsigned) flags[i], SDL_GetError());
++	}
++	if (!renderer->sdlRenderer) goto fail;
++#ifdef COLOR_16_BIT
++#ifdef COLOR_5_6_5
++	const Uint32 pixel = SDL_PIXELFORMAT_RGB565;
++#else
++	const Uint32 pixel = SDL_PIXELFORMAT_ABGR1555;
++#endif
++#else
++	const Uint32 pixel = SDL_PIXELFORMAT_ABGR8888;
++#endif
++	renderer->sdlTex = SDL_CreateTexture(renderer->sdlRenderer, pixel, SDL_TEXTUREACCESS_STREAMING, w, h);
++	if (!renderer->sdlTex) goto fail;
++	renderer->outputBuffer = calloc((size_t) w * h, BYTES_PER_PIXEL);
++	if (!renderer->outputBuffer) {
++		SDL_SetError("Could not allocate GBA video buffer");
++		goto fail;
++	}
++	renderer->player.window = renderer->window;
++	renderer->core->setVideoBuffer(renderer->core, renderer->outputBuffer, w);
++	__android_log_print(ANDROID_LOG_INFO, "GbaMakerPlayer", "Video buffer ready");
++	return true;
++fail:
++	__android_log_print(ANDROID_LOG_ERROR, "GbaMakerPlayer", "Video initialization failed: %s", SDL_GetError());
++	SDL_DestroyRenderer(renderer->sdlRenderer);
++	SDL_DestroyWindow(renderer->window);
++	renderer->sdlRenderer = NULL;
++	renderer->window = NULL;
++	return false;
++}
+ 
+ static int mSDLRun(struct mSDLRenderer* renderer, struct mArguments* args);
+ 
++// Copy the serialized state through a file descriptor we control. Publishing by
++// same-directory rename keeps the previous state if writing or syncing fails.
++static bool _publishState(struct VFile* state, const char* path) {
++	char scratch[PATH_MAX];
++	int n = snprintf(scratch, sizeof(scratch), "%s.XXXXXX", path);
++	if (n < 0 || (size_t) n >= sizeof(scratch)) {
++		return false;
++	}
++	int fd = mkstemp(scratch);
++	if (fd < 0) {
++		return false;
++	}
++	bool ok = state->seek(state, 0, SEEK_SET) == 0;
++	ssize_t remaining = state->size(state);
++	ok = ok && remaining > 0;
++	while (ok && remaining > 0) {
++		char buffer[4096];
++		size_t take = remaining < (ssize_t) sizeof(buffer) ? (size_t) remaining : sizeof(buffer);
++		ssize_t got = state->read(state, buffer, take);
++		if (got <= 0 || (size_t) got > take) {
++			ok = false;
++			break;
++		}
++		ssize_t written = 0;
++		while (written < got) {
++			ssize_t chunk = write(fd, buffer + written, got - written);
++			if (chunk < 0 && errno == EINTR) {
++				continue;
++			}
++			if (chunk <= 0) {
++				ok = false;
++				break;
++			}
++			written += chunk;
++		}
++		remaining -= got;
++	}
++	ok = ok && fsync(fd) == 0;
++	if (close(fd) != 0) {
++		ok = false;
++	}
++	if (ok && rename(scratch, path) == 0) {
++		return true;
++	}
++	unlink(scratch);
++	return false;
++}
++
++static bool _stateAction(struct mCoreThread* context, const char* romPath, const char* stateKind, bool load) {
++	char name[PATH_MAX];
++	int n = snprintf(name, sizeof(name), "%s.%s.state", romPath, stateKind);
++	if (n < 0 || (size_t) n >= sizeof(name) || !mCoreThreadIsActive(context)) {
++		return false;
++	}
++
++	// SDL's numbered slot shortcuts use the same thread interrupt barrier.
++	// Exclude SAVESTATE_SAVEDATA: loading a snapshot must not rewind the
++	// battery-backed cartridge save maintained by mCoreAutoloadSave.
++	bool ok = false;
++	mCoreThreadInterrupt(context);
++	if (!mCoreThreadIsActive(context)) {
++		mCoreThreadContinue(context);
++		return false;
++	}
++	if (load) {
++		struct VFile* state = VFileOpen(name, O_RDONLY);
++		if (state) {
++			ok = mCoreLoadStateNamed(context->core, state, SAVESTATE_RTC);
++			state->close(state);
++		}
++	} else {
++		struct VFile* state = VFileMemChunk(NULL, 0);
++		if (state) {
++			ok = mCoreSaveStateNamed(context->core, state, SAVESTATE_RTC);
++			ok = ok && _publishState(state, name);
++			state->close(state);
++		}
++	}
++	mCoreThreadContinue(context);
++	return ok;
++}
++
+ static void mSDLAndroidRunloop(struct mSDLRenderer* renderer, void* user) {
+ 	struct mCoreThread* context = user;
+ 	SDL_Event event;
++	const char* romPath = context->userData;
++	Uint32 lastAutoSave = SDL_GetTicks();
++	bool reportedFrame = false;
++	const Uint64 clockFrequency = SDL_GetPerformanceFrequency();
++	const Uint64 frameTicks = clockFrequency * 280896ULL / 16777216ULL;
++	Uint64 nextFrame = SDL_GetPerformanceCounter();
+ 
+ 	while (mCoreThreadIsActive(context)) {
+ 		while (SDL_PollEvent(&event)) {
+ 			mAndroidOverlayHandleEvent(&event);
++			if (event.type == SDL_KEYDOWN && !event.key.repeat) {
++				SDL_Keycode key = event.key.keysym.sym;
++				if (key == SDLK_F13 || key == SDLK_F14 || key == SDLK_F15 ||
++				    key == SDLK_F16 || key == SDLK_F17) {
++					bool load = key != SDLK_F13 && key != SDLK_F16;
++					char slot[16];
++					snprintf(slot, sizeof(slot), "slot-%d", mAndroidOverlaySlot());
++					const char* kind = key == SDLK_F15 ? "auto" : (key == SDLK_F13 || key == SDLK_F14 ? "quick" : slot);
++					bool ok = _stateAction(context, romPath, kind, load);
++					lastAutoSave = SDL_GetTicks();
++					mAndroidOverlayNotice(ok ? (load ? "CARGADO" : "GUARDADO") : (load ? "NO CARGADO" : "NO GUARDADO"));
++					continue;
++				}
++			}
+ 			mSDLHandleEvent(context, &renderer->player, &event);
+ 		}
+ 
+-		if (mCoreSyncWaitFrameStart(&context->impl->sync)) {
+-			SDL_UnlockTexture(renderer->sdlTex);
+-
+-			SDL_Rect dest;
+-			dest.w = renderer->viewportHeight * renderer->width / renderer->height;
+-			dest.h = renderer->viewportHeight;
+-			if (dest.w > renderer->viewportWidth) {
+-				dest.w = renderer->viewportWidth;
+-				dest.h = renderer->viewportWidth * renderer->height / renderer->width;
++		bool presented = mCoreSyncWaitFrameStart(&context->impl->sync);
++		if (presented) {
++			int viewportWidth = 0, viewportHeight = 0;
++			if (SDL_GetRendererOutputSize(renderer->sdlRenderer, &viewportWidth, &viewportHeight) == 0 &&
++			    viewportWidth > 0 && viewportHeight > 0) {
++				SDL_Rect dest;
++				dest.w = viewportHeight * renderer->width / renderer->height;
++				dest.h = viewportHeight;
++				if (dest.w > viewportWidth) {
++					dest.w = viewportWidth;
++					dest.h = viewportWidth * renderer->height / renderer->width;
++				}
++				dest.x = (viewportWidth - dest.w) / 2;
++				dest.y = (viewportHeight - dest.h) / 2;
++
++				if (SDL_UpdateTexture(renderer->sdlTex, NULL, renderer->outputBuffer,
++				      renderer->width * BYTES_PER_PIXEL) != 0 ||
++				    SDL_SetRenderDrawColor(renderer->sdlRenderer, 0, 0, 0, 255) != 0 ||
++				    SDL_RenderClear(renderer->sdlRenderer) != 0 ||
++				    SDL_RenderCopy(renderer->sdlRenderer, renderer->sdlTex, NULL, &dest) != 0) {
++					__android_log_print(ANDROID_LOG_ERROR, "GbaMakerPlayer", "Game frame drawing failed: %s", SDL_GetError());
++					_reportPlayerStartup(180, "frame draw failed");
++					_renderFailed = true;
++				} else {
++					mAndroidOverlayDraw(renderer->sdlRenderer, &dest);
++					SDL_RenderPresent(renderer->sdlRenderer);
++					if (!reportedFrame) {
++						__android_log_print(ANDROID_LOG_INFO, "GbaMakerPlayer", "First mGBA frame presented");
++						_reportPlayerStartup(90, "first frame submitted");
++						reportedFrame = true;
++					}
++				}
++			} else {
++				presented = false;  // A surface in transition must not be presented as a valid frame.
+ 			}
+-			dest.x = (renderer->viewportWidth - dest.w) / 2;
+-			dest.y = (renderer->viewportHeight - dest.h) / 2;
+-
+-			SDL_SetRenderDrawColor(renderer->sdlRenderer, 0, 0, 0, 255);
+-			SDL_RenderClear(renderer->sdlRenderer);
+-			SDL_RenderCopy(renderer->sdlRenderer, renderer->sdlTex, 0, &dest);
+-			mAndroidOverlayDraw(renderer->sdlRenderer, &dest);
+-			SDL_RenderPresent(renderer->sdlRenderer);
+-
+-			int stride;
+-			SDL_LockTexture(renderer->sdlTex, 0, (void**) &renderer->outputBuffer, &stride);
+-			renderer->core->setVideoBuffer(renderer->core, renderer->outputBuffer, stride / BYTES_PER_PIXEL);
+ 		}
+ 		mCoreSyncWaitFrameEnd(&context->impl->sync);
++		if (_renderFailed) {
++			mCoreThreadEnd(context);
++			break;
++		}
++		if (presented && !_audioReady && frameTicks) {
++			const Uint64 current = SDL_GetPerformanceCounter();
++			if (nextFrame < current && current - nextFrame > 2 * frameTicks) nextFrame = current;
++			nextFrame += frameTicks;
++			if (nextFrame > current) SDL_Delay((Uint32) ((nextFrame - current) * 1000 / clockFrequency));
++		}
++
++		Uint32 now = SDL_GetTicks();
++		if (presented && now - lastAutoSave >= 30000U && !mCoreThreadIsPaused(context)) {
++			lastAutoSave = now; // Retry on the next interval, never every frame.
++			_stateAction(context, romPath, "auto", false);
++		}
+ 	}
+ }
+ 
+ static void mSDLDeinit(struct mSDLRenderer* renderer) {
+ 	mSDLDeinitEvents(&renderer->events);
+-	mSDLDeinitAudio(&renderer->audio);
++	if (_audioReady) mSDLDeinitAudio(&renderer->audio);
++	else SDL_QuitSubSystem(SDL_INIT_AUDIO);
++	SDL_DestroyRenderer(renderer->sdlRenderer);
+ 	SDL_DestroyWindow(renderer->window);
+-	renderer->deinit(renderer);
++	free(renderer->outputBuffer);
+ 	SDL_Quit();
+ }
+ 
+ int main(int argc, char** argv) {
+ 	struct mSDLRenderer renderer = {0};
++	_reportPlayerStartup(20, "native entry");
+ 
+ 	struct mCoreOptions opts = {
+ 		.useBios = true,
+@@ -81,7 +309,7 @@
+ 		.rewindBufferCapacity = 600,
+ 		.rewindBufferInterval = 1,
+ 		.audioBuffers = 1024,
+-		.videoSync = false,
++		.videoSync = true,
+ 		.audioSync = true,
+ 		.volume = 0x100,
+ 		.logLevel = mLOG_WARN | mLOG_ERROR | mLOG_FATAL,
+@@ -103,7 +331,7 @@
+ 	}
+ 
+ 	if (!SDL_OK(SDL_Init(SDL_INIT_VIDEO | SDL_INIT_GAMECONTROLLER | SDL_INIT_EVENTS))) {
+-		printf("Could not initialize SDL: %s\n", SDL_GetError());
++		_reportPlayerStartup(120, "SDL initialization failed");
+ 		mArgumentsDeinit(&args);
+ 		return 1;
+ 	}
+@@ -119,15 +347,17 @@
+ 		}
+ 	}
+ 
++	_reportPlayerStartup(30, "detecting cartridge core");
+ 	renderer.core = mCoreFind(args.fname);
+ 	if (!renderer.core) {
+-		printf("Could not run game. Are you sure the file exists and is a compatible game?\n");
++		_reportPlayerStartup(130, "no cartridge core");
+ 		mArgumentsDeinit(&args);
+ 		SDL_Quit();
+ 		return 1;
+ 	}
+ 
+ 	if (!renderer.core->init(renderer.core)) {
++		_reportPlayerStartup(130, "core initialization failed");
+ 		mArgumentsDeinit(&args);
+ 		SDL_Quit();
+ 		return 1;
+@@ -148,6 +378,8 @@
+ 	mCoreConfigSetDefaultIntValue(&renderer.core->config, "logToStdout", true);
+ 	mCoreConfigLoadDefaults(&renderer.core->config, &opts);
+ 	mCoreLoadConfig(renderer.core);
++	// This frontend shares one CPU-owned framebuffer with the drawing thread.
++	renderer.core->opts.videoSync = true;
+ 	mStandardLoggerInit(&_logger);
+ 	mStandardLoggerConfig(&_logger, &renderer.core->config);
+ 	mLogSetDefaultLogger(&_logger.d);
+@@ -162,10 +394,12 @@
+ 	renderer.interframeBlending = renderer.core->opts.interframeBlending;
+ 	renderer.filter = renderer.core->opts.resampleVideo;
+ 
+-	mSDLSWCreate(&renderer);
++	renderer.init = _androidRendererInit;
+ 	renderer.runloop = mSDLAndroidRunloop;
+ 
++	_reportPlayerStartup(40, "initializing SDL renderer");
+ 	if (!renderer.init(&renderer)) {
++		_reportPlayerStartup(140, "SDL renderer initialization failed");
+ 		mArgumentsDeinit(&args);
+ 		mCoreConfigDeinit(&renderer.core->config);
+ 		renderer.core->deinit(renderer.core);
+@@ -202,9 +436,12 @@
+ 
+ int mSDLRun(struct mSDLRenderer* renderer, struct mArguments* args) {
+ 	struct mCoreThread thread = {
+-		.core = renderer->core
++		.core = renderer->core,
++		.userData = args->fname
+ 	};
++	_reportPlayerStartup(50, "loading cartridge");
+ 	if (!mCoreLoadFile(renderer->core, args->fname)) {
++		_reportPlayerStartup(150, "cartridge load failed");
+ 		return 1;
+ 	}
+ 	mCoreAutoloadSave(renderer->core);
+@@ -214,29 +451,37 @@
+ 	renderer->audio.sampleRate = 44100;
+ 	thread.logger.logger = &_logger.d;
+ 
++	_reportPlayerStartup(60, "starting emulation thread");
+ 	bool didFail = !mCoreThreadStart(&thread);
+ 
+ 	if (!didFail) {
+ 		mSDLSetScreensaverSuspendable(&renderer->events, renderer->core->opts.suspendScreensaver);
+ 		mSDLSuspendScreensaver(&renderer->events);
+-		if (mSDLInitAudio(&renderer->audio, &thread)) {
+-			renderer->runloop(renderer, &thread);
+-			mSDLPauseAudio(&renderer->audio);
+-			if (mCoreThreadHasCrashed(&thread)) {
+-				didFail = true;
+-				printf("The game crashed!\n");
+-				mCoreThreadEnd(&thread);
+-			}
+-		} else {
+-			didFail = true;
+-			printf("Could not initialize audio.\n");
++		_renderFailed = false;
++		_reportPlayerStartup(70, "initializing audio");
++#ifdef GBA_MAKER_TEST_SILENT
++		_audioReady = false;
++#else
++		_audioReady = mSDLInitAudio(&renderer->audio, &thread);
++#endif
++		if (!_audioReady) {
++			__android_log_print(ANDROID_LOG_WARN, "GbaMakerPlayer", "Audio unavailable; continuing in silent mode");
++			mCoreSyncLockAudio(&thread.impl->sync);
++			thread.impl->sync.audioWait = false;
++			mCoreSyncConsumeAudio(&thread.impl->sync);
+ 		}
++		_reportPlayerStartup(80, _audioReady ? "awaiting first frame" : "awaiting first frame without audio");
++		renderer->runloop(renderer, &thread);
++		if (_audioReady) mSDLPauseAudio(&renderer->audio);
++		didFail = _renderFailed || mCoreThreadHasCrashed(&thread);
++		if (mCoreThreadIsActive(&thread) || didFail) mCoreThreadEnd(&thread);
++
+ 		mSDLResumeScreensaver(&renderer->events);
+ 		mSDLSetScreensaverSuspendable(&renderer->events, false);
+ 
+ 		mCoreThreadJoin(&thread);
+ 	} else {
+-		printf("Could not run game. Are you sure the file exists and is a compatible game?\n");
++		_reportPlayerStartup(160, "emulation thread start failed");
+ 	}
+ 	renderer->core->unloadROM(renderer->core);
+ 
+--- a/src/platform/android/android-ui.c
++++ b/src/platform/android/android-ui.c
+@@ -340,13 +340,81 @@
+ 
+ static struct {
+ 	bool hidden;
++	bool menu;
++	bool loaded;
++	int slot;
++	const char* notice;
++	Uint32 noticeAt;
++	int size;
++	int opacity;
++	int position;
+ 	SDL_Window* window;
+ 	struct {
++		bool active;
+ 		Sint64 id;
+ 		SDL_Keycode key;
+ 	} touches[MAX_TOUCHES];
+ } overlay;
+ 
++static const int _scalePercent[] = {80, 100, 125};
++static const int _buttonAlpha[] = {32, 64, 112, 170};
++
++static void _readOverlaySettings(void) {
++	overlay.size = 1;
++	overlay.opacity = 1;
++	overlay.position = 0;
++	char* dir = SDL_GetPrefPath("GBA2APK", "Player");
++	if (!dir) {
++		return;
++	}
++	int size, opacity, position;
++	char path[4096];
++	int n = snprintf(path, sizeof(path), "%scontrols-v1.txt", dir);
++	FILE* f = n > 0 && (size_t) n < sizeof(path) ? fopen(path, "r") : NULL;
++	SDL_free(dir);
++	if (!f) {
++		return;
++	}
++	if (fscanf(f, "%d %d %d", &size, &opacity, &position) == 3 &&
++	    size >= 0 && size <= 2 && opacity >= 0 && opacity <= 3 &&
++	    position >= 0 && position <= 1) {
++		overlay.size = size;
++		overlay.opacity = opacity;
++		overlay.position = position;
++	}
++	fclose(f);
++}
++
++static void _writeOverlaySettings(void) {
++	char* dir = SDL_GetPrefPath("GBA2APK", "Player");
++	if (!dir) {
++		return;
++	}
++	char path[4096], temp[4096];
++	int n = snprintf(path, sizeof(path), "%scontrols-v1.txt", dir);
++	int t = snprintf(temp, sizeof(temp), "%scontrols-v1.tmp", dir);
++	SDL_free(dir);
++	if (n <= 0 || t <= 0 || (size_t) n >= sizeof(path) || (size_t) t >= sizeof(temp)) {
++		return;
++	}
++	FILE* f = fopen(temp, "w");
++	if (f) {
++		bool wrote = fprintf(f, "%d %d %d\n", overlay.size, overlay.opacity, overlay.position) > 0;
++		if (fclose(f) == 0 && wrote) {
++			rename(temp, path);
++		}
++		remove(temp);
++	}
++}
++
++static int _clampOverlay(int x, int lo, int hi) {
++	return hi < lo ? lo : (x < lo ? lo : (x > hi ? hi : x));
++}
++
++static bool _within(const SDL_Rect* r, int x, int y) {
++	return x >= r->x && x < r->x + r->w && y >= r->y && y < r->y + r->h;
++}
++
+ static void _pushKey(SDL_Keycode key, bool down) {
+ 	SDL_Event event;
+ 	SDL_memset(&event, 0, sizeof(event));
+@@ -358,29 +426,31 @@
+ 	SDL_PushEvent(&event);
+ }
+ 
+-static int _layout(const SDL_Rect* view, struct OverlayButton* out) {
++// Rendering and hit testing deliberately use the same window-only geometry.
++void mAndroidOverlayNotice(const char* staticText) {
++	overlay.notice = staticText;
++	overlay.noticeAt = SDL_GetTicks();
++}
++
++int mAndroidOverlaySlot(void) { return overlay.slot + 1; }
++
++static int _layout(struct OverlayButton* out) {
+ 	int w, h;
+-	if (overlay.window) {
+-		SDL_GetWindowSize(overlay.window, &w, &h);
+-	} else {
++	if (!overlay.window) {
+ 		return 0;
+ 	}
+-	bool landscape = w >= h;
+-	int cell = (landscape ? h : w) / 12;
+-	if (cell < 40) {
+-		cell = 40;
+-	}
+-	if (cell > 90) {
+-		cell = 90;
++	SDL_GetWindowSize(overlay.window, &w, &h);
++	if (w < 144 || h < 144) {
++		return 0;
+ 	}
+-	int r = cell; // dpad radius in cells
++	bool landscape = w >= h;
++	int shortSide = landscape ? h : w;
++	int base = _clampOverlay(shortSide / 11, 20, 120);
++	int cell = _clampOverlay(base * _scalePercent[overlay.size] / 100, 18, shortSide / 8);
+ 	int n = 0;
+-
+-	int dpx = landscape ? cell * 4 : w / 4;
+-	int dpy = landscape ? h - cell * 5 : h - cell * 5;
+-	if (view && dpy < view->y + view->h + cell * 3) {
+-		dpy = h - cell * 4;
+-	}
++	int dpx = _clampOverlay(w / 5, cell * 2, w / 2 - cell * 2);
++	int dpy = h - cell * (overlay.position ? 5 : 3);
++	dpy = _clampOverlay(dpy, 8 + 3 * cell, h - 2 * cell);
+ 	// D-pad cross (up, down, left, right)
+ 	out[n].rect.x = dpx - cell / 2;
+ 	out[n].rect.y = dpy - cell - cell / 2;
+@@ -390,7 +460,7 @@
+ 	out[n].label = "^";
+ 	++n;
+ 	out[n].rect.x = dpx - cell / 2;
+-	out[n].rect.y = dpy + cell / 2;
++	out[n].rect.y = dpy - cell / 2 + cell;
+ 	out[n].rect.w = cell;
+ 	out[n].rect.h = cell;
+ 	out[n].key = SDLK_DOWN;
+@@ -403,7 +473,7 @@
+ 	out[n].key = SDLK_LEFT;
+ 	out[n].label = "<";
+ 	++n;
+-	out[n].rect.x = dpx + cell / 2;
++	out[n].rect.x = dpx - cell / 2 + cell;
+ 	out[n].rect.y = dpy - cell / 2;
+ 	out[n].rect.w = cell;
+ 	out[n].rect.h = cell;
+@@ -412,7 +482,7 @@
+ 	++n;
+ 
+ 	// A / B
+-	int abx = landscape ? w - cell * 4 : w * 3 / 4;
++	int abx = w - dpx;
+ 	int aby = dpy;
+ 	out[n].rect.x = abx + cell / 2;
+ 	out[n].rect.y = aby - cell - cell / 2;
+@@ -446,7 +516,7 @@
+ 	++n;
+ 
+ 	// Start / Select
+-	int sy = dpy + cell * 2;
++	int sy = h - cell;
+ 	if (sy + cell > h) {
+ 		sy = h - cell;
+ 	}
+@@ -468,145 +538,220 @@
+ 	return n;
+ }
+ 
+-static const SDL_Rect* _toggleRect(void) {
+-	static SDL_Rect rect;
+-	int w, h;
+-	if (overlay.window) {
+-		SDL_GetWindowSize(overlay.window, &w, &h);
+-	} else {
+-		rect.x = rect.y = rect.w = rect.h = 0;
+-		return &rect;
+-	}
+-	rect.x = w - TOGGLE_SIZE - 8;
+-	rect.y = 8;
+-	rect.w = TOGGLE_SIZE;
+-	rect.h = TOGGLE_SIZE;
+-	return &rect;
++// Keep settings centered above the controls rather than covering R.
++static SDL_Rect _menuToggle(int w) {
++	SDL_Rect rect = {w / 2 - TOGGLE_SIZE, 8, TOGGLE_SIZE * 2, TOGGLE_SIZE};
++	return rect;
++}
++
++static SDL_Rect _menuRow(int index, int w, int h) {
++	const int rowWidth = w > 320 ? 320 : w - 16;
++	const int rowHeight = _clampOverlay((h - 62) / 11, 7, 38);
++	SDL_Rect rect = {(w - rowWidth) / 2, 54 + index * rowHeight, rowWidth, rowHeight - 2};
++	return rect;
+ }
+ 
+ void mAndroidOverlaySetWindow(SDL_Window* window) {
+ 	overlay.window = window;
++	if (!overlay.loaded) {
++		_readOverlaySettings();
++		overlay.loaded = true;
++	}
++}
++
++static bool _held(SDL_Keycode key) {
++	for (int i = 0; i < MAX_TOUCHES; ++i) {
++		if (overlay.touches[i].active && overlay.touches[i].key == key) {
++			return true;
++		}
++	}
++	return false;
++}
++
++static void _releaseTouch(int i) {
++	if (overlay.touches[i].active) {
++		SDL_Keycode key = overlay.touches[i].key;
++		overlay.touches[i].active = false;
++		if (!_held(key)) {
++			_pushKey(key, false);
++		}
++	}
+ }
+ 
+ void mAndroidOverlayReset(void) {
+-	int i;
+-	for (i = 0; i < MAX_TOUCHES; ++i) {
+-		overlay.touches[i].id = 0;
++	for (int i = 0; i < MAX_TOUCHES; ++i) {
++		_releaseTouch(i);
+ 	}
+ }
+ 
+ void mAndroidOverlayHandleEvent(const SDL_Event* event) {
+-	if (event->type != SDL_FINGERDOWN && event->type != SDL_FINGERUP && event->type != SDL_FINGERMOTION) {
++	if ((event->type == SDL_WINDOWEVENT &&
++	     event->window.event == SDL_WINDOWEVENT_FOCUS_LOST) ||
++	    event->type == SDL_APP_WILLENTERBACKGROUND) {
++		mAndroidOverlayReset();
+ 		return;
+ 	}
+-	int w, h;
+-	if (overlay.window) {
+-		SDL_GetWindowSize(overlay.window, &w, &h);
+-	} else {
++	if (!overlay.window || (event->type != SDL_FINGERDOWN &&
++	    event->type != SDL_FINGERUP && event->type != SDL_FINGERMOTION)) {
+ 		return;
+ 	}
++	int w, h;
++	SDL_GetWindowSize(overlay.window, &w, &h);
+ 	Sint64 id = event->tfinger.fingerId;
+ 	int x = (int) (event->tfinger.x * w);
+ 	int y = (int) (event->tfinger.y * h);
+-
+ 	if (event->type == SDL_FINGERDOWN) {
+-		const SDL_Rect* toggle = _toggleRect();
+-		if (x >= toggle->x && x < toggle->x + toggle->w && y >= toggle->y && y < toggle->y + toggle->h) {
+-			overlay.hidden = !overlay.hidden;
++		SDL_Rect toggle = _menuToggle(w);
++		if (_within(&toggle, x, y)) {
++			mAndroidOverlayReset();
++			overlay.menu = !overlay.menu;
+ 			return;
+ 		}
+-		if (overlay.hidden) {
+-			return;
+-		}
+-		struct OverlayButton buttons[12];
+-		int n = _layout(NULL, buttons);
+-		int i;
+-		for (i = 0; i < n; ++i) {
+-			if (x >= buttons[i].rect.x && x < buttons[i].rect.x + buttons[i].rect.w &&
+-			    y >= buttons[i].rect.y && y < buttons[i].rect.y + buttons[i].rect.h) {
+-				int slot;
+-				for (slot = 0; slot < MAX_TOUCHES; ++slot) {
+-					if (!overlay.touches[slot].id) {
+-						break;
+-					}
++		if (overlay.menu) {
++			for (int i = 0; i < 11; ++i) {
++				SDL_Rect row = _menuRow(i, w, h);
++				if (!_within(&row, x, y)) {
++					continue;
+ 				}
+-				if (slot < MAX_TOUCHES) {
+-					overlay.touches[slot].id = id;
+-					overlay.touches[slot].key = buttons[i].key;
+-					_pushKey(buttons[i].key, true);
++				switch (i) {
++					case 0: overlay.size = (overlay.size + 1) % 3; break;
++					case 1: overlay.opacity = (overlay.opacity + 1) % 4; break;
++					case 2: overlay.position ^= 1; break;
++					case 3: overlay.hidden = !overlay.hidden; break;
++					case 4: _pushKey(SDLK_F13, true); break;
++					case 5: _pushKey(SDLK_F14, true); break;
++					case 6: _pushKey(SDLK_F15, true); break;
++					case 7: overlay.slot = (overlay.slot + 1) % 5; break;
++					case 8: _pushKey(SDLK_F16, true); break;
++					case 9: _pushKey(SDLK_F17, true); break;
++					case 10: overlay.menu = false; break;
+ 				}
+-				return;
++				if (i < 3) {
++					_writeOverlaySettings();
++				}
++				break;
++			}
++			return;
++		}
++	}
++
++	int current = -1, freeSlot = -1;
++	for (int i = 0; i < MAX_TOUCHES; ++i) {
++		if (!overlay.touches[i].active) {
++			if (freeSlot < 0) {
++				freeSlot = i;
+ 			}
++		} else if (overlay.touches[i].id == id) {
++			current = i;
++		}
++	}
++	if (event->type == SDL_FINGERUP) {
++		if (current >= 0) {
++			_releaseTouch(current);
+ 		}
+ 		return;
+ 	}
++	if (overlay.menu || overlay.hidden ||
++	    (event->type == SDL_FINGERMOTION && current < 0)) {
++		return;
++	}
+ 
+-	// FINGERUP / FINGERMOTION: release or slide between buttons
+-	struct OverlayButton buttons[12];
+-	int n = overlay.hidden ? 0 : _layout(NULL, buttons);
+-	int i;
+-	for (i = 0; i < MAX_TOUCHES; ++i) {
+-		if (overlay.touches[i].id != id) {
++	struct OverlayButton buttons[10];
++	int count = _layout(buttons);
++	for (int i = 0; i < count; ++i) {
++		if (!_within(&buttons[i].rect, x, y)) {
+ 			continue;
+ 		}
+-		const struct OverlayButton* target = NULL;
+-		int j;
+-		for (j = 0; j < n; ++j) {
+-			if (x >= buttons[j].rect.x && x < buttons[j].rect.x + buttons[j].rect.w &&
+-			    y >= buttons[j].rect.y && y < buttons[j].rect.y + buttons[j].rect.h) {
+-				target = &buttons[j];
+-				break;
++		SDL_Keycode key = buttons[i].key;
++		if (current >= 0) {
++			if (overlay.touches[current].key == key) {
++				return;
+ 			}
++			_releaseTouch(current);
++			freeSlot = current;
+ 		}
+-		if (event->type == SDL_FINGERUP) {
+-			_pushKey(overlay.touches[i].key, false);
+-			overlay.touches[i].id = 0;
+-		} else if (!target || target->key != overlay.touches[i].key) {
+-			_pushKey(overlay.touches[i].key, false);
+-			overlay.touches[i].id = 0;
+-			if (target) {
+-				overlay.touches[i].id = id;
+-				overlay.touches[i].key = target->key;
+-				_pushKey(target->key, true);
++		if (freeSlot >= 0) {
++			bool already = _held(key);
++			overlay.touches[freeSlot].active = true;
++			overlay.touches[freeSlot].id = id;
++			overlay.touches[freeSlot].key = key;
++			if (!already) {
++				_pushKey(key, true);
+ 			}
+ 		}
++		return;
++	}
++	if (current >= 0) {
++		_releaseTouch(current);
+ 	}
+ }
+ 
++static void _overlayLabel(SDL_Surface* surf, const SDL_Rect* rect, const char* label,
++                          int wantedScale, Uint32 color) {
++	int len = (int) strlen(label);
++	int scale = _clampOverlay(wantedScale, 1, rect->w / (8 * len));
++	int x = rect->x + (rect->w - 8 * scale * len) / 2;
++	int y = rect->y + (rect->h - 8 * scale) / 2;
++	_blitText(surf, label, x, y, scale, color);
++}
++
+ void mAndroidOverlayDraw(SDL_Renderer* renderer, const SDL_Rect* view) {
++	(void) view;
+ 	if (!overlay.window) {
+ 		return;
+ 	}
+-	const SDL_Rect* toggle = _toggleRect();
++	int w, h;
++	SDL_GetWindowSize(overlay.window, &w, &h);
++	SDL_Rect toggle = _menuToggle(w);
+ 	SDL_SetRenderDrawBlendMode(renderer, SDL_BLENDMODE_BLEND);
+-	SDL_SetRenderDrawColor(renderer, 200, 200, 200, 32);
+-	SDL_RenderFillRect(renderer, toggle);
++	SDL_SetRenderDrawColor(renderer, 30, 30, 42, 185);
++	SDL_RenderFillRect(renderer, &toggle);
+ 
+-	if (overlay.hidden) {
+-		return;
+-	}
+-	struct OverlayButton buttons[12];
+-	int n = _layout(view, buttons);
+-	int i;
+-	for (i = 0; i < n; ++i) {
+-		SDL_SetRenderDrawColor(renderer, 235, 235, 235, 48);
++	struct OverlayButton buttons[10];
++	int n = overlay.hidden || overlay.menu ? 0 : _layout(buttons);
++	int alpha = _buttonAlpha[overlay.opacity];
++	for (int i = 0; i < n; ++i) {
++		SDL_SetRenderDrawColor(renderer, 235, 235, 235, alpha);
+ 		SDL_RenderFillRect(renderer, &buttons[i].rect);
+-		SDL_SetRenderDrawColor(renderer, 255, 255, 255, 96);
++		SDL_SetRenderDrawColor(renderer, 255, 255, 255, _clampOverlay(alpha * 2, 0, 255));
+ 		SDL_RenderDrawRect(renderer, &buttons[i].rect);
+ 	}
+ 
+-	// Labels, drawn via a small overlay surface
+-	int w, h;
+-	SDL_GetWindowSize(overlay.window, &w, &h);
+ 	SDL_Surface* surf = _makeSurface(w, h);
+-	Uint32 white = SDL_MapRGBA(surf->format, 0xFF, 0xFF, 0xFF, 0xC0);
+-	for (i = 0; i < n; ++i) {
+-		int tx = buttons[i].rect.x + (buttons[i].rect.w - 8 * 2) / 2;
+-		int ty = buttons[i].rect.y + (buttons[i].rect.h - 8 * 2) / 2;
+-		_blitText(surf, buttons[i].label, tx, ty, 2, white);
++	if (!surf) {
++		return;
++	}
++	Uint32 white = SDL_MapRGBA(surf->format, 255, 255, 255, 230);
++	Uint32 label = SDL_MapRGBA(surf->format, 255, 255, 255, _clampOverlay(80 + alpha, 0, 255));
++	_overlayLabel(surf, &toggle, overlay.menu ? "SALIR" : "AJUSTES", 1, white);
++	for (int i = 0; i < n; ++i) {
++		_overlayLabel(surf, &buttons[i].rect, buttons[i].label, 2, label);
++	}
++	if (overlay.menu) {
++		char size[32], opacity[32], slot[32];
++		snprintf(size, sizeof(size), "TAMANO: %d%%", _scalePercent[overlay.size]);
++		snprintf(opacity, sizeof(opacity), "OPACIDAD: %d/4", overlay.opacity + 1);
++		snprintf(slot, sizeof(slot), "RANURA: %d/5", mAndroidOverlaySlot());
++		const char* labels[] = {size, opacity, overlay.position ? "POSICION: SUBIDA" : "POSICION: BAJA",
++			overlay.hidden ? "MOSTRAR CONTROLES" : "OCULTAR CONTROLES",
++			"GUARDADO RAPIDO", "CARGAR RAPIDO", "CARGAR AUTOGUARDADO", slot,
++			"GUARDAR RANURA", "CARGAR RANURA", "VOLVER"};
++		for (int i = 0; i < 11; ++i) {
++			SDL_Rect row = _menuRow(i, w, h);
++			SDL_SetRenderDrawColor(renderer, 23, 23, 32, 235);
++			SDL_RenderFillRect(renderer, &row);
++			_overlayLabel(surf, &row, labels[i], 2, white);
++		}
++	}
++	if (overlay.notice && SDL_GetTicks() - overlay.noticeAt < 1600U) {
++		SDL_Rect notice = {0, h - 22, w, 20};
++		_overlayLabel(surf, &notice, overlay.notice, 2, white);
+ 	}
+ 	SDL_Texture* tex = SDL_CreateTextureFromSurface(renderer, surf);
+ 	SDL_FreeSurface(surf);
++	if (!tex) {
++		return;
++	}
+ 	SDL_SetTextureBlendMode(tex, SDL_BLENDMODE_BLEND);
+ 	SDL_RenderCopy(renderer, tex, NULL, NULL);
+ 	SDL_DestroyTexture(tex);
+--- a/src/platform/android/android-ui.h
++++ b/src/platform/android/android-ui.h
+@@ -21,6 +21,8 @@
+ // touches), and draw after the frame blit. `view` is the letterboxed game rect.
+ void mAndroidOverlaySetWindow(SDL_Window* window);
+ void mAndroidOverlayReset(void);
++void mAndroidOverlayNotice(const char* staticText);
++int mAndroidOverlaySlot(void);
+ void mAndroidOverlayHandleEvent(const SDL_Event* event);
+ void mAndroidOverlayDraw(SDL_Renderer* renderer, const SDL_Rect* view);
+ 
+--- a/src/platform/android/android-main.c
++++ b/src/platform/android/android-main.c
+@@ -61,6 +61,7 @@
+ 
+ 
+ static bool _audioReady;
++static bool _audioBackpressure;
+ static bool _renderFailed;
+ 
+ static bool _androidRendererInit(struct mSDLRenderer* renderer) {
+@@ -203,6 +204,13 @@
+ 	return ok;
+ }
+ 
++static void _releaseAudioBackpressure(struct mCoreThread* context) {
++	mCoreSyncLockAudio(&context->impl->sync);
++	context->impl->sync.audioWait = false;
++	mCoreSyncConsumeAudio(&context->impl->sync);
++	_audioBackpressure = false;
++}
++
+ static void mSDLAndroidRunloop(struct mSDLRenderer* renderer, void* user) {
+ 	struct mCoreThread* context = user;
+ 	SDL_Event event;
+@@ -212,6 +220,7 @@
+ 	const Uint64 clockFrequency = SDL_GetPerformanceFrequency();
+ 	const Uint64 frameTicks = clockFrequency * 280896ULL / 16777216ULL;
+ 	Uint64 nextFrame = SDL_GetPerformanceCounter();
++	Uint32 lastPresented = SDL_GetTicks();
+ 
+ 	while (mCoreThreadIsActive(context)) {
+ 		while (SDL_PollEvent(&event)) {
+@@ -274,7 +283,7 @@
+ 			mCoreThreadEnd(context);
+ 			break;
+ 		}
+-		if (presented && !_audioReady && frameTicks) {
++		if (presented && !_audioBackpressure && frameTicks) {
+ 			const Uint64 current = SDL_GetPerformanceCounter();
+ 			if (nextFrame < current && current - nextFrame > 2 * frameTicks) nextFrame = current;
+ 			nextFrame += frameTicks;
+@@ -282,6 +291,17 @@
+ 		}
+ 
+ 		Uint32 now = SDL_GetTicks();
++		if (presented || mCoreThreadIsPaused(context)) lastPresented = now;
++		if (_audioBackpressure && now - lastPresented >= 2500U) {
++			// Android accepted the output stream, but no consumer may ever
++			// arrive (for example while a disconnected device is rerouted).
++			// Do not destroy the stream: it can resume playback later.
++			__android_log_print(ANDROID_LOG_WARN, "GbaMakerPlayer",
++				"No frames while audio-synced; switching to video clock");
++			_releaseAudioBackpressure(context);
++			nextFrame = SDL_GetPerformanceCounter();
++		}
++
+ 		if (presented && now - lastAutoSave >= 30000U && !mCoreThreadIsPaused(context)) {
+ 			lastAutoSave = now; // Retry on the next interval, never every frame.
+ 			_stateAction(context, romPath, "auto", false);
+@@ -464,11 +484,10 @@
+ #else
+ 		_audioReady = mSDLInitAudio(&renderer->audio, &thread);
+ #endif
++		_audioBackpressure = _audioReady;
+ 		if (!_audioReady) {
+ 			__android_log_print(ANDROID_LOG_WARN, "GbaMakerPlayer", "Audio unavailable; continuing in silent mode");
+-			mCoreSyncLockAudio(&thread.impl->sync);
+-			thread.impl->sync.audioWait = false;
+-			mCoreSyncConsumeAudio(&thread.impl->sync);
++			_releaseAudioBackpressure(&thread);
+ 		}
+ 		_reportPlayerStartup(80, _audioReady ? "awaiting first frame" : "awaiting first frame without audio");
+ 		renderer->runloop(renderer, &thread);

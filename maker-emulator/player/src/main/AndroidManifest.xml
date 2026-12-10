@@ -1,0 +1,15 @@
+<manifest xmlns:android="http://schemas.android.com/apk/res/android" package="app.gbamaker.game.g0000000000000000" android:versionCode="4" android:versionName="0.1.3">
+    <uses-feature android:glEsVersion="0x00020000" android:required="false"/>
+    <application android:label="Juego GBA" android:allowBackup="false"
+        android:extractNativeLibs="true" android:hardwareAccelerated="true"
+        android:theme="@android:style/Theme.NoTitleBar.Fullscreen">
+        <activity android:name="com.gitsnup.mgbaandroid.DirectActivity" android:exported="true"
+            android:screenOrientation="sensorLandscape"
+            android:configChanges="keyboard|keyboardHidden|orientation|screenSize|screenLayout|uiMode|density">
+            <intent-filter>
+                <action android:name="android.intent.action.MAIN" />
+                <category android:name="android.intent.category.LAUNCHER" />
+            </intent-filter>
+        </activity>
+    </application>
+</manifest>

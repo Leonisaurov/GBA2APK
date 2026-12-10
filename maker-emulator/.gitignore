@@ -1,0 +1,10 @@
+.gradle/
+build/
+local-template/
+*.apk
+*.gba
+*.sav
+*.ss[0-9]
+*.jks
+*.keystore
+local.properties
