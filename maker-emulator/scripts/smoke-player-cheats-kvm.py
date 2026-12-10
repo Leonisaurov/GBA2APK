@@ -1,0 +1,301 @@
+#!/usr/bin/env python3
+"""Validate generated Maker 0.1.15 Player cheat UX on disposable API 28 KVM."""
+import argparse
+import hashlib
+import importlib.util
+import os
+import re
+import struct
+import subprocess
+import tempfile
+import time
+import xml.etree.ElementTree as ET
+import zipfile
+from pathlib import Path
+
+ROOT=Path(__file__).resolve().parent.parent
+HELPER=Path(__file__).with_name("smoke-maker-cover-kvm.py")
+spec=importlib.util.spec_from_file_location("maker_cover_lab",HELPER)
+cover=importlib.util.module_from_spec(spec)
+spec.loader.exec_module(cover)
+MAKER="app.gbamaker.maker"
+PLAYER="com.gitsnup.mgbaandroid.DirectActivity"
+ROWS=24
+VERSION="0.1.15"
+
+
+def fixture_rom():
+    """Authored blank GBA, no Nintendo logo, commercial game, code, or save."""
+    buf=bytearray(512)
+    struct.pack_into("<I",buf,0,0xea00002e)
+    struct.pack_into("<I",buf,0xc0,0xeafffffe)
+    buf[0xa0:0xac]=b"QA CHEATS   "
+    buf[0xac:0xb0]=b"QACH"
+    buf[0xb0:0xb2]=b"00"
+    buf[0xb2]=0x96
+    buf[0xbd]=(-0x19-sum(buf[0xa0:0xbd]))&255
+    assert len(buf)==512 and (sum(buf[0xa0:0xbe])+0x19)%256==0
+    return bytes(buf)
+
+
+def label(i):
+    return f"QA Local Row {i:02d}"
+
+
+def fixture_catalog():
+    body=[f"cheats = {ROWS}"]
+    for i in range(ROWS):
+        body.extend((f'cheat{i}_desc = "{label(i)}"',
+                     f'cheat{i}_code = "{0x82000100+2*i:08X} {i+1:04X}"',
+                     f'cheat{i}_enable = false'))
+    return "\n".join(body)+"\n"
+
+
+def write_fixtures(directory):
+    directory.mkdir(parents=True,exist_ok=True)
+    rom=directory/"MakerCheatQA.gba"
+    cht=directory/"MakerCheatQA.cht"
+    rom.write_bytes(fixture_rom())
+    cht.write_text(fixture_catalog(),encoding="ascii")
+    return rom,cht
+
+
+def pack(args,temp,rom):
+    sha=hashlib.sha256(args.maker.read_bytes()).hexdigest()
+    if sha!=args.sha256.lower():raise AssertionError("Maker differs from supplied published SHA-256")
+    bt=args.sdk/"build-tools/35.0.0"
+    aapt=bt/"aapt2"
+    signer=bt/"apksigner"
+    def metadata(apk):
+        return subprocess.check_output([str(aapt),"dump","badging",str(apk)],text=True,timeout=20)
+    expected=f"package: name='{MAKER}' versionCode='16' versionName='{VERSION}'"
+    assert expected in metadata(args.maker),"Maker is not the expected 0.1.15 build"
+    subprocess.run([str(signer),"verify",str(args.maker)],check=True,timeout=30)
+    template=temp/"embedded-player.apk"
+    with zipfile.ZipFile(args.maker) as z:
+        entry=z.getinfo("assets/player.apk")
+        assert 100_000<=entry.file_size<=16*1024*1024
+        template.write_bytes(z.read(entry))
+    template_meta=metadata(template)
+    assert f"versionName='{VERSION}'" in template_meta and "package: name='app.gbamaker.game.g0000000000000000'" in template_meta
+    lab_key=temp/"ephemeral.p12"
+    subprocess.run([args.keytool,"-genkeypair","-keyalg","RSA","-keysize","2048","-alias","fixture",
+                    "-dname","CN=MakerDisposableCheatsLab","-validity","1","-storetype","PKCS12",
+                    "-keystore",str(lab_key),"-storepass","LocalQATestOnly"],
+                   check=True,timeout=35,stdout=subprocess.DEVNULL,stderr=subprocess.DEVNULL)
+    m=ROOT/"maker/src/main/java/app/gbamaker/maker"
+    classes=temp/"classes"
+    classes.mkdir()
+    sign_lib=bt/"lib/apksigner.jar"
+    subprocess.run([args.java,"-m","jdk.compiler/com.sun.tools.javac.Main","-source","8","-target","8",
+                    "-cp",str(sign_lib),"-d",str(classes),str(m/"PackageId.java"),
+                    str(m/"TemplateApk.java"),str(ROOT/"experiments/link-serial-only/LinkFixtureApk.java")],
+                   check=True,timeout=30)
+    apk=temp/"authored-cheat-player-qa.apk"
+    package=subprocess.check_output([args.java,"-cp",str(classes)+os.pathsep+str(sign_lib),
+                    "app.gbamaker.maker.LinkFixtureApk",str(template),str(rom),str(lab_key),str(apk)],
+                   text=True,timeout=50).strip()
+    expected_id="app.gbamaker.game.g"+hashlib.sha256(rom.read_bytes()).hexdigest()[:16]
+    assert package==expected_id and f"package: name='{package}'" in metadata(apk)
+    subprocess.run([str(bt/"zipalign"),"-c","-P","16","4",str(apk)],check=True,timeout=20)
+    print("PASS release 0.1.15 Player template packaged intact with authored ROM and disposable signature",flush=True)
+    return apk,package
+
+
+def norm(s):
+    return (s or "").strip().casefold()
+
+
+def rect(n):
+    b=tuple(map(int,re.findall(r"\d+",n.get("bounds",""))))
+    return b if len(b)==4 and b[2]>b[0] and b[3]>b[1] else None
+
+
+class PlayerDevice(cover.Device):
+    def open(self,package):
+        self.player=package
+        self.run("shell","am","start","-W","-n",f"{package}/{PLAYER}")
+        # Actual landscape dimensions. wm size alone may report portrait natural size.
+        self.finds(self.word("Menú del juego"),label="Player toolbar")
+
+    def word(self,text):
+        return lambda n:n.get("package")==self.player and norm(text) in (norm(n.get("text")),norm(n.get("content-desc")))
+
+    def tap_player(self,text):
+        self.click(self.finds(self.word(text),label="Player expected control"))
+
+    def cheat_hub(self):
+        self.tap_player("Menú del juego")
+        self.tap_player("Trucos")
+        self.finds(self.word("Trucos"),label="cheats hub")
+
+    def swipe_results(self,down=True):
+        panes=[n for n in self.dump() if n.get("package")==self.player and
+              n.get("class") in ("android.widget.ListView","android.widget.ScrollView")
+              and n.get("scrollable")=="true" and rect(n)]
+        # Only scroll a visible, real list or ScrollView. Never swipe the canvas.
+        if not panes:raise AssertionError("No bounded landscape results list can scroll")
+        x1,y1,x2,y2=max((rect(n) for n in panes),key=lambda r:(r[2]-r[0])*(r[3]-r[1]))
+        mid=(x1+x2)//2
+        low=y1+(y2-y1)*4//5
+        hi=y1+(y2-y1)//5
+        start,end=(low,hi) if down else (hi,low)
+        self.run("shell","input","swipe",str(mid),str(start),str(mid),str(end),"280")
+
+    def find_row(self,text,down=True):
+        for _ in range(18):
+            for n in self.dump():
+                if n.get("package")==self.player and text in n.get("text","") and rect(n):return n
+            self.swipe_results(down=down)
+        raise AssertionError("Synthetic late row unreachable by scrolling")
+
+    def row_contains(self,name,*,checked=None,detail=None):
+        f="/data/local/tmp/maker-player-cheats-dump.xml"
+        self.run("shell","uiautomator","dump",f)
+        tree=ET.fromstring(self.run("shell","cat",f))
+        parents={child:parent for parent in tree.iter() for child in parent}
+        for node in tree.iter("node"):
+            if node.get("package")!=self.player or node.get("text")!=name:continue
+            ancestor=node
+            for _ in range(4):
+                ancestor=parents.get(ancestor)
+                if ancestor is None:break
+                if checked is not None and ancestor.get("checkable")=="true":
+                    return ancestor.get("checked")==str(checked).lower()
+                if detail is not None:
+                    found=any(child.get("text","").startswith(detail) for child in ancestor.iter("node"))
+                    if found:
+                        also_other=any(child.get("text","").startswith("QA Local Row ") and child.get("text")!=name
+                                       for child in ancestor.iter("node"))
+                        return not also_other
+        return False
+
+    def no_vacant_rows(self):
+        nodes=self.dump()
+        assert not any(re.search(r"(?:Nuevo grupo|Ranura vacía) *\d+",n.get("text",""),re.I)
+                       for n in nodes if n.get("package")==self.player),"vacant cheat rows appear"
+        return nodes
+
+
+def imported_selection(dev,cht_name):
+    dev.cheat_hub()
+    dev.no_vacant_rows()
+    dev.finds(dev.word("Aún no hay trucos guardados."),label="saved-only empty panel")
+    dev.tap_player("Importar")
+    dev.tap_player("Archivo RetroArch o mGBA")
+    dev.tap_player("CodeBreaker")
+    dev.downloads()
+    dev.click(dev.finds(lambda n:dev.is_documents(n) and norm(n.get("text"))==norm(cht_name),
+                       label="synthetic CHT in Downloads"))
+    dev.tap_player("Mostrar lista")
+    dev.finds(dev.word("Trucos del archivo"),label="imported cheats chooser")
+    # This is checked before any search edit or opening advanced filters.
+    first=dev.no_vacant_rows()
+    assert not any(n.get("class") in ("android.widget.Spinner","android.widget.EditText") and rect(n)
+                   for n in first if n.get("package")==dev.player),"filters are expanded by default"
+    assert any(label(0) in n.get("text","") for n in first),"first result is obscured at 720x400"
+    dev.tap_player("Filtros")
+    dev.finds(lambda n:n.get("package")==dev.player and n.get("class")=="android.widget.EditText",
+              label="expanded name filter")
+    dev.finds(dev.word("Formato del código"),label="expanded format filter")
+    dev.tap_player("Ocultar filtros")
+    print("PASS imported landscape chooser starts with results, no vacant slots or expanded format spinner",flush=True)
+
+    dev.click(dev.find_row(label(0)))
+    last=dev.find_row(label(ROWS-1))
+    assert rect(last)
+    dev.click(last)
+    dev.finds(lambda n:n.get("package")==dev.player and
+              re.search(r"\b2\s*/\s*\d+\s+elegidos\b",n.get("text",""),re.I),
+              label="both separated list selections retained")
+    dev.find_row(label(0),down=False)
+    assert dev.row_contains(label(0),checked=True),"first selection lost after scrolling away and back"
+    print("PASS separate selections survive a real scroll down and back",flush=True)
+    dev.tap_player("Guardar apagados")
+
+
+def assert_saved_off(dev):
+    # Two named rows, each with its independently associated Apagado detail.
+    # Never click Activar.
+    nodes=dev.no_vacant_rows()
+    visible={n.get("text","") for n in nodes if n.get("package")==dev.player and n.get("text","").startswith("QA Local Row ")}
+    assert visible=={label(0),label(ROWS-1)},"saved hub owes exactly the two selected groups"
+    for i in (0,ROWS-1):
+        assert dev.row_contains(label(i),detail="Apagado · "),"stored group is not displayed as off"
+
+
+def run(args):
+    if os.name!="posix" or not os.access("/dev/kvm",os.R_OK|os.W_OK):
+        raise RuntimeError("KVM host unavailable; no Android Players were run")
+    if not re.fullmatch(r"emulator-\d+",args.serial):
+        raise RuntimeError("Select an isolated emulator-NNNN; physical devices not supported")
+    dev=PlayerDevice(args.adb,args.serial)
+    assert dev.run("shell","getprop","ro.kernel.qemu")=="1"
+    assert dev.run("shell","getprop","ro.build.version.sdk")=="28"
+    assert dev.run("shell","getprop","sys.boot_completed")=="1"
+    with tempfile.TemporaryDirectory(prefix="maker-player-cheats-") as raw:
+        work=Path(raw)
+        rom,cht=write_fixtures(work)
+        apk,package=pack(args,work,rom)
+        existing=dev.run("shell","pm","list","packages",package).splitlines()
+        if f"package:{package}" in existing:raise RuntimeError("Use a fresh guest; Player already installed")
+        dev.run("shell","svc","wifi","disable")
+        dev.run("shell","svc","data","disable")
+        dev.run("shell","wm","size","400x720")
+        dev.run("shell","wm","density","160")
+        dev.run("shell","input","keyevent","82")
+        dev.run("shell","mkdir","-p","/sdcard/Download")
+        dev.run("push",str(cht),"/sdcard/Download/"+cht.name)
+        dev.run("install","--no-streaming",str(apk),timeout=120)
+        dev.open(package)
+        landscape=max((rect(n) for n in dev.dump() if rect(n)),key=lambda b:(b[2]-b[0])*(b[3]-b[1]))
+        assert landscape[2]-landscape[0]==720 and 340<=landscape[3]-landscape[1]<=400, "Player is not in the 720x400 landscape lab viewport"
+        imported_selection(dev,cht.name)
+        # Wait for the import to commit; no force-stop during async validation.
+        dev.finds(lambda n:n.get("package")==package and label(0) in n.get("text",""),
+                  label="first saved group shown after import")
+        assert_saved_off(dev)
+        dev.run("shell","am","force-stop",package)
+        dev.open(package)
+        dev.cheat_hub()
+        assert_saved_off(dev)
+        print("PASS reopening generated Player preserves only saved groups, still off",flush=True)
+
+
+def self_test():
+    rom=fixture_rom()
+    assert rom[0xa0:0xac]==b"QA CHEATS   " and rom[0xac:0xb0]==b"QACH"
+    assert struct.unpack_from("<I",rom,0xc0)[0]==0xeafffffe
+    catalog=fixture_catalog()
+    names=re.findall(r'^cheat[0-9]+_desc = "([^"]+)"$',catalog,re.M)
+    codes=re.findall(r'^cheat[0-9]+_code = "(8[0-9A-F]{7}) ([0-9A-F]{4})"$',catalog,re.M)
+    assert len(names)==len(codes)==ROWS and len(set(names))==ROWS and len(set(codes))==ROWS
+    for i,(a,v) in enumerate(codes):
+        addr=int(a,16)&0x0fffffff
+        assert 0x02000000<=addr<=0x0203fffe and addr%2==0 and int(v,16)==i+1
+    assert catalog.count("_enable = false")==ROWS and "_enable = true" not in catalog
+    print("PASS authored ROM header, exact CodeBreaker WRAM-only records and all 24 catalog entries disabled; no Android ran")
+
+
+def main():
+    p=argparse.ArgumentParser(description=__doc__)
+    p.add_argument("--self-test",action="store_true")
+    p.add_argument("--fixture-dir",type=Path)
+    p.add_argument("--disposable-avd",action="store_true")
+    p.add_argument("--serial")
+    p.add_argument("--maker",type=Path)
+    p.add_argument("--sha256")
+    p.add_argument("--sdk",type=Path,default=os.environ.get("ANDROID_SDK_ROOT") or os.environ.get("ANDROID_HOME"))
+    p.add_argument("--adb",default="adb")
+    p.add_argument("--java",default="java")
+    p.add_argument("--keytool",default="keytool")
+    args=p.parse_args()
+    if args.self_test:self_test();return
+    if args.fixture_dir:write_fixtures(args.fixture_dir);return
+    if not (args.disposable_avd and args.serial and args.maker and args.sha256 and args.sdk):
+        p.error("set --disposable-avd, --serial, --maker, --sha256 and --sdk")
+    run(args)
+
+
+if __name__=="__main__":
+    main()
