@@ -10,7 +10,7 @@ const tagged=(p,t)=>p+Number(t);
 function analyze(rom,entry,blocks,{derivedWordLoads=false,sparseInventory=false}={}){
     const scope="structural original-ROM edges before pointer sweep; no executable or resource admission";
     const sites=new Map(),rooted=new Map(),returnCandidates=new Map(),unknown=new Map(),literalWords=new Set(),derivedWords=new Map(),indirect=new Map(),linkedReturns=new Map();
-    const modeOverlaps=[];
+    const modeOverlaps=[],derivedScalars=new Map();
     let indexedBlocks=0,inspectedBlocks=0;
     let modeOverlapCount=0;
     function countUnresolvedByReason(){
@@ -32,7 +32,8 @@ function analyze(rom,entry,blocks,{derivedWordLoads=false,sparseInventory=false}
         linkedReturnEdges:linkedReturns.size,linkedReturnExamples:[...linkedReturns.values()].slice(0,32),unresolved:unknown.size,literalWords:literalWords.size,
         unresolvedByReason:countUnresolvedByReason(),
         ...(derivedWordLoads?{derivedWordReads:derivedWords.size,
-            derivedWordReadExamples:[...derivedWords.values()].slice(0,32)}:{}),
+            derivedWordReadExamples:[...derivedWords.values()].slice(0,32),
+            derivedScalarReads:derivedScalars.size,derivedScalarReadExamples:[...derivedScalars.values()].slice(0,32)}:{}),
         unresolvedExamples:[...unknown.values()].slice(0,32),rootedExamples:[...rooted.values()].slice(0,32),
         returnCandidateExamples:[...returnCandidates.values()].slice(0,32),admission:false});
     if(!Buffer.isBuffer(rom)||rom.length<HEADER+4||!Array.isArray(blocks))return result("input-shape");
@@ -180,6 +181,16 @@ function analyze(rom,entry,blocks,{derivedWordLoads=false,sparseInventory=false}
         derivedWords.set(key+":"+address,{key,address,value});
         return value;
     }
+    function derivedScalar(key,address,width,sign){
+        if(address===undefined){opaque(key,"unknown-derived-scalar-base",key);return;}
+        if(!fit(address,width)){opaque(key,"noncanonical-derived-scalar",key);return;}
+        // Misaligned halfwords have ARM7TDMI bus behavior outside this model.
+        if(width===2&&(address&1)){opaque(key,"unaligned-derived-scalar",key);return;}
+        const raw=width===1?rom[address-BASE]:h(address);
+        const value=sign?signed(raw,width*8)>>>0:raw;
+        derivedScalars.set(key+":"+address,{key,address,width,signed:sign,value});
+        return value;
+    }
     const armImmediate=op=>{
         const rotate=2*((op>>>8)&15),imm=op&255;
         return ((imm>>>rotate)|(imm<<(32-rotate)))>>>0;
@@ -292,6 +303,18 @@ function analyze(rom,entry,blocks,{derivedWordLoads=false,sparseInventory=false}
                 const value=derivedWord(key,address);
                 next(fall,key,"sequential",set(registers,dst,value));
             }
+            else if(derivedWordLoads&&([0x7800,0x8800].includes(op&0xf800)||
+                [0x5600,0x5a00,0x5c00,0x5e00].includes(op&0xfe00))){
+                // ARM DDI 0029G, Thumb formats 8–10. Loads read the incoming
+                // base/index even when either aliases the destination.
+                const form=op&0xfe00,immediate=(op&0xf000)!==0x5000,
+                    wide=immediate?(op&0xf800)===0x8800:form===0x5a00||form===0x5e00,
+                    sign=form===0x5600||form===0x5e00,
+                    width=wide?2:1,base=registers[(op>>>3)&7],
+                    offset=immediate?((op>>>6)&31)*width:registers[(op>>>6)&7],
+                    address=base===undefined||offset===undefined?undefined:(base+offset)>>>0;
+                next(fall,key,"sequential",set(registers,op&7,derivedScalar(key,address,width,sign)));
+            }
             else if(derivedWordLoads&&(op&0xf000)===0xc000){
                 // Thumb LDMIA/STMIA: ascending low registers, base in an
                 // LDM list suppresses writeback. Empty lists stay open.
@@ -393,15 +416,35 @@ function analyze(rom,entry,blocks,{derivedWordLoads=false,sparseInventory=false}
             // ARM STR/STRB immediate without writeback; executing it and
             // skipping it preserve the same general-register state.
             next(fall,key,"sequential",registers);
-        }else if(derivedWordLoads&&cond<15&&(op&0x0c500000)===0x04100000&&
+        }else if(derivedWordLoads&&cond<15&&(op&0x0e100090)===0x00100090&&
+                  (op&0x60)!==0){
+            // ARM DDI 0029G: halfword and signed transfer has a split imm8
+            // or an unshifted register, not the ordinary LDR shifter.
+            const pre=!!(op&0x01000000),wBit=!!(op&0x00200000),wb=!pre||wBit,
+                immediate=!!(op&0x00400000),rn=(op>>>16)&15,dst=(op>>>12)&15,
+                rm=op&15,width=op&0x20?2:1,sign=!!(op&0x40);
+            if((!pre&&wBit)||dst===15||(wb&&(rn===15||rn===dst))||
+                (!immediate&&((op&0xf00)!==0||rm===15||(wb&&rm===rn)))){
+                opaque(key,"unsupported-rooted-transfer",key);
+            }else{
+                const base=rn===15?p+8:registers[rn],
+                    offset=immediate?((op>>>4)&0xf0)|rm:registers[rm],
+                    adjusted=base===undefined||offset===undefined?undefined:
+                        (base+((op&0x00800000)?offset:-offset))>>>0,
+                    value=derivedScalar(key,pre?adjusted:base,width,sign),
+                    live=set(registers,dst,value);
+                next(fall,key,"sequential",wb?set(live,rn,adjusted):live);
+            }
+            if(cond!==14)next(fall,key,"predicated-fallthrough",registers);
+        }else if(derivedWordLoads&&cond<15&&(op&0x0c100000)===0x04100000&&
                   (!(op&0x02000000)||(!(op&16)&&(op&15)!==15&&(op&0x00000fe0)!==0x60))){
-            // ARM word LDR. Normal post-index reads the old base and
+            // ARM LDR/LDRB. Normal post-index reads the old base and
             // writes the adjusted base; pre-index reads the adjusted base.
             // Don't model LDRT, PC writeback or overlapping base/destination.
             // RRX needs unknown live C; a non-writeback PC load stays ARM.
             const pre=!!(op&0x01000000),wBit=!!(op&0x00200000),wb=!pre||wBit,
-                rn=(op>>>16)&15,dst=(op>>>12)&15;
-            if((!pre&&wBit)||(wb&&(rn===15||dst===15||rn===dst))){
+                rn=(op>>>16)&15,dst=(op>>>12)&15,byte=!!(op&0x00400000);
+            if((byte&&dst===15)||(!pre&&wBit)||(wb&&(rn===15||dst===15||rn===dst))){
                 opaque(key,"unsupported-rooted-transfer",key);
                 if(cond!==14)next(fall,key,"predicated-fallthrough",registers);
                 continue;
@@ -415,7 +458,7 @@ function analyze(rom,entry,blocks,{derivedWordLoads=false,sparseInventory=false}
                         (index>>>amount)|(index<<(32-amount)))>>>0;
             const adjusted=base===undefined||magnitude===undefined?undefined:
                 (base+((op&0x00800000)?magnitude:-magnitude))>>>0,
-                address=pre?adjusted:base,value=derivedWord(key,address);
+                address=pre?adjusted:base,value=byte?derivedScalar(key,address,1,false):derivedWord(key,address);
             if(dst===15){
                 if(value!==undefined){
                     const target=(value&~3)>>>0;
@@ -477,6 +520,11 @@ function analyze(rom,entry,blocks,{derivedWordLoads=false,sparseInventory=false}
     for(const [id,o] of unknown)if(o.reason==="unproved-call-continuation"&&rooted.has(o.key))unknown.delete(id);
     for(const pool of literalWords)if(rooted.has(pool)||rooted.has(pool|1)||rooted.has(pool+3)||rooted.get(pool-1)?.width===4)
         return result("rooted-code-literal-overlap");
+    for(const {address} of derivedScalars.values()){
+        const half=address&~1,previous=rooted.get((half-2)|1);
+        if(rooted.has(address&~3)||rooted.has(half|1)||previous?.width===4)
+            return result("rooted-code-literal-overlap");
+    }
     return result(modeOverlapCount?"rooted-cross-mode-overlap":null);
 }
 module.exports={analyze};
