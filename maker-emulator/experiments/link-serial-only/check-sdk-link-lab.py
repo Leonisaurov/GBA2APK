@@ -3,6 +3,7 @@
 import hashlib
 import importlib.util
 from pathlib import Path
+from unittest.mock import patch
 import socket
 import struct
 import tempfile
@@ -70,6 +71,35 @@ class Lab(unittest.TestCase):
                                 lambda:lab.find_node(next(frames),app,"Cable Link","Link"),1)
                 self.assertIs(result,button)
                 self.assertEqual(lab.center(result),("12","14"))
+
+    def test_toolbar_retries_after_transient_missing_dump(self):
+        app="app.gbamaker.game.g0000000000000000"
+        base={"package":app,"class":"android.widget.Button","clickable":"true","enabled":"true",
+              "bounds":"[2,4][22,24]"}
+        bar=ET.Element("node",dict(base,**{"content-desc":"Menú del juego"}))
+        link=ET.Element("node",dict(base,text="Link"))
+        class Device:
+            frames=iter(([],[bar],[],[bar],[link]))
+            taps=[]
+            def dump(self): return next(self.frames)
+            def tap(self,*xy): self.taps.append(xy)
+        device=Device()
+        with patch.object(lab.time,"sleep"):
+            self.assertIs(lab.open_link_menu(device,app),link)
+        self.assertEqual(device.taps,[("12","14"),("12","14")])
+
+    def test_toolbar_is_not_tapped_when_menu_is_already_open(self):
+        app="app.gbamaker.game.g0000000000000000"
+        base={"package":app,"class":"android.widget.Button","clickable":"true","enabled":"true"}
+        bar=ET.Element("node",dict(base,**{"content-desc":"Menú del juego"}))
+        close=ET.Element("node",dict(base,**{"content-desc":"Cerrar menú del juego"}))
+        link=ET.Element("node",dict(base,**{"content-desc":"Cable Link"}))
+        class Device:
+            frames=iter(([bar,close],[link,close]))
+            def dump(self): return next(self.frames)
+            def tap(self,*_): raise AssertionError("menu already open")
+        with patch.object(lab.time,"sleep"):
+            self.assertIs(lab.open_link_menu(Device(),app),link)
 
     def test_submit_targets_enabled_clickable_app_positive_button(self):
         app="app.gbamaker.game.g0000000000000000"

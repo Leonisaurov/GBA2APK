@@ -20,9 +20,16 @@ def inject(path, pairs):
 
 
 def instrument(source):
+    activity = source/"DirectActivity.java"
+    inject(activity, (
+        ("super.onCreate(state);","super.onCreate(state);" + marker("APP_READY")),
+        ("private void showSaveMenu(){","private void showSaveMenu(){" + marker("PLAYER_MENU_OPEN")),
+    ))
     panel = source/"DirectLanPanel.java"
     tls = source/"DirectLanTls.java"
     inject(panel, (
+        ("void showMenu(){","void showMenu(){" + marker("LINK_MENU_OPEN")),
+        ("EditText code=new EditText(activity);",marker("JOIN_FORM_OPEN") + "EditText code=new EditText(activity);"),
         ("try{begin(local,DirectLanTls.parse(code.getText().toString()));}",
          "try{" + marker("SUBMIT") + "DirectLanTls.Invite invite=DirectLanTls.parse(code.getText().toString());"
          + marker("INVITE_PARSED") + "begin(local,invite);}"),

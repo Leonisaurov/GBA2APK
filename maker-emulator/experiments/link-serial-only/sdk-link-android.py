@@ -1,6 +1,7 @@
 #!/usr/bin/env python3
 """Disposable single SDK AVD gate; no third-party Python packages or uploads."""
 import argparse
+from contextlib import ExitStack
 import hashlib
 import importlib.util
 import os
@@ -29,7 +30,8 @@ PHASES = frozenset((
     b"SUBMIT",b"INVITE_PARSED",b"INVITE_REJECTED",b"ATTEMPT_BUSY",b"ATTEMPT_STARTED",
     b"WORKER_STARTED",b"WORKER_FAILED",b"APP_PAIRED",b"NETWORK_SOCKET_BEGIN",
     b"NETWORK_SOCKET_READY",b"TCP_CONNECT_BEGIN",b"TCP_CONNECTED",b"TLS_BEGIN",
-    b"TLS_VERIFIED",b"TOKEN_SENT",b"HOST_APPROVED",
+    b"TLS_VERIFIED",b"TOKEN_SENT",b"HOST_APPROVED",b"APP_READY",
+    b"PLAYER_MENU_OPEN",b"LINK_MENU_OPEN",b"JOIN_FORM_OPEN",
 ))
 
 
@@ -56,6 +58,32 @@ def wait(label, probe, seconds):
             return result
         time.sleep(.18)
     raise Fail(label)
+
+
+def open_link_menu(device, app, seconds=38):
+    taps = 0
+
+    def probe():
+        nonlocal taps
+        nodes=device.dump()
+        link=find_node(nodes,app,"Cable Link","Link",actionable=True)
+        if link is not None:
+            return link
+        # The dialog and Canvas share a label; the dialog close button is
+        # disjoint. Never toggle the toolbar while a menu is already present.
+        if find_node(nodes,app,"Cerrar menú del juego") is not None:
+            return None
+        toolbar=find_node(nodes,app,"Menú del juego",actionable=True)
+        if toolbar is not None and taps<3:
+            try:
+                target=center(toolbar)
+            except Fail:
+                return None
+            device.tap(*target)
+            taps+=1
+        return None
+
+    return wait("link_menu: player toolbar did not expose an actionable Link button",probe,seconds)
 
 
 def center(node):
@@ -181,15 +209,22 @@ def route_probe(d,binary=None):
     step("PASS route_preflight: Android shell reached SDK loopback, app-specific TLS still untested")
 
 
+def report_phases(device):
+    raw=device.run("logcat","-d","-v","raw","-s","MakerLinkLab:I",seconds=5,optional=True)
+    phases=safe_link_phases(raw)
+    fallback="(logcat unavailable)" if raw is None else "(no known phase)"
+    step("Android Link phases: "+(" > ".join(phases) if phases else fallback))
+
+
 def run(args):
     apk=args.player/"link-role1-qa.apk"
     app,component=apk_gate(apk,args.player/"component.txt",args.peer)
-    p=None
-    with tempfile.TemporaryDirectory(dir=args.private,prefix="link-ui-") as td:
+    with tempfile.TemporaryDirectory(dir=args.private,prefix="link-ui-") as td, ExitStack() as diagnostics:
         work=Path(td)
         d=Device(args.adb,args.serial,work)
         if d.run("shell","getprop","ro.kernel.qemu").strip()!=b"1":
             raise Fail("refusing anything other than a disposable SDK emulator")
+        diagnostics.callback(report_phases,d)
         route_probe(d,args.peer/"sdk-link-route")
         d.run("shell","settings","put","secure","show_ime_with_hard_keyboard","1")
         d.run("install","--no-streaming",str(apk),seconds=65)
@@ -205,13 +240,11 @@ def run(args):
             good = b>200 and r<60 and g<60 if name=="blue" else (
                 r>200 and g>200 and b<60 if name=="amber" else g>200 and r<60 and b<60)
             return (w,h) if good else None
-        w,h=wait("fixture_blue: no complete landscape blue frame",lambda:color_mode("blue"),35)
+        wait("fixture_blue: no complete landscape blue frame",lambda:color_mode("blue"),35)
         step("PASS fixture_blue: Android native Player rendered the first A gate")
         def node(nodes,*labels):
             return find_node(nodes,app,*labels)
-        m=node(d.dump(),"Menú del juego")
-        d.tap(*center(m)) if m is not None else d.tap(str(w//2),str(round(min(w,h)*.061)))
-        d.tap(*center(wait("link_menu: Cable Link missing",lambda:node(d.dump(),"Cable Link","Link"),12)))
+        d.tap(*center(open_link_menu(d,app)))
         d.tap(*center(wait("invite_menu: paste invitation missing",lambda:node(d.dump(),"Pegar invitación"),12)))
         def invitation_dialog():
             nodes=d.dump()
@@ -303,9 +336,6 @@ def run(args):
                 wait("round_two: Android did not show green result",lambda:color_mode("green"),25)
                 step("PASS ANDROID LINK: role-1 APK + exact native TLS peer, two fresh A gates, eight serial transactions")
             finally:
-                phase_log=d.run("logcat","-d","-v","raw","-s","MakerLinkLab:I",seconds=5,optional=True)
-                phases=safe_link_phases(phase_log)
-                step("Android Link phases: "+(" > ".join(phases) if phases else "(none)"))
                 if host.is_dir():
                     (host/"cancel").touch()
                 d.run("shell","rm","-f",d.xml,d.pic,optional=True)
