@@ -35,6 +35,25 @@ bus requests a scanline. The test checks the ready flag, a known dot and its
 two neighbors, denial of an extra strip, and all 128 KiB of flash unchanged
 after reset-time calibration. A fresh core starts with no strip. The in-memory
 queue guard in the test is a deliberately one-shot acceptance contract, not
-Player code. It does not demonstrate clearing/re-arming the scanner on the
-same session; mGBA's internal scanner state is not serialized by this pin.
-It does not verify retail-card decoding, Android or repeated software swipes.
+Player code. It does not verify retail-card decoding or Android. mGBA's internal scanner
+state is not serialized by this pin.
+
+## Repeat scan and local-file holdout
+
+The lab authors two distinct local raw strips, verifies raw framing and an
+independent expected SHA-256, then passes the checked bytes through the same
+GBA core test. The SHA comparison authenticates these two author-known test
+fixtures only; ordinary raw imports have no trusted expected digest and the
+framing helper alone cannot reject arbitrary same-length damage. The gate
+refuses truncated and oversized inputs by framing, and a same-length one-byte
+mutation by the lab digest; refused files never reach the native queue.
+
+For the repeat swipe, the synthetic guest programs height=2 through the serial
+control register and requests scanlines through the emulated bus. Stock and
+hardened variants both leave the second strip queued at an early SCAN rising
+edge (scanX <= 0), and consume it only after raster progress makes scanX
+positive and the guest starts the next scan. The dot markers distinguish
+pending data from the live strip; flash contents do not change. The sequence
+does not restart the cartridge or manually mutate scanner state. Production
+should not force a scan or clear private scanner fields merely to report
+success early. No UI, camera, image decoder, or commercial card is involved.

@@ -87,11 +87,81 @@ static void exercise(const char* code, bool readerExpected, size_t size) {
     closeCore(core);
 }
 
-int main(void) {
+static void serialByte(struct mCore* core, unsigned value) {
+    for (int bit = 7; bit >= 0; --bit) {
+        unsigned data = 4 | ((value >> bit) & 1);
+        core->busWrite8(core, CONTROL0, data);
+        core->busWrite8(core, CONTROL0, data | 2);
+        core->busWrite8(core, CONTROL0, data);
+    }
+}
+
+static bool sequential(const char* first, const char* second) {
+    struct mCore* core = openCore("PSAE");
+    struct GBA* gba = core->board;
+    struct GBACartEReader* r = &gba->memory.ereader;
+    assert(gba->memory.hw.devices & HW_EREADER);
+    uint8_t a[1872], b[2912];
+    FILE* f = fopen(first, "rb");
+    assert(f && fread(a, 1, sizeof(a), f) == sizeof(a) && fgetc(f) == EOF);
+    assert(!fclose(f));
+    f = fopen(second, "rb");
+    assert(f && fread(b, 1, sizeof(b), f) == sizeof(b) && fgetc(f) == EOF);
+    assert(!fclose(f));
+    const size_t n = GBASavedataSize(&gba->memory.savedata);
+    uint8_t* saves = malloc(n);
+    assert(saves);
+    memcpy(saves, gba->memory.savedata.data, n);
+
+    /* Configure test line height of two over guest serial register I/O. */
+    core->busWrite8(core, CONTROL0, 3);
+    core->busWrite8(core, CONTROL0, 2);
+    core->busWrite8(core, CONTROL0, 0);
+    serialByte(core, 0x22);  /* SET_INDEX */
+    serialByte(core, 0x14);  /* height high byte */
+    serialByte(core, 0);
+    serialByte(core, 2);
+    assert(r->serial[0x14] == 0 && r->serial[0x15] == 2);
+
+    assert(queueRaw(core, a, sizeof(a)));
+    core->busWrite8(core, CONTROL0, 0x10);
+    core->busWrite8(core, CONTROL1, 0);
+    assert(!r->cards[0].data && r->dots && r->scanX == -24);
+    const size_t dot = 4 * EREADER_DOTCODE_STRIDE + 207 + 8;
+    assert(r->dots[dot - 1] == 0 && r->dots[dot] == 1);
+    assert(!queueRaw(core, b, sizeof(b))); /* first pass still active */
+
+    /* Exercise stock queue, not the previous lab's one-shot guard. */
+    GBACartEReaderQueueCard(gba, b, sizeof(b));
+    assert(r->cards[0].data && r->cards[0].size == sizeof(b));
+    assert(r->dots[dot] == 1); /* enqueue does not replace current strip */
+    core->busWrite8(core, CONTROL0, 0);
+    core->busWrite8(core, CONTROL0, 0x10);
+    assert(r->scanX == 0 && r->cards[0].data && r->dots[dot] == 1);
+    core->busWrite8(core, CONTROL1, 0);
+    assert(r->scanX == 0 && r->cards[0].data);
+    core->busWrite8(core, CONTROL1, 0);
+    assert(r->scanX > 0 && r->cards[0].data);
+    core->busWrite8(core, CONTROL0, 0);
+    core->busWrite8(core, CONTROL0, 0x10);
+    assert(!r->cards[0].data && r->dots[dot - 1] == 1 && r->dots[dot] == 0);
+    assert((core->busRead8(core, CONTROL1) & 2) == 2);
+    assert(!memcmp(saves, gba->memory.savedata.data, n));
+    free(saves);
+    closeCore(core);
+    return true;
+}
+
+int main(int argc, char** argv) {
     const char* codes[] = {"PSAE", "PSAJ", "PEAJ", "TST0"};
     for (unsigned i = 0; i < sizeof(codes)/sizeof(codes[0]); i++) {
         exercise(codes[i], i < 3, 1872);
         exercise(codes[i], i < 3, 2912);
+    }
+    assert(argc == 1 || argc == 3);
+    if (argc == 3) {
+        assert(sequential(argv[1], argv[2]));
+        puts("PASS two local strips consumed by distinct scan edges in one GBA session");
     }
     puts("PASS GBA core: six hardware/size pairs, two ordinary cartridge negatives");
 }
