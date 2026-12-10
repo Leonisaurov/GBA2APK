@@ -146,7 +146,10 @@ static void exercise(unsigned baud, bool cut) {
     assert(a.native_deliveries==1 && b.native_deliveries==1);
     dispose(&h);dispose(&g);
 }
-int main(void){
+#ifndef DIRECT_ACK_ENTRY
+#define DIRECT_ACK_ENTRY main
+#endif
+int DIRECT_ACK_ENTRY(void){
     for(unsigned baud=0;baud<4;baud++){exercise(baud,false);exercise(baud,true);}
     puts("PASS 4 baud settings: bilateral app barrier, exact cached reply/receipt/ready, one native delivery per owner");
     puts("PASS 4 loss controls: final READY loss can leave asymmetric commit; stale epoch/round and stopped sessions reject");
