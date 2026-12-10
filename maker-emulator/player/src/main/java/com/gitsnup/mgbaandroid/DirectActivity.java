@@ -192,7 +192,7 @@ public final class DirectActivity extends Activity implements InputManager.Input
             if(owner.startAndBind(admitted::start)){
                 coopOwner=owner;
                 if(chatEnabled&&chatProfileEligible()&&DirectChatEndpoints.negotiated(admitted)){
-                    DirectChatEndpoints.optIn(owner,true);chatOwner=owner;chatSerial=0;
+                    chatOwner=owner;chatSerial=0;
                     runOnUiThread(()->{if(coopOwner==owner&&chatOwner==owner)refreshChatPresentation();});
                 }
                 coopNotice("Link conectado. Abre Start > Coop para invitar; estar conectados no comparte datos del juego.");}

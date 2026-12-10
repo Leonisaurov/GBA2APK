@@ -2,18 +2,15 @@ package com.gitsnup.mgbaandroid;
 
 import com.gba2apk.coop.CoopProfile.VerifiedCoopProfile;
 
-/**
- * Narrow seam between the Activity UI and negotiated, exact-profile chat.
- * The existing v4 backend does not provide this capability. Keep it disabled
- * here until the distinct approved profile + transport implement the contract.
- */
+/** The UI can read only validated owner notices from a negotiated signed chat profile. */
 final class DirectChatEndpoints {
-    static boolean profileSupportsChat(VerifiedCoopProfile profile){return false;}
-    static DirectCoopSession pair(DirectCoopLanTls.Authenticated proof,VerifiedCoopProfile profile,boolean optIn)throws Exception{
-        return DirectCoopSession.fromLan(proof,profile);
+    static boolean profileSupportsChat(VerifiedCoopProfile profile){
+        return profile!=null&&profile.chatCapable();
     }
-    static boolean negotiated(DirectCoopSession session){return false;}
-    static void optIn(DirectCoopOwner owner,boolean enabled){}
-    static String poll(DirectCoopOwner owner){return null;}
+    static DirectCoopSession pair(DirectCoopLanTls.Authenticated proof,VerifiedCoopProfile profile,boolean optIn)throws Exception{
+        return DirectCoopSession.fromLan(proof,profile,optIn);
+    }
+    static boolean negotiated(DirectCoopSession session){return session!=null&&session.chatCapable();}
+    static String poll(DirectCoopOwner owner){return owner==null?null:owner.pollChatNotice();}
     private DirectChatEndpoints(){}
 }
