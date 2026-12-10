@@ -275,6 +275,14 @@ function analyze(rom,entry,blocks,{derivedWordLoads=false,sparseInventory=false}
                 next(fall,key,"sequential",set(registers,dst,
                     base===undefined?undefined:base+(subtract?-amount:amount)));
             }
+            else if(derivedWordLoads&&(op&0xfc00)===0x1800){
+                // ADD/SUB with a low register, e.g. a signed relative
+                // table element combined with its address origin.
+                // Numeric arithmetic does not carry a caller-bound LR.
+                const lhs=registers[(op>>>3)&7],rhs=registers[(op>>>6)&7];
+                next(fall,key,"sequential",set(registers,op&7,
+                    lhs===undefined||rhs===undefined?undefined:lhs+((op&0x200)?-rhs:rhs)));
+            }
             else if(derivedWordLoads&&(op&0xe000)===0&&(op&0x1800)!==0x1800){
                 // Thumb format 1 shifts are immediate. LSR/ASR encode
                 // shift by 32 as zero; LSL zero is the no-shift alias.
