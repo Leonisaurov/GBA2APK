@@ -34,7 +34,7 @@ final class SlotPicker {
                     SlotPreviewStore.HEIGHT,Bitmap.Config.ARGB_8888));
                 thumbnail.setImportantForAccessibility(android.view.View.IMPORTANT_FOR_ACCESSIBILITY_NO);
                 row.addView(thumbnail,new LinearLayout.LayoutParams(dp(72),dp(48)));
-            }else row.addView(new android.view.Space(context),new LinearLayout.LayoutParams(dp(72),dp(48)));
+            }else row.addView(new android.widget.Space(context),new LinearLayout.LayoutParams(dp(72),dp(48)));
             Button label=new Button(context);
             label.setAllCaps(false);
             String info=entry.occupied?(entry.modified>0?DateFormat.getDateTimeInstance(
