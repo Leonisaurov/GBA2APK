@@ -10,6 +10,7 @@ on:
           - two-android-wifi
           - two-android-wifi-reversed-unlink
           - two-android-wifi-opt-in-lifecycle
+          - two-android-wifi-aosp-focus-only
           - android-keystore-probe
           - android-keystore-probe-api28
           - android-stream-tls-keystore-probe
@@ -54,15 +55,17 @@ jobs:
           cp -aL --reflink=auto "$runner_sdk/cmdline-tools/latest" "$sdk/cmdline-tools/latest"
           sdkman="$sdk/cmdline-tools/latest/bin/sdkmanager"
           yes | "$sdkman" --sdk_root="$sdk" --licenses >/dev/null || true
+          tag=google_apis
           case "$LINK_TOPOLOGY" in
             android-desktop|android-keystore-probe-api28) api=28 ;;
             two-android-wifi|two-android-wifi-reversed-unlink|two-android-wifi-opt-in-lifecycle|android-keystore-probe|android-stream-tls-keystore-probe) api=35 ;;
+            two-android-wifi-aosp-focus-only) api=35; tag=default ;;
             *) echo 'Unsupported disposable Link lab topology' >&2; exit 64 ;;
           esac
           "$sdkman" --sdk_root="$sdk" 'platform-tools' 'emulator' 'platforms;android-35' \
-            'build-tools;35.0.0' 'cmake;3.22.1' 'ndk;28.1.13356709' "system-images;android-$api;google_apis;x86_64"
+            'build-tools;35.0.0' 'cmake;3.22.1' 'ndk;28.1.13356709' "system-images;android-$api;$tag;x86_64"
           test -f "$sdk/platforms/android-35/android.jar"
-          test -s "$sdk/system-images/android-$api/google_apis/x86_64/system.img"
+          test -s "$sdk/system-images/android-$api/$tag/x86_64/system.img"
           printf 'ANDROID_HOME=%s\nANDROID_SDK_ROOT=%s\n' "$sdk" "$sdk" >> "$GITHUB_ENV"
       - name: Check instrumented Link Java and D8 without an AVD
         if: inputs.topology != 'android-keystore-probe' && inputs.topology != 'android-keystore-probe-api28' && inputs.topology != 'android-stream-tls-keystore-probe'
@@ -93,8 +96,11 @@ jobs:
               bash "$scripts/prepare-sdk-link-kvm.sh" "$lab/materials"
               bash "$scripts/run-sdk-link-kvm.sh" "$lab/materials/player" "$lab/materials/peer"
               ;;
-            two-android-wifi|two-android-wifi-reversed-unlink|two-android-wifi-opt-in-lifecycle)
+            two-android-wifi|two-android-wifi-reversed-unlink|two-android-wifi-opt-in-lifecycle|two-android-wifi-aosp-focus-only)
               export MAKER_LINK_DUAL_QA=1
+              if [[ "$LINK_TOPOLOGY" == two-android-wifi-aosp-focus-only ]]; then
+                export MAKER_LINK_DUAL_IMAGE_TAG=default MAKER_LINK_DUAL_FOCUS_ONLY=1
+              fi
               if [[ "$LINK_TOPOLOGY" == two-android-wifi-reversed-unlink ]]; then export MAKER_LINK_DUAL_REVERSED_UNLINK=1; fi
               if [[ "$LINK_TOPOLOGY" == two-android-wifi-opt-in-lifecycle ]]; then export MAKER_LINK_DUAL_LIFECYCLE=1; fi
               bash "$scripts/prepare-sdk-link-kvm.sh" "$lab/materials"
