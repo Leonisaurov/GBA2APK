@@ -12,6 +12,20 @@ final class CoverCatalogPolicy {
     private static final Pattern THUMB=Pattern.compile("/wikipedia/commons/thumb/([0-9a-f])/([0-9a-f]{2})/([^/]+)/([1-9][0-9]{0,3})px-([^/]+)");
     private CoverCatalogPolicy() {}
 
+    // Browser reference only, not an image URL or an import/search provider.
+    static String referencePage(String title) {
+        String normalized=java.text.Normalizer.normalize(title==null?"":title.trim(),java.text.Normalizer.Form.NFKD)
+            .replaceAll("\\p{M}+","").toLowerCase(java.util.Locale.ROOT).replaceAll(" +"," ");
+        switch(normalized){
+            case "pokemon esmeralda":
+            case "pokemon edicion esmeralda":
+            case "pokemon emerald":
+            case "pokemon emerald version":
+                return "https://gamesdb.launchbox-app.com/games/images/2243-pokmon-emerald-version";
+            default:return null;
+        }
+    }
+
     static String license(String name,String address){
         String base="CC0".equals(name)?CC0:"CC BY 4.0".equals(name)?BY:null;
         if(base==null)return null;

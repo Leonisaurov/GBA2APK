@@ -370,16 +370,18 @@ public final class MakerActivity extends Activity {
         CoverChoice applyCover=(png,credit)->{
             chosen[0]=null;cover[0]=png;credits[0]=credit;icon.setText(coverLabel(credit));
         };
-        search.setOnClickListener(v->chooseCover(stage,label.getText().toString(),dialog,search,applyCover));
         original.setOnClickListener(v->previewOriginal(stage,label.getText().toString(),dialog,search,applyCover));
-        dialog.getButton(AlertDialog.BUTTON_NEUTRAL).setOnClickListener(v->{
+        Runnable chooseOwnImage=()->{
+            if(!coverDialogActive(stage,dialog))return;
             draft=new Choice(label.getText().toString(),id.getText().toString(),chosen[0],cover[0],credits[0]);
             dialog.dismiss();
             Intent pickIcon=new Intent(Intent.ACTION_OPEN_DOCUMENT).setType("image/*")
                     .addCategory(Intent.CATEGORY_OPENABLE);
             try{startActivityForResult(pickIcon,PICK_ICON);}
             catch(ActivityNotFoundException e){showOptions(stage,draft);}
-        });
+        };
+        search.setOnClickListener(v->showCoverRoutes(stage,label.getText().toString(),dialog,search,applyCover,chooseOwnImage,true));
+        dialog.getButton(AlertDialog.BUTTON_NEUTRAL).setOnClickListener(v->chooseOwnImage.run());
         dialog.getButton(AlertDialog.BUTTON_POSITIVE).setOnClickListener(v->{
             String title=label.getText().toString().trim();
             try{PackageId.validateLabel(title);}catch(IOException ex){label.setError(message(ex));return;}
@@ -419,7 +421,48 @@ public final class MakerActivity extends Activity {
             }).show();
     }
 
-    private void chooseCover(Prepared stage,String suggested,AlertDialog owner,Button search,CoverChoice result){
+    private void showCoverRoutes(Prepared stage,String title,AlertDialog owner,Button search,
+                                 CoverChoice result,Runnable chooseOwnImage,boolean offerOnline){
+        if(!coverDialogActive(stage,owner))return;
+        String alias=stage.coverIdentity.suggestedQuery(title,stage.patch!=null);
+        String reference=CoverCatalogPolicy.referencePage(alias);
+        java.util.ArrayList<String> labels=new java.util.ArrayList<>();
+        java.util.ArrayList<Runnable> actions=new java.util.ArrayList<>();
+        if(reference!=null){
+            labels.add("Ver las portadas regionales en LaunchBox");
+            actions.add(()->new AlertDialog.Builder(this).setTitle("Portadas de referencia")
+                .setMessage("LaunchBox muestra las variantes de España y Norteamérica. Se abrirá en tu navegador sin enviar tu ROM. "
+                    +"La ficha no concede permiso para incorporar la portada en una APK; solo puedes importar una imagen que tengas derecho a utilizar.")
+                .setNegativeButton("Volver",null)
+                .setPositiveButton("Abrir LaunchBox",(d,w)->{
+                    if(!coverDialogActive(stage,owner))return;
+                    Intent browser=new Intent(Intent.ACTION_VIEW,Uri.parse(reference)).addCategory(Intent.CATEGORY_BROWSABLE);
+                    try{startActivity(browser);}
+                    catch(ActivityNotFoundException ex){coverError(stage,owner,search,"No hay navegador disponible para abrir LaunchBox.");}
+                }).show());
+        }
+        labels.add("Usar una imagen que guardé");
+        actions.add(chooseOwnImage);
+        labels.add("Ver diseño original sin internet");
+        actions.add(()->previewOriginal(stage,title,owner,search,result));
+        if(offerOnline){
+            labels.add("Buscar imágenes reutilizables en Wikimedia");
+            actions.add(()->chooseCover(stage,title,owner,search,result,chooseOwnImage));
+        }
+        new AlertDialog.Builder(this).setTitle("Portada o ícono").setItems(labels.toArray(new String[0]),
+            (d,index)->{if(coverDialogActive(stage,owner))actions.get(index).run();})
+            .setNegativeButton("Cerrar",null).show();
+    }
+
+    private void showCoverFallback(Prepared stage,String name,AlertDialog owner,Button search,CoverChoice result,
+                                   Runnable chooseOwnImage,String message){
+        new AlertDialog.Builder(this).setMessage(message).setNegativeButton("Volver",null)
+            .setNeutralButton("Otras opciones",(d,w)->showCoverRoutes(stage,name,owner,search,result,chooseOwnImage,false))
+            .setPositiveButton("Ver diseño",(d,w)->previewOriginal(stage,name,owner,search,result)).show();
+    }
+
+    private void chooseCover(Prepared stage,String suggested,AlertDialog owner,Button search,CoverChoice result,
+                             Runnable chooseOwnImage){
         EditText searchTitle=new EditText(this);
         searchTitle.setSingleLine(true);
         searchTitle.setText(stage.coverIdentity.suggestedQuery(suggested,stage.patch!=null));
@@ -439,10 +482,8 @@ public final class MakerActivity extends Activity {
                             if(!coverDialogActive(stage,owner))return;
                             search.setEnabled(true);search.setText("Buscar portada");
                             if(options.isEmpty()){
-                                new AlertDialog.Builder(this).setMessage(
-                                    "No encontré una portada que pueda incluir en tu APK. Puedes usar un diseño original para este juego.")
-                                    .setNegativeButton("Volver",null)
-                                    .setPositiveButton("Ver diseño",(d,w)->previewOriginal(stage,query,owner,search,result)).show();
+                                showCoverFallback(stage,query,owner,search,result,chooseOwnImage,
+                                    "Wikimedia no tiene una imagen que el Maker pueda incorporar. Puedes ver otras opciones o usar un diseño original.");
                                 return;
                             }
                             String[] names=new String[options.size()];
@@ -455,9 +496,8 @@ public final class MakerActivity extends Activity {
                     }catch(Exception e){runOnUiThread(()->{
                         if(!coverDialogActive(stage,owner))return;
                         search.setEnabled(true);search.setText("Buscar portada");
-                        new AlertDialog.Builder(this).setMessage("No pude consultar portadas. El diseño original está disponible sin internet.")
-                            .setNegativeButton("Volver",null)
-                            .setPositiveButton("Ver diseño",(dialog,w)->previewOriginal(stage,query,owner,search,result)).show();
+                        showCoverFallback(stage,query,owner,search,result,chooseOwnImage,
+                            "No pude consultar Wikimedia. Puedes ver otras opciones o usar el diseño sin internet.");
                     });}
                 });
             }).show();

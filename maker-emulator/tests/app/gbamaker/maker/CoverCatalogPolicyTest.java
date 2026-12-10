@@ -29,6 +29,12 @@ public final class CoverCatalogPolicyTest {
             "https://thumb.wikimedia.org"+PATH.replace("Hoenn_Map.png","bad%5cpath.png"), "https://thumb.wikimedia.org"+PATH.replace(".png",".svg"),
             "https://thumb.wikimedia.org"+PATH.replace("/thumb/","/"), "https://thumb.wikimedia.org"+PATH.replace("/a4/","/a4/../")})
             check(!CoverCatalogPolicy.thumbnail(bad),"reject CDN "+bad);
+        String launchBox="https://gamesdb.launchbox-app.com/games/images/2243-pokmon-emerald-version";
+        check(launchBox.equals(CoverCatalogPolicy.referencePage("Pokémon Esmeralda")),"localized reference link");
+        check(launchBox.equals(CoverCatalogPolicy.referencePage("Pokémon Emerald Version")),"English reference link");
+        check(CoverCatalogPolicy.referencePage("Pokémon Esmeralda Redux")==null,"hack gets no official link");
+        check(CoverCatalogPolicy.referencePage("https://example.com")==null,"no arbitrary URL handed to browser");
+        check(!CoverCatalogPolicy.thumbnail(launchBox),"never treat reference page as import API");
         System.out.println("PASS Commons real metadata/CDN fixtures and strict host, path, scheme and license policy");
     }
 }
