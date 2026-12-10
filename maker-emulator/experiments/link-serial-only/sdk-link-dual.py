@@ -834,23 +834,37 @@ def prepare_lifecycle(devices,apps,ips,components):
     lab.step("PASS lifecycle_reconnect: a fresh accepted invitation reconnected both without restarting either core")
 
 
+def unlink_complete(delta,role):
+    if delta is None:return False
+    if any(x in delta for x in ("CORE_OPEN","APP_PAIRED","LOCAL_CABLE_OWNER_STARTED")):
+        raise lab.Fail(f"role {role}: cable detached by restart or replacement rather than unlink")
+    if role==0:
+        return "PEER_CABLE_FELL_BACK_SOLO" in delta
+    # Closing the guest wire in the real UI can be observed by its next owner
+    # tick before the queued local stop runs. Both paths mean this owner left
+    # Link; neither suffices without the guest's explicit disconnect first.
+    return any(canvas_progress(delta,("USER_LINK_DISCONNECT",marker)) for marker in
+               ("LOCAL_CABLE_OWNER_STOPPED","PEER_CABLE_FELL_BACK_SOLO"))
+
+
 def verify_disconnect(pool,devices,apps):
     previous=[events(d) for d in devices]
     host,guest=devices
     # Use the real guest Link menu to request the closure, not a socket hack.
     guest.tap(*lab.center(open_android_link_menu(guest,apps[1],1)))
     click(guest,apps[1],"Desconectar",24)
-    expected=(("PEER_CABLE_FELL_BACK_SOLO",),("USER_LINK_DISCONNECT","LOCAL_CABLE_OWNER_STOPPED"))
-    wait_both(pool,devices,lambda d:expect_new(d,previous[devices.index(d)],expected[devices.index(d)],
-              "real disconnect did not stop both cable owners"))
+    def stopped(device):
+        role=devices.index(device)
+        return lab.wait(f"real disconnect did not stop role {role} cable owner",
+                        lambda: True if unlink_complete(phase_delta(device,previous[role]),role) else None,36)
+    wait_both(pool,devices,stopped)
     for role,(device,app) in enumerate(zip(devices,apps)):
         device.tap(*lab.center(open_android_link_menu(device,app,role)))
         def idle():
             snap=device.dump()
-            return True if (lab.find_node(snap,app,"Crear invitación",actionable=True) is not None and
-                            lab.find_node(snap,app,"Pegar invitación",actionable=True) is not None and
-                            lab.find_node(snap,app,"Desconectar") is None) else None
-        lab.wait(f"role {role} did not return to the unpaired invitation menu",idle,25)
+            return True if (exact_idle_link(snap,app) and
+                            active_focus(device,app) in ("game","app-window")) else None
+        lab.wait(f"role {role} did not return to the exact unpaired invitation menu",idle,25)
     lab.step("PASS dual_unlink: real guest disconnect; host resumed solo and both can start fresh invitations")
 
 

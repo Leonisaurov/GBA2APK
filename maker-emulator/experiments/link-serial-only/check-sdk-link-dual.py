@@ -29,6 +29,22 @@ class Dual(unittest.TestCase):
         self.assertEqual(dual.memory_bucket(b"MemAvailable: 55001 kB\n"),"under-128MiB")
         self.assertEqual(dual.memory_bucket(b"MemAvailable: 55001 kB\nMemAvailable: 5 kB\n"),"unknown")
 
+    def test_unlink_requires_explicit_guest_and_real_owner_stop(self):
+        fell="PEER_CABLE_FELL_BACK_SOLO"
+        stop="LOCAL_CABLE_OWNER_STOPPED"
+        tap="USER_LINK_DISCONNECT"
+        # Exact role-specific marker order from the otherwise green Wi-Fi run.
+        self.assertTrue(dual.unlink_complete((fell,),0))
+        self.assertTrue(dual.unlink_complete((tap,fell),1))
+        self.assertTrue(dual.unlink_complete((tap,stop),1))
+        for delta in (None,(),(tap,),(fell,),(stop,),(fell,tap),(stop,tap)):
+            self.assertFalse(dual.unlink_complete(delta,1))
+        self.assertFalse(dual.unlink_complete((stop,),0))
+        for restart in ("CORE_OPEN","APP_PAIRED","LOCAL_CABLE_OWNER_STARTED"):
+            for role,expected in ((0,(fell,)),(1,(tap,fell))):
+                with self.assertRaises(dual.lab.Fail):
+                    dual.unlink_complete(expected+(restart,),role)
+
     def test_dual_prepare_never_confirms_a_foreign_or_error_window(self):
         app="app.gbamaker.game.g1234567890abcdef"
         button=ET.Element("node",{"package":"android","resource-id":"android:id/ok",
