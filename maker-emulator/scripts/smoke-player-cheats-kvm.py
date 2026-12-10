@@ -255,10 +255,30 @@ def saved_toggle_state(tree,package,name):
     a=rect(control)
     if not (box[0]<=a[0]<a[2]<=box[2] and box[1]<=a[1]<a[3]<=box[3]
             and a[2]-a[0]>=48 and a[3]-a[1]>=48):
-        return "checkbox-clipped",None
+        return "checkbox-clipped",control
     if control.get("checked")!=("true" if state=="active" else "false"):
         return "checkbox-detail-disagree",None
     return state,control
+
+
+def toggle_alignment_swipe(control,list_box):
+    a=rect(control)
+    if (not a or not list_box or a[2]-a[0]<48
+            or not (list_box[0]<=a[0]<a[2]<=list_box[2])):
+        return None  # a vertical scroll cannot make a too-narrow target tappable
+    top,bottom=list_box[1],list_box[3]
+    if min(bottom,a[3])<=max(top,a[1]):
+        return None
+    # UIAutomator reports clipped bounds intersected with the list. Only
+    # nudge the exact visible list if this short target touches one edge.
+    at_top=a[1]<=top+12
+    at_bottom=a[3]>=bottom-12
+    if at_top==at_bottom:return None
+    x=(list_box[0]+list_box[2])//2
+    y=(top+bottom)//2
+    delta=min(68,(bottom-top)//3)
+    if delta<24:return None
+    return ("shell","input","swipe",str(x),str(y),str(x),str(y+(delta if at_top else -delta)),"300")
 
 
 def focus_marker(snapshot,package):
@@ -572,6 +592,7 @@ class PlayerDevice(cover.Device):
     def await_saved_toggle(self,name,expected,*,seconds=25,pause=time.sleep):
         until=time.monotonic()+seconds
         observed=set()
+        nudges=0
         while time.monotonic()<until:
             try:
                 tree=self.fresh_ui_tree("/data/local/tmp/maker-player-cheats-dump.xml")
@@ -579,12 +600,19 @@ class PlayerDevice(cover.Device):
                 observed.add(state)
                 if state=="activation-dialog":
                     raise AssertionError("One-touch cheat toggle opened an activation dialog")
-                if state==expected and self.current_focus() in ("player-direct","player-owned-other-window"):
-                    return node
+                if state in (expected,"checkbox-clipped") and self.current_focus() in (
+                        "player-direct","player-owned-other-window"):
+                    if state==expected:return node
+                    _,_,list_box=saved_row_state(tree,self.player,name)
+                    if nudges<3 and (swipe:=toggle_alignment_swipe(node,list_box)) is not None:
+                        self.run(*swipe)
+                        nudges+=1
+                        pause(.35)
             except (subprocess.CalledProcessError,subprocess.TimeoutExpired,ET.ParseError):
                 observed.add("snapshot-unavailable")
             pause(.2)
-        raise AssertionError(f"Expected one-touch cheat state {expected}, observed={','.join(sorted(observed))}")
+        raise AssertionError(f"Expected one-touch cheat state {expected}, observed={','.join(sorted(observed))}; "
+                             f"alignment-swipes={nudges}")
 
     def no_vacant_rows(self):
         nodes=self.dump()
@@ -780,11 +808,13 @@ def run(args):
             dev.wait_processes("new",previous)
             print("PASS force-stop removed the original Player process; fresh Player process after launch",flush=True)
         dev.cheat_hub(shortcut=quick_toggle)
-        assert_saved_off(dev,batch=batch)
         if quick_toggle:
-            dev.find_row(label(0),down=False)
+            # Observe the first row at the newly opened hub boundary, before
+            # visiting rows 16 and 23 and scrolling back through the library.
+            dev.await_saved_hub()
             dev.await_saved_toggle(label(0),"off")
             print("PASS previously active code is saved but unchecked in a new process",flush=True)
+        assert_saved_off(dev,batch=batch)
         if batch:
             print("PASS saved-off library exceeds 16: first, 17th and last remain off after force-stop",flush=True)
         else:
@@ -981,6 +1011,29 @@ def self_test():
     next(n for n in clipped_toggle.iter("node") if n.get("class")=="android.widget.CheckBox").set(
         "bounds","[400,90][447,138]")
     assert saved_toggle_state(clipped_toggle,package,name)[0]=="checkbox-clipped"
+    def position_toggle(a):
+        position=toggle_tree("Apagado · Local","false")
+        node=next(n for n in position.iter("node") if n.get("class")=="android.widget.CheckBox")
+        node.set("bounds",a)
+        return position,node
+    pane=(10,80,710,340)
+    top_clipped,top=position_toggle("[400,80][448,120]")
+    bottom_clipped,bottom=position_toggle("[400,300][448,340]")
+    swipe_top=toggle_alignment_swipe(top,pane)
+    swipe_bottom=toggle_alignment_swipe(bottom,pane)
+    assert swipe_top==("shell","input","swipe","360","210","360","278","300")
+    assert swipe_bottom==("shell","input","swipe","360","210","360","142","300")
+    assert toggle_alignment_swipe(position_toggle("[400,80][447,120]")[1],pane) is None
+    assert toggle_alignment_swipe(position_toggle("[400,119][448,148]")[1],pane) is None
+    assert toggle_alignment_swipe(position_toggle("[400,350][448,399]")[1],pane) is None
+    class AlignCue(PlayerDevice):
+        def __init__(self,frames):self.player=package;self.frames=iter(frames);self.gestures=[]
+        def fresh_ui_tree(self,_):return next(self.frames)
+        def current_focus(self):return "player-direct"
+        def run(self,*args):self.gestures.append(args)
+    guided=AlignCue([top_clipped,toggle_tree("Apagado · Local","false")])
+    assert guided.await_saved_toggle(name,"off",pause=lambda _:None).get("checked")=="false"
+    assert guided.gestures==[swipe_top]  # one swipe, never a blind tap
     dialog=toggle_tree("Apagado · Local","false",extra=f"<node package='{package}' text='¿Activar código?' bounds='[1,2][60,40]'/>")
     assert saved_toggle_state(dialog,package,name)[0]=="activation-dialog"
     class OneTouch:
