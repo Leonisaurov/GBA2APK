@@ -27,6 +27,17 @@ int main(void) {
     assert(!direct_cheat_set(d,3,0,NULL,false));
     assert(!direct_cheat_set(d,4,0,NULL,false));
 
+    // Network preview validates only, preserving all stored groups and guest RAM.
+    assert(!direct_cheat_set(d,0,5,"0203F000:CAFE",true));
+    assert(!direct_cheat_set(d,-1,5,"0203F000:BEEF",false));
+    assert(direct_cheat_set(d,-1,5,"04000000:ABCD",false)==-1);
+    assert(direct_cheat_set(d,-1,5,"0203F000:BEEF",true)==-1);
+    assert(direct_cheat_set(d,-1,5,NULL,false)==-1);
+    assert(readw(d)==0);
+    direct_frame(d,0,pixels);
+    assert(readw(d)==0xcafe);
+    assert(!direct_cheat_set(d,0,5,NULL,false));
+    writew(d,0);
     assert(!direct_cheat_set(d,0,5,"0203F000:CAFE",false));
     direct_frame(d,0,pixels);assert(readw(d)==0);
     assert(!direct_cheat_set(d,0,5,"0203F000:CAFE",true));

@@ -1,0 +1,89 @@
+package com.gitsnup.mgbaandroid;
+
+import java.io.*;
+import java.net.*;
+import java.nio.charset.StandardCharsets;
+import java.util.*;
+import java.util.regex.*;
+import javax.net.ssl.HttpsURLConnection;
+
+/** Pinned No-Intro identity + exact, explicitly tagged Libretro CodeBreaker files. */
+final class LibretroCheatCatalog {
+    static final String PIN="493bd57d76085920649f3e2e07fb14c766fc638b";
+    private static final String BASE="https://raw.githubusercontent.com/libretro/libretro-database/"+PIN+"/";
+    private static final String GBA="Nintendo%20-%20Game%20Boy%20Advance";
+    static final String DAT=BASE+"metadat/no-intro/"+GBA+".dat";
+    static final int DAT_LIMIT=2*1024*1024;
+    private static final Pattern ROM=Pattern.compile("rom \\( name \"([^\"\\p{Cntrl}]+)\\.gba\" size ([0-9]{3,8}) crc ([A-F0-9]{8}) md5 [A-F0-9]{32} sha1 ([A-F0-9]{40}) serial \"([A-Z0-9]{4})\" \\)");
+    static final class Match {
+        final String edition;
+        final List<CheatCatalog.Entry> rows;
+        Match(String edition,List<CheatCatalog.Entry> rows){this.edition=edition;this.rows=rows;}
+    }
+    interface Source { byte[] get(String address,int bound)throws IOException; }
+    static Match lookup(CheatIndex.Cart cart,Source source)throws IOException{
+        if(cart==null||cart.sha1==null||!cart.sha1.matches("[A-F0-9]{40}"))return new Match(null,Collections.emptyList());
+        byte[] dat=source.get(DAT,DAT_LIMIT);
+        if(dat==null)throw new IOException("Índice Libretro no disponible");
+        String name=identify(dat,cart);
+        if(name==null)return new Match(null,Collections.emptyList());
+        // No title guesses, revision fallback, generic labels, or region substitutions.
+        for(String suffix:new String[]{" (Code Breaker).cht"," (CodeBreaker).cht"," (Codebreaker).cht"}){
+            String filename=URLEncoder.encode(name+suffix,"UTF-8").replace("+","%20");
+            byte[] file=source.get(BASE+"cht/"+GBA+"/"+filename,CheatCatalog.MAX_BYTES);
+            if(file!=null)return new Match(name,CheatCatalog.readLibretro(new ByteArrayInputStream(file),0));
+        }
+        return new Match(name,Collections.emptyList());
+    }
+    static String identify(byte[] dat,CheatIndex.Cart cart)throws IOException{
+        if(dat.length>DAT_LIMIT)throw new IOException("Índice demasiado grande");
+        String selected=null;
+        try(BufferedReader in=new BufferedReader(new InputStreamReader(new ByteArrayInputStream(dat),
+            StandardCharsets.UTF_8.newDecoder()))){
+            String first=in.readLine();
+            if(!"clrmamepro (".equals(first))throw new IOException("Índice Libretro inválido");
+            boolean body=false;int lines=1;
+            for(String raw;(raw=in.readLine())!=null;){
+                if(++lines>100000||raw.length()>4096)throw new IOException("Índice inválido");
+                String line=raw.trim();
+                if(line.equals("game (")){body=true;continue;}
+                if(line.equals(")")){body=false;continue;}
+                if(!body||!line.startsWith("rom ("))continue;
+                Matcher m=ROM.matcher(line);
+                if(!m.matches()||!m.group(4).equals(cart.sha1)||!m.group(5).equals(cart.code)
+                    ||Integer.parseInt(m.group(2))!=cart.size||Long.parseLong(m.group(3),16)!=cart.crc)continue;
+                String candidate=m.group(1);
+                if(candidate.length()>180||candidate.contains("/")||candidate.contains("\\")||
+                    candidate.matches("(?s).*[\\p{Cc}\\p{Cf}].*"))throw new IOException("Título de índice inválido");
+                if(selected!=null&&!selected.equals(candidate))throw new IOException("Edición ambigua");
+                selected=candidate;
+            }
+        }
+        return selected;
+    }
+    static byte[] get(String address,int bound)throws IOException{
+        HttpsURLConnection c=(HttpsURLConnection)new URL(address).openConnection();
+        try{
+            c.setInstanceFollowRedirects(false);c.setUseCaches(false);c.setConnectTimeout(5000);c.setReadTimeout(5000);
+            c.setRequestProperty("Accept-Encoding","identity");
+            int response=c.getResponseCode();
+            if(response==404)return null;
+            if(response!=200)throw new IOException("Fuente no disponible");
+            String encoding=c.getContentEncoding();
+            if(encoding!=null&&!encoding.equalsIgnoreCase("identity"))throw new IOException("Codificación no admitida");
+            long size=c.getContentLengthLong();
+            if(size>bound)throw new IOException("Archivo demasiado grande");
+            long start=System.nanoTime();
+            try(InputStream in=c.getInputStream();ByteArrayOutputStream out=new ByteArrayOutputStream()){
+                byte[] b=new byte[8192];
+                for(int n;(n=in.read(b))!=-1;){
+                    if(System.nanoTime()-start>15_000_000_000L||n==0||n>bound-out.size())
+                        throw new IOException("Descarga demasiado lenta o grande");
+                    out.write(b,0,n);
+                }
+                return out.toByteArray();
+            }
+        }finally{c.disconnect();}
+    }
+    private LibretroCheatCatalog(){}
+}

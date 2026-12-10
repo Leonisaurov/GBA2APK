@@ -205,13 +205,15 @@ public final class DirectActivity extends Activity implements InputManager.Input
                 File cart=new File(getFilesDir(),"cartridge.gba");
                 File staging=new File(getFilesDir(),"cartridge.new");
                 MessageDigest romHash=MessageDigest.getInstance("SHA-256");
+                MessageDigest retroHash=MessageDigest.getInstance("SHA-1");
+                java.util.zip.CRC32 retroCrc=new java.util.zip.CRC32();
                 try(InputStream src=getAssets().open("game.gba"); FileOutputStream out=new FileOutputStream(staging)){
                     byte[] b=new byte[32768];
                     long size=0;
                     for(int n;(n=src.read(b))!=-1;){
                         size+=n;
                         if(size>32L*1024*1024)throw new IOException("oversized");
-                        romHash.update(b,0,n);
+                        romHash.update(b,0,n);retroHash.update(b,0,n);retroCrc.update(b,0,n);
                         out.write(b,0,n);
                     }
                     out.getFD().sync();
@@ -224,7 +226,11 @@ public final class DirectActivity extends Activity implements InputManager.Input
                 slots=new SlotPreviewStore(getFilesDir(),romFingerprint);
                 for(byte b:romFingerprint)key.append(Character.forDigit((b>>4)&15,16)).append(Character.forDigit(b&15,16));
                 final SharedPreferences prefs=getSharedPreferences(key.toString(),MODE_PRIVATE);
-                final CheatIndex.Cart detected=CheatIndex.Cart.read(cart,key.substring("cheats-".length()));
+                CheatIndex.Cart header=CheatIndex.Cart.read(cart,key.substring("cheats-".length()));
+                StringBuilder retroSha1=new StringBuilder();
+                for(byte b:retroHash.digest())retroSha1.append(Character.forDigit((b>>4)&15,16)).append(Character.forDigit(b&15,16));
+                final CheatIndex.Cart detected=header==null?null:new CheatIndex.Cart(header.code,header.rev,header.size,header.sha,
+                    retroSha1.toString().toUpperCase(java.util.Locale.ROOT),retroCrc.getValue());
                 final String identity=CheatCatalog.identity(detected);
                 runOnUiThread(()->{cheatPrefs=prefs;cheatIdentity=identity;cheatCart=detected;});
                 if(active && !closed){
@@ -334,25 +340,22 @@ public final class DirectActivity extends Activity implements InputManager.Input
         if(cheatBatchBusy){cheatMessage("Hay una importación de trucos en curso");return;}
         if(linkControlsLocked()){cheatMessage("Los trucos no están disponibles durante Link");return;}
         if(cheatPrefs==null){cheatMessage("Todavía se está abriendo el juego");return;}
-        final boolean candy=CheatCatalog.emeraldCandySupported(cheatCart);
-        final int start=candy?5:4;
+        final int start=4;
         final String[] labels=new String[start+cheatEnabled.length];
-        labels[0]="Buscar por juego, código o edición";
+        labels[0]="Buscar trucos en Libretro";
         labels[1]="Importar de RetroArch o mGBA";
         labels[2]="Importar catálogo local (.tsv)";
-        labels[3]="Buscar trucos en línea";
-        if(candy)labels[4]="Añadir a la bolsa · experimental";
+        labels[3]="Consultar el índice de ediciones";
         for(int i=0;i<cheatEnabled.length;i++){
             String name=cheatPrefs.getString("name"+i,"");
             labels[i+start]=name.isEmpty()?"Nuevo grupo "+(i+1):(cheatEnabled[i]?"✓ ":"○ ")+name;
         }
         new AlertDialog.Builder(this).setTitle("Trucos")
             .setItems(labels,(dialog,slot)->{
-                if(slot==0)browseCheatIndex();
+                if(slot==0)offerOnlineCheatCatalog();
                 else if(slot==1)beginCheatImport();
                 else if(slot==2)pickCheatFile(PICK_CHEATS+CHEAT_FORMATS.length);
-                else if(slot==3)offerOnlineCheatCatalog();
-                else if(candy&&slot==4)chooseEmeraldItem();
+                else if(slot==3)browseCheatIndex();
                 else chooseCheat(slot-start);
             }).setNegativeButton("Volver",null).show();
     }
@@ -361,58 +364,46 @@ public final class DirectActivity extends Activity implements InputManager.Input
         if(linkControlsLocked()||cheatBatchBusy||cheatPrefs==null)return;
         final CheatIndex.Cart cart=cheatCart;
         if(cart==null){cheatMessage("Todavía no pude identificar esta ROM");return;}
-        new AlertDialog.Builder(this).setTitle("¿Consultar el catálogo de GBA2APK?")
-            .setMessage("Se descarga el mismo catálogo público para todos desde GitHub. GitHub recibe tu conexión, no tu ROM, su huella ni el título. La coincidencia se revisa en este dispositivo. Nada se activa al descargar.")
-            .setPositiveButton("Consultar",(d,w)->fetchOnlineCheats(cart))
+        new AlertDialog.Builder(this).setTitle("¿Buscar trucos en Libretro?")
+            .setMessage("Se compara la ROM aquí con el índice No-Intro. Si coincide, GitHub recibe el título de la colección solicitada, tu IP y datos de conexión, no tu ROM ni sus huellas. Los códigos externos pueden fallar o afectar tu partida. Nada se activa al descargar.")
+            .setPositiveButton("Buscar",(d,w)->fetchOnlineCheats(cart))
             .setNegativeButton("Cancelar",null).show();
     }
     private void fetchOnlineCheats(CheatIndex.Cart cart){
         if(cheatCatalogBusy||linkControlsLocked()||cheatBatchBusy||cart!=cheatCart)return;
         cheatCatalogBusy=true;
-        cheatMessage("Consultando catálogo…");
+        cheatMessage("Buscando en Libretro…");
         new Thread(()->{
-            java.util.List<CheatCatalog.Entry> rows=null;
-            try{rows=OnlineCheatCatalog.fetch(cart);}
+            LibretroCheatCatalog.Match answer=null;
+            try{answer=LibretroCheatCatalog.lookup(cart,LibretroCheatCatalog::get);}
             catch(IOException|SecurityException ignored){}
-            final java.util.List<CheatCatalog.Entry> entries=rows;
-            runOnUiThread(()->{
-                cheatCatalogBusy=false;
-                if(isFinishing()||isDestroyed()||!active||cart!=cheatCart||cheatBatchBusy||linkControlsLocked())return;
-                if(entries==null)cheatMessage("No pude descargar el catálogo. Los trucos locales siguen disponibles");
-                else if(entries.isEmpty())cheatMessage("Todavía no hay trucos en línea para esta edición exacta");
-                else showCheatChoices(entries,"Catálogo en línea · "+cheatIdentity,false);
-            });
-        },"OnlineCheatCatalog").start();
-    }
-    private void chooseEmeraldItem(){
-        if(!CheatCatalog.emeraldCandySupported(cheatCart)||linkControlsLocked()||cheatBatchBusy)return;
-        final String[] names={"Caramelo Raro","Poción","Superpoción","Hiperpoción","Poción Máxima",
-            "Restaurar Todo","Antídoto","Cura Total","Revivir","Revivir Máximo"};
-        final int[] ids={68,13,22,21,20,19,14,23,24,25};
-        new AlertDialog.Builder(this).setTitle("Añadir un objeto")
-            .setItems(names,(dialog,which)->offerEmeraldItem(ids[which],names[which]))
-            .setNegativeButton("Cancelar",null).show();
-    }
-    private void offerEmeraldItem(int item,String name){
-        if(!CheatCatalog.emeraldCandySupported(cheatCart)||linkControlsLocked()||cheatBatchBusy)return;
-        new AlertDialog.Builder(this).setTitle("¿Añadir a la bolsa: "+name+"?")
-            .setMessage("Experimental, solo Pokémon Emerald BPEE original. Haz una copia de tu partida antes de probar. Úsalo en una ciudad o ruta al aire libre, con los demás trucos apagados. Cambia la bolsa una vez; no guarda la partida.")
-            .setPositiveButton("Añadir 1",(dialog,which)->{
-                if(cheatBatchBusy||linkControlsLocked())return;
-                cheatBatchBusy=true;
-                queue.post(()->{
-                    int result=closed||core==0||linkControlsLocked()||!active?5:nativeEmeraldItem(core,item);
-                    runOnUiThread(()->{
-                        cheatBatchBusy=false;
-                        if(isFinishing()||isDestroyed())return;
-                        String[] msg={"Añadí a la bolsa: "+name,"Esta ROM no es compatible",
-                            "Cierra los menús del juego y vuelve a una ciudad o ruta al aire libre",
-                            "No pude verificar la bolsa; no hice cambios","La bolsa no tiene espacio",
-                            "Desconecta Link y apaga los demás trucos"};
-                        cheatMessage(result>=0&&result<msg.length?msg[result]:"No pude editar la bolsa");
-                    });
+            final LibretroCheatCatalog.Match result=answer;
+            if(!queue.post(()->{
+                final java.util.ArrayList<CheatCatalog.Entry> admitted=new java.util.ArrayList<>();
+                if(result!=null&&!closed&&core!=0&&!linkControlsLocked()){
+                    for(CheatCatalog.Entry e:result.rows){
+                        if(linkControlsLocked()||closed)break;
+                        if(nativeCheat(core,-1,e.format,e.codes,false)==0)admitted.add(e);
+                    }
+                }
+                runOnUiThread(()->{
+                    cheatCatalogBusy=false;
+                    if(isFinishing()||isDestroyed()||!active||cart!=cheatCart||cheatBatchBusy||linkControlsLocked())return;
+                    if(result==null){cheatMessage("No pude consultar Libretro. La importación local sigue disponible");return;}
+                    if(result.edition==null){cheatMessage("No-Intro no reconoció esta ROM exacta");return;}
+                    if(result.rows.isEmpty()){cheatMessage("Libretro no ofrece códigos CodeBreaker para esta edición exacta");return;}
+                    int rejected=result.rows.size()-admitted.size();
+                    new AlertDialog.Builder(this).setTitle("Libretro · "+result.edition)
+                        .setMessage(admitted.size()+" códigos aceptados por el motor · "+rejected+" incompatibles descartados. "
+                            +"Esto no garantiza su efecto en el juego. Haz una copia de tu partida antes de activar un código.")
+                        .setNegativeButton("Volver",null)
+                        .setPositiveButton(admitted.isEmpty()?"Cerrar":"Ver códigos",(d,w)->{
+                            if(!admitted.isEmpty()&&!linkControlsLocked())
+                                showCheatChoices(admitted,"Libretro · guardar apagados",false);
+                        }).show();
                 });
-            }).setNegativeButton("Cancelar",null).show();
+            }))runOnUiThread(()->cheatCatalogBusy=false);
+        },"LibretroCheatCatalog").start();
     }
     private void browseCheatIndex(){
         final LinearLayout box=new LinearLayout(this);box.setOrientation(LinearLayout.VERTICAL);
@@ -451,16 +442,12 @@ public final class DirectActivity extends Activity implements InputManager.Input
     }
     private void showCheatEdition(CheatIndex.Edition e){
         boolean same=e.matches(cheatCart);
-        java.util.List<CheatCatalog.Entry> entries=same?CheatCatalog.suggested(cheatCart):java.util.Collections.emptyList();
-        String explanation=!same?"No pude confirmar una coincidencia exacta con la ROM instalada. Esta ficha externa no aplica trucos.":
-            entries.isEmpty()?"Esta es tu edición. No hay códigos incorporados para esta variante; puedes consultar la ficha o importar un archivo que corresponda a ella.":
-            "Esta edición coincide con tu ROM. Las sugerencias se guardan desactivadas.";
+        String explanation=same?"Esta edición coincide con tu ROM. Puedes consultar Libretro o abrir la ficha externa.":
+            "No pude confirmar una coincidencia exacta con la ROM instalada. Abrir la ficha externa no aplica trucos.";
         AlertDialog.Builder dialog=new AlertDialog.Builder(this).setTitle(e.title+" · "+e.language+" · "+e.code)
             .setMessage(explanation).setNegativeButton("Volver",null)
             .setNeutralButton("Ver ficha en GameHacking",(d,w)->openCheatSource(e.source));
-        if(!entries.isEmpty())dialog.setPositiveButton("Ver sugerencias",(d,w)->showCheatChoices(entries,
-            "Trucos sugeridos · "+cheatIdentity,true));
-        else if(same)dialog.setPositiveButton("Importar colección",(d,w)->beginCheatImport());
+        if(same)dialog.setPositiveButton("Buscar en Libretro",(d,w)->offerOnlineCheatCatalog());
         dialog.show();
     }
     private void openCheatSource(String url){

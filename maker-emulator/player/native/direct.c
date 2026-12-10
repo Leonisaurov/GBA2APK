@@ -242,7 +242,8 @@ static bool cheat_hex(const char *s,size_t n) {
     return true;
 }
 int direct_cheat_set(struct Direct *d,int index,int format,const char *lines,bool enable) {
-    if(!d || index<0 || index>=DIRECT_CHEAT_SLOTS)return -1;
+    const bool preview=index==-1 && !enable && lines;
+    if(!d || (!preview && index<0) || index>=DIRECT_CHEAT_SLOTS)return -1;
     if(!lines) { cheat_remove(d,index); return 0; }
     if(d->cheat_locked && enable)return -2;
 #ifdef MAKER_LINK
@@ -276,6 +277,7 @@ int direct_cheat_set(struct Direct *d,int index,int format,const char *lines,boo
         lines+=n;
     } while(*lines++=='\n');
     if(!cheat_valid(set))goto invalid;
+    if(preview){mCheatSetDeinit(set);return 0;}
     cheat_remove(d,index);
     if(enable) {
         set->enabled=true;

@@ -22,11 +22,15 @@ final class CheatIndex {
         }
     }
     static final class Cart {
-        final String code,sha;
+        final String code,sha,sha1;
+        final long crc;
         final int rev;
         final long size;
         Cart(String code,int rev,long size,String sha){
-            this.code=code;this.rev=rev;this.size=size;this.sha=sha;
+            this(code,rev,size,sha,null,-1);
+        }
+        Cart(String code,int rev,long size,String sha,String sha1,long crc){
+            this.code=code;this.rev=rev;this.size=size;this.sha=sha;this.sha1=sha1;this.crc=crc;
         }
         static Cart read(File cart,String sha)throws IOException{
             try(RandomAccessFile file=new RandomAccessFile(cart,"r")){

@@ -1,0 +1,51 @@
+package com.gitsnup.mgbaandroid;
+
+import java.nio.charset.StandardCharsets;
+import java.util.ArrayList;
+import java.util.List;
+import java.io.IOException;
+
+public final class LibretroCheatCatalogTest {
+    static final String EN="F3AE088181BF583E55DAF962A92BB46F4F1D07B7", ES="FE1558A3DCB0360AB558969E09B690888B846DD9";
+    static final CheatIndex.Cart BPEE=new CheatIndex.Cart("BPEE",0,16777216,CheatCatalog.US,EN,0x1f1c08fbL);
+    static final CheatIndex.Cart BPES=new CheatIndex.Cart("BPES",0,16777216,CheatCatalog.ES,ES,0x8c4d3108L);
+    static byte[] raw(String s){return s.getBytes(StandardCharsets.UTF_8);}
+    static final String CHT="cheats = 2\ncheat0_desc = \"Sintético\"\ncheat0_code = \"82000000+0001\"\ncheat1_desc=\"Malo\"\ncheat1_code=\"NOPE\"\n";
+    static String game(String name,String serial,String crc,String sha1){
+        return "game (\n name \""+name+"\"\n rom ( name \""+name+".gba\" size 16777216 crc "+crc+
+            " md5 00000000000000000000000000000000 sha1 "+sha1+" serial \""+serial+"\" )\n)\n";
+    }
+    static void check(boolean ok){if(!ok)throw new AssertionError();}
+    public static void main(String[] args)throws Exception{
+        if(args.length==1 && args[0].equals("--live")){
+            LibretroCheatCatalog.Match en=LibretroCheatCatalog.lookup(BPEE,LibretroCheatCatalog::get);
+            LibretroCheatCatalog.Match es=LibretroCheatCatalog.lookup(BPES,LibretroCheatCatalog::get);
+            check(en.edition!=null&&en.rows.size()==64&&es.edition!=null&&es.rows.isEmpty());
+            System.out.println("Live: "+en.edition+" "+en.rows.size()+" syntactic groups; "+es.edition+" has no matching file");
+            return;
+        }
+        String name="A & B (USA, Europe) (Rev 1)";
+        String first=game(name,"BPEE","1F1C08FB",EN);
+        String dat="clrmamepro (\n)\n"+first+game("A & B (Spain)","BPES","8C4D3108",ES);
+        List<String> urls=new ArrayList<>();
+        LibretroCheatCatalog.Source source=(url,bound)->{
+            urls.add(url);
+            check(!url.contains(EN)&&!url.contains(ES)&&!url.contains("BPEE")&&!url.contains("BPES")&&!url.contains("?"));
+            if(url.equals(LibretroCheatCatalog.DAT)){check(bound==LibretroCheatCatalog.DAT_LIMIT);return raw(dat);}
+            check(bound==CheatCatalog.MAX_BYTES);
+            if(url.endsWith("A%20%26%20B%20%28USA%2C%20Europe%29%20%28Rev%201%29%20%28Code%20Breaker%29.cht"))return raw(CHT);
+            check(url.contains("Spain"));return null;
+        };
+        LibretroCheatCatalog.Match en=LibretroCheatCatalog.lookup(BPEE,source);
+        check(name.equals(en.edition)&&en.rows.size()==1&&urls.size()==2);
+        LibretroCheatCatalog.Match es=LibretroCheatCatalog.lookup(BPES,source);
+        check(es.edition.endsWith("(Spain)")&&es.rows.isEmpty()&&urls.size()==6);
+        CheatIndex.Cart forged=new CheatIndex.Cart("BPEE",0,16777216,CheatCatalog.US,EN,0x8c4d3108L);
+        check(LibretroCheatCatalog.lookup(forged,source).edition==null&&urls.size()==7);
+        try{LibretroCheatCatalog.identify(raw(dat+game("Other","BPEE","1F1C08FB",EN)),BPEE);throw new AssertionError();}
+        catch(IOException expected){}
+        try{LibretroCheatCatalog.identify(raw("clrmamepro (\n)\n"+game("../bad","BPEE","1F1C08FB",EN)),BPEE);throw new AssertionError();}
+        catch(IOException expected){}
+        System.out.println("Libretro exact No-Intro identity, edition-qualified URL, privacy and refusal gates passed");
+    }
+}

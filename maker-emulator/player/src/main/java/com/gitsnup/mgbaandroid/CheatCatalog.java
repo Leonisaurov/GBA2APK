@@ -55,6 +55,15 @@ final class CheatCatalog {
         String first=s.trim();
         if((first.startsWith("#")||first.startsWith("!"))&&!LIBRETRO.matcher(s).find())
             return readMgba(s,format);
+        return readLibretro(s,format);
+    }
+    static List<Entry> readLibretro(InputStream in,int format)throws IOException{
+        String s=StandardCharsets.UTF_8.newDecoder().decode(ByteBuffer.wrap(readBytes(in))).toString();
+        if(s.startsWith("\uFEFF"))s=s.substring(1);
+        if(!LIBRETRO.matcher(s).find())throw new IOException("Colección Libretro inválida");
+        return readLibretro(s,format);
+    }
+    private static List<Entry> readLibretro(String s,int format){
         Map<Integer,String> names=new TreeMap<>(),codes=new TreeMap<>();
         Set<Integer> bad=new HashSet<>();
         for(String line:s.split("\r\n|\n|\r")){

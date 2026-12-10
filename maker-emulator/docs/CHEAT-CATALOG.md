@@ -116,3 +116,31 @@ La revisión inicial trae las dos sugerencias ya revisadas, para **BPEE rev. 0**
 inglés (Libretro Database, CC BY-SA 4.0, selección y nombres adaptados). No
 descarga importaciones privadas ni extrapola trucos a BPES u otras ediciones.
 Si no hay coincidencias o no hay red, la importación local sigue disponible.
+
+### Búsqueda general en Libretro
+
+**Trucos → Buscar trucos en Libretro** usa la revisión fijada de
+[Libretro Database](https://github.com/libretro/libretro-database/tree/493bd57d76085920649f3e2e07fb14c766fc638b)
+(datos agregados CC BY-SA 4.0; cada colección conserva su procedencia). El
+APK descarga el DAT público No-Intro y coteja en el dispositivo SHA-1,
+CRC32, tamaño y código. El hash sobre todos los bytes identifica también la
+revisión exacta. No envía la ROM, sus huellas ni su código. En el segundo
+paso sí se solicita a GitHub por HTTPS el archivo .cht con el nombre público
+de la edición exacta; por eso la app lo explica y pide confirmación.
+La búsqueda no descarga ni aplica nada al arrancar ni acepta redirecciones.
+
+Sólo se ofrecen archivos CodeBreaker que etiqueten el mismo nombre completo
+de No-Intro, incluidos región y revisión. No se adivinan sufijos de región,
+no se sustituye una demo por la versión comercial y no se mezcla una edición
+parcheada ni Esmeralda BPES con Emerald BPEE. A este pin la comparación de
+nombres da 167 archivos coincidentes de 516 .cht de GBA; es cobertura
+potencial de formato/identidad, no 167 juegos certificados. El código de
+búsqueda no enumera juegos concretos. Otros formatos/regiones pueden seguir
+sin ficha descargable; la importación manual permanece.
+
+Primero se revisan los grupos sintácticos y luego mGBA los valida en modo
+preview sin instalar ni activar nada. Los códigos admitidos siguen siendo
+aportaciones externas: que el motor los acepte no demuestra su efecto real.
+La selección sólo se guarda apagada; las ranuras y trucos previos no cambian.
+El menú dejó de ofrecer el editor artesanal de objetos ni las sugerencias
+fijas por juego como flujo normal.
