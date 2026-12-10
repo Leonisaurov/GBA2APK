@@ -1,0 +1,179 @@
+package com.gitsnup.mgbaandroid;
+
+import java.io.*;
+import java.net.*;
+import java.security.*;
+import java.security.cert.*;
+import java.util.Arrays;
+import java.util.Base64;
+import java.util.function.BooleanSupplier;
+import javax.net.SocketFactory;
+import javax.net.ssl.*;
+
+/** Manual, single-use, local-IP invitation. This layer does not carry an emulator state. */
+final class DirectLanTls {
+    private static final byte[] HELLO={'G','B','A','L',1};
+    private static final int SECRET=24;
+    private static final int CONNECT_MS=7000, APPROVAL_MS=25000;
+    private static final SecureRandom RANDOM=new SecureRandom();
+    private static final Base64.Encoder ENCODER=Base64.getUrlEncoder().withoutPadding();
+    private static final Base64.Decoder DECODER=Base64.getUrlDecoder();
+    private static final String VERSION="gbalink1";
+
+    static final class Invite {
+        final InetAddress addr;
+        final int port;
+        private final byte[] pin, token;
+        Invite(InetAddress addr,int port,byte[] pin,byte[] token){
+            this.addr=addr;this.port=port;this.pin=pin.clone();this.token=token.clone();
+        }
+        String encode(){
+            return VERSION+":"+addr.getHostAddress()+":"+port+":"+ENCODER.encodeToString(pin)+":"+ENCODER.encodeToString(token);
+        }
+    }
+    static Invite parse(String text) throws IOException {return parse(text,false);}
+    static Invite parse(String text,boolean testLoopback) throws IOException {
+        if(text==null||text.length()>156)throw new IOException("Invitación incompleta");
+        String[] p=text.trim().split(":",-1);
+        if(p.length!=5||!VERSION.equals(p[0])||!p[2].matches("[1-9][0-9]{0,4}")||
+           !p[3].matches("[A-Za-z0-9_-]{43}")||!p[4].matches("[A-Za-z0-9_-]{32}"))
+            throw new IOException("Invitación inválida");
+        try{
+            String[] octets=p[1].split("\\.",-1);
+            if(octets.length!=4)throw new IOException("La invitación no es una dirección IPv4 local");
+            byte[] raw=new byte[4];
+            for(int i=0;i<4;i++){
+                if(!octets[i].matches("0|[1-9][0-9]{0,2}"))throw new IOException("Dirección inválida");
+                int b=Integer.parseInt(octets[i]);
+                if(b>255)throw new IOException("Dirección inválida");
+                raw[i]=(byte)b;
+            }
+            InetAddress a=InetAddress.getByAddress(raw);
+            int port=Integer.parseInt(p[2]);
+            byte[] pin=DECODER.decode(p[3]),token=DECODER.decode(p[4]);
+            if(!local(a,testLoopback)||port>65535||pin.length!=32||token.length!=SECRET||
+               !p[3].equals(ENCODER.encodeToString(pin))||!p[4].equals(ENCODER.encodeToString(token)))
+                throw new IOException("La invitación no apunta a una red local");
+            return new Invite(a,port,pin,token);
+        }catch(IllegalArgumentException ex){throw new IOException("Invitación inválida",ex);}
+    }
+    private static boolean local(InetAddress a,boolean testLoopback){
+        return a instanceof Inet4Address&&(a.isSiteLocalAddress()||a.isLinkLocalAddress()||
+            (testLoopback&&a.isLoopbackAddress()));
+    }
+    static Host host(InetAddress addr,KeyManager[] managers,X509Certificate certificate)
+        throws GeneralSecurityException,IOException {
+        return new Host(addr,managers,certificate,false);
+    }
+    static final class Host implements Closeable {
+        final Invite invite;
+        private final SSLServerSocket server;
+        private final boolean testLoopback;
+        private volatile SSLSocket inFlight;
+        private boolean used,closed;
+        Host(InetAddress addr,KeyManager[] keys,X509Certificate cert,boolean testLoopback)
+            throws GeneralSecurityException,IOException {
+            if(!local(addr,testLoopback))throw new IOException("Selecciona una red local IPv4");
+            this.testLoopback=testLoopback;
+            SSLContext ctx=SSLContext.getInstance("TLS");
+            ctx.init(keys,null,RANDOM);
+            byte[] pin=MessageDigest.getInstance("SHA-256").digest(cert.getEncoded());
+            byte[] token=new byte[SECRET];RANDOM.nextBytes(token);
+            server=(SSLServerSocket)ctx.getServerSocketFactory().createServerSocket();
+            try{
+                server.setEnabledProtocols(strongProtocols(server.getSupportedProtocols()));
+                server.bind(new InetSocketAddress(addr,0),1);
+                server.setSoTimeout(90000);
+                invite=new Invite(addr,server.getLocalPort(),pin,token);
+            }catch(IOException|RuntimeException e){server.close();throw e;}
+            finally{Arrays.fill(token,(byte)0);}
+        }
+        // Network thread only. Caller explicitly approves matching invite on host.
+        SSLSocket accept(BooleanSupplier approve) throws IOException {
+            synchronized(this){
+                if(used||closed)throw new IOException("Invitación cerrada");
+                used=true;
+            }
+            SSLSocket socket=null;
+            boolean handoff=false;
+            try{
+                socket=(SSLSocket)server.accept();
+                synchronized(this){
+                    if(closed)throw new IOException("Invitación cerrada");
+                    inFlight=socket;
+                }
+                if(!local(socket.getInetAddress(),testLoopback))throw new IOException("Invitación solo local");
+                socket.setSoTimeout(CONNECT_MS);
+                socket.setTcpNoDelay(true);
+                socket.startHandshake();
+                DataInputStream in=new DataInputStream(socket.getInputStream());
+                DataOutputStream out=new DataOutputStream(socket.getOutputStream());
+                byte[] h=new byte[HELLO.length],t=new byte[SECRET];
+                in.readFully(h);in.readFully(t);
+                boolean valid=MessageDigest.isEqual(h,HELLO)&MessageDigest.isEqual(t,invite.token);
+                Arrays.fill(t,(byte)0);
+                if(!valid)throw new IOException("Invitación equivocada");
+                if(!approve.getAsBoolean()){
+                    out.write(0);out.flush();
+                    throw new IOException("Invitación rechazada");
+                }
+                out.write(1);out.flush();socket.setSoTimeout(0);
+                synchronized(this){
+                    if(closed)throw new IOException("Invitación cerrada");
+                    handoff=true;inFlight=null;
+                }
+                return socket;
+            }finally{
+                server.close();
+                // Keep cancellation effective after accept, without closing a handed-off socket.
+                inFlight=null;
+                if(!handoff&&socket!=null)socket.close();
+            }
+        }
+        @Override public void close() throws IOException {
+            SSLSocket socket;
+            synchronized(this){closed=true;socket=inFlight;}
+            try{server.close();}finally{if(socket!=null)socket.close();}
+        }
+    }
+    static SSLSocket join(Invite invite) throws GeneralSecurityException,IOException {
+        return join(invite,SocketFactory.getDefault());
+    }
+    static SSLSocket join(Invite invite,SocketFactory localNetwork) throws GeneralSecurityException,IOException {
+        SSLContext ctx=SSLContext.getInstance("TLS");
+        ctx.init(null,new TrustManager[]{new ExactPeer(invite.pin)},RANDOM);
+        Socket tcp=localNetwork.createSocket();
+        SSLSocket socket=null;
+        boolean ok=false;
+        try{
+            tcp.connect(new InetSocketAddress(invite.addr,invite.port),CONNECT_MS);
+            socket=(SSLSocket)ctx.getSocketFactory().createSocket(tcp,invite.addr.getHostAddress(),invite.port,true);
+            socket.setEnabledProtocols(strongProtocols(socket.getSupportedProtocols()));
+            socket.setSoTimeout(CONNECT_MS);socket.setTcpNoDelay(true);socket.startHandshake();
+            DataOutputStream out=new DataOutputStream(socket.getOutputStream());
+            out.write(HELLO);out.write(invite.token);out.flush();
+            socket.setSoTimeout(APPROVAL_MS);
+            if(socket.getInputStream().read()!=1)throw new IOException("El anfitrión no aceptó la conexión");
+            socket.setSoTimeout(0);ok=true;return socket;
+        }finally{if(!ok){try{if(socket!=null)socket.close();}finally{tcp.close();}}}
+    }
+    private static String[] strongProtocols(String[] supported){
+        return Arrays.stream(supported).filter(x->x.equals("TLSv1.3")||x.equals("TLSv1.2")).toArray(String[]::new);
+    }
+    private static final class ExactPeer implements X509TrustManager {
+        final byte[] expected;
+        ExactPeer(byte[] expected){this.expected=expected.clone();}
+        @Override public void checkServerTrusted(X509Certificate[] c,String type) throws CertificateException{
+            if(c==null||c.length!=1)throw new CertificateException("Se esperaba un único certificado local");
+            try{
+                c[0].checkValidity();
+                byte[] actual=MessageDigest.getInstance("SHA-256").digest(c[0].getEncoded());
+                if(!MessageDigest.isEqual(actual,expected))throw new CertificateException("El anfitrión no coincide");
+            }catch(GeneralSecurityException ex){throw new CertificateException(ex);}
+        }
+        @Override public void checkClientTrusted(X509Certificate[] c,String type) throws CertificateException {
+            throw new CertificateException("La invitación autentica al invitado");
+        }
+        @Override public X509Certificate[] getAcceptedIssuers(){return new X509Certificate[0];}
+    }
+}
