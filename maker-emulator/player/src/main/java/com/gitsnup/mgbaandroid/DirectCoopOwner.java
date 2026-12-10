@@ -245,7 +245,16 @@ final class DirectCoopOwner {
     boolean retired(){return retired;}
     static Core nativeCore(long c,VerifiedCoopProfile profile){
         return new Core(){
-            public boolean arm(){try{return profile!=null&&profile.abi()==4&&DirectCoopNative.arm(c,profile.romSha256(),profile.romSize());}catch(UnsatisfiedLinkError off){return false;}}
+            public boolean exactChatProfile(){return profile!=null&&profile.abi()==7;}
+            public boolean arm(){
+                try{
+                    if(profile==null)return false;
+                    if(exactChatProfile())return DirectCoopNative.armChat(c,profile.romSha256(),profile.romSize());
+                    return profile.abi()==4&&DirectCoopNative.arm(c,profile.romSha256(),profile.romSize());
+                }catch(UnsatisfiedLinkError off){return false;}
+            }
+            public byte[] confirmedText(){return exactChatProfile()?DirectCoopNative.confirmedText(c):null;}
+            public boolean ackText(long e,long t){return exactChatProfile()&&DirectCoopNative.ackText(c,e,t);}
             public long[] menuPoll(){return DirectCoopNative.menuPoll(c);}
             public int nextTicket(){return DirectCoopNative.nextTicket(c);}
             public boolean menuWrite(int k,int t,int f){return DirectCoopNative.menuWrite(c,k,t,f);}
