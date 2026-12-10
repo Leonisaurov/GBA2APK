@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Validate generated Maker 0.1.15 Player cheat UX on disposable API 28 KVM."""
+"""Validate published Maker Player cheat UX on disposable API 28 KVM."""
 import argparse
 import hashlib
 import importlib.util
@@ -21,7 +21,7 @@ spec.loader.exec_module(cover)
 MAKER="app.gbamaker.maker"
 PLAYER="com.gitsnup.mgbaandroid.DirectActivity"
 ROWS=24
-VERSION="0.1.15"
+VERSIONS={"0.1.15":16,"0.1.17":18}
 
 
 def fixture_rom():
@@ -68,8 +68,10 @@ def pack(args,temp,rom):
     signer=bt/"apksigner"
     def metadata(apk):
         return subprocess.check_output([str(aapt),"dump","badging",str(apk)],text=True,timeout=20)
-    expected=f"package: name='{MAKER}' versionCode='16' versionName='{VERSION}'"
-    assert expected in metadata(args.maker),"Maker is not the expected 0.1.15 build"
+    version=args.maker_version
+    version_code=VERSIONS[version]
+    expected=f"package: name='{MAKER}' versionCode='{version_code}' versionName='{version}'"
+    assert expected in metadata(args.maker),"Maker release metadata does not match requested version"
     subprocess.run([str(signer),"verify",str(args.maker)],check=True,timeout=30)
     template=temp/"embedded-player.apk"
     with zipfile.ZipFile(args.maker) as z:
@@ -77,7 +79,9 @@ def pack(args,temp,rom):
         assert 100_000<=entry.file_size<=16*1024*1024
         template.write_bytes(z.read(entry))
     template_meta=metadata(template)
-    assert f"versionName='{VERSION}'" in template_meta and "package: name='app.gbamaker.game.g0000000000000000'" in template_meta
+    assert (f"versionName='{version}'" in template_meta
+            and f"versionCode='{version_code}'" in template_meta
+            and "package: name='app.gbamaker.game.g0000000000000000'" in template_meta)
     lab_key=temp/"ephemeral.p12"
     subprocess.run([args.keytool,"-genkeypair","-keyalg","RSA","-keysize","2048","-alias","fixture",
                     "-dname","CN=MakerDisposableCheatsLab","-validity","1","-storetype","PKCS12",
@@ -98,7 +102,7 @@ def pack(args,temp,rom):
     expected_id="app.gbamaker.game.g"+hashlib.sha256(rom.read_bytes()).hexdigest()[:16]
     assert package==expected_id and f"package: name='{package}'" in metadata(apk)
     subprocess.run([str(bt/"zipalign"),"-c","-P","16","4",str(apk)],check=True,timeout=20)
-    print("PASS release 0.1.15 Player template packaged intact with authored ROM and disposable signature",flush=True)
+    print(f"PASS release {version} Player template packaged intact with authored ROM and disposable signature",flush=True)
     return apk,package
 
 
@@ -111,12 +115,74 @@ def rect(n):
     return b if len(b)==4 and b[2]>b[0] and b[3]>b[1] else None
 
 
+def focus_marker(snapshot,package):
+    value=next((line.split("=",1)[1].strip() for line in snapshot.splitlines()
+                if line.lstrip().startswith("mCurrentFocus=")), None)
+    if value in (None,"null"):return "unavailable"
+    if package+"/"+PLAYER in value or package+"/.DirectActivity" in value:return "player-direct"
+    if re.search(r"\b(?:Keyguard|StatusBar|NotificationShade)\b",value):
+        return "system-ui"
+    if re.search(r"\b(?:com\.android\.launcher3|com\.google\.android\.apps\.nexuslauncher)/",value):
+        return "launcher"
+    if "documentsui" in value.lower():return "documentsui"
+    return "other-window"
+
+
+def crash_marker(snapshot,package):
+    owner=re.escape(package)+r"(?=[,\s]|$)"
+    if re.search(r"^Process:\s*"+owner,snapshot,re.M):return "java-record"
+    if re.search(r">>>\s*"+re.escape(package)+r"\s*<<<",snapshot):return "native-record"
+    return "no-matching-record"
+
+
 class PlayerDevice(cover.Device):
+    def lab_output(self,*args):
+        try:
+            return self.run(*args,timeout=8)
+        except (subprocess.CalledProcessError,subprocess.TimeoutExpired):
+            return None
+
+    def current_focus(self):
+        raw=self.lab_output("shell","dumpsys","window","windows")
+        return focus_marker(raw or "",self.player)
+
+    def diagnostic(self):
+        focus=self.current_focus()
+        policy=self.lab_output("shell","dumpsys","window","policy") or ""
+        keyguard=next((v for v in ("showing","not-showing")
+                      if re.search(r"(?m)^\s*(?:mShowingLockscreen|mKeyguardShowing)="
+                                   +("true" if v=="showing" else "false")+r"\s*$",policy)),"unknown")
+        names=self.lab_output("shell","ps","-A","-o","NAME")
+        process="unknown" if names is None else "running" if self.player in (
+            line.strip() for line in names.splitlines()) else "absent"
+        crash=self.lab_output("logcat","-b","crash","-d","-t","120","-v","raw")
+        crash_state="unavailable" if crash is None else crash_marker(crash,self.player)
+        frames=self.lab_output("shell","dumpsys","gfxinfo",self.player) or ""
+        frame_count=re.search(r"(?m)^Total frames rendered:\s*(\d+)\s*$",frames)
+        gfx="unknown" if frame_count is None else "android-window-drawn" if int(frame_count[1]) else "not-drawn"
+        own=set()
+        try:
+            for n in self.dump():
+                if n.get("package")!=self.player or not rect(n):continue
+                own.add("player-accessibility-tree")
+                for label,marker in (("Menú del juego","toolbar"),("Controles táctiles","controls"),
+                                     ("Cerrar menú del juego","menu-dialog")):
+                    if self.word(label)(n):own.add(marker)
+        except (subprocess.CalledProcessError,subprocess.TimeoutExpired,ET.ParseError):
+            own.add("uia-unavailable")
+        ui=",".join(sorted(own)) or "no-player-nodes"
+        return f"focus={focus}, keyguard={keyguard}, process={process}, crash={crash_state}, gfx={gfx}, ui={ui}"
+
     def open(self,package):
         self.player=package
-        self.run("shell","am","start","-W","-n",f"{package}/{PLAYER}")
-        # Actual landscape dimensions. wm size alone may report portrait natural size.
-        self.finds(self.word("Menú del juego"),label="Player toolbar")
+        start=self.run("shell","am","start","-W","-n",f"{package}/{PLAYER}",timeout=40)
+        if re.search(r"(?m)^Status:\s*ok\s*$",start) is None:
+            raise AssertionError(f"Player activity start not acknowledged; {self.diagnostic()}")
+        print("PASS Player activity start acknowledged by Android",flush=True)
+        # ACTION_START and a composed window do not establish a mGBA frame.
+        # Keep the toolbar as the next separate proof and allow slow API28 dumps.
+        self.finds(lambda n:self.word("Menú del juego")(n) and n.get("enabled")=="true"
+                   and n.get("clickable")=="true" and rect(n),seconds=60,label="actionable Player toolbar")
 
     def word(self,text):
         return lambda n:n.get("package")==self.player and norm(text) in (norm(n.get("text")),norm(n.get("content-desc")))
@@ -177,7 +243,11 @@ class PlayerDevice(cover.Device):
         return nodes
 
 
-def imported_selection(dev,cht_name):
+def batch_summary(selected):
+    return f"{selected} elegidos · {ROWS} resultados"
+
+
+def imported_selection(dev,cht_name,*,batch=False):
     dev.cheat_hub()
     dev.no_vacant_rows()
     dev.finds(dev.word("Aún no hay trucos guardados."),label="saved-only empty panel")
@@ -199,6 +269,25 @@ def imported_selection(dev,cht_name):
     dev.tap_player("Ocultar filtros")
     print("PASS imported landscape chooser starts with results, no vacant slots or expanded format spinner",flush=True)
 
+    if batch:
+        save=dev.word("Guardar apagados")
+        def summary(n):
+            return dev.finds(dev.word(batch_summary(n)),label="exact selection count")
+        summary(0)
+        dev.finds(lambda n:save(n) and n.get("enabled")=="false",label="save disabled without selection")
+        dev.tap_player("Seleccionar todos")
+        summary(ROWS)
+        dev.tap_player("Deseleccionar todos")
+        summary(0)
+        dev.finds(lambda n:save(n) and n.get("enabled")=="false",label="save disabled after clear")
+        dev.tap_player("Seleccionar todos")
+        summary(ROWS)
+        dev.find_row(label(ROWS-1))
+        assert dev.row_contains(label(ROWS-1),checked=True),"last batch result lost its check while scrolling"
+        dev.click(dev.finds(lambda n:save(n) and n.get("enabled")=="true",label="save enabled for 24 selected"))
+        print("PASS landscape bulk selection: 0 → 24 → 0 → 24; last result checked after scrolling",flush=True)
+        return
+
     dev.click(dev.find_row(label(0)))
     last=dev.find_row(label(ROWS-1))
     assert rect(last)
@@ -212,7 +301,13 @@ def imported_selection(dev,cht_name):
     dev.tap_player("Guardar apagados")
 
 
-def assert_saved_off(dev):
+def assert_saved_off(dev,*,batch=False):
+    if batch:
+        for i in (0,16,ROWS-1):
+            dev.find_row(label(i))
+            assert dev.row_contains(label(i),detail="Apagado · "),"a saved batch group is not shown as off"
+            dev.no_vacant_rows()
+        return
     # Two named rows, each with its independently associated Apagado detail.
     # Never click Activar.
     nodes=dev.no_vacant_rows()
@@ -242,22 +337,27 @@ def run(args):
         dev.run("shell","wm","size","400x720")
         dev.run("shell","wm","density","160")
         dev.run("shell","input","keyevent","82")
+        dev.lab_output("shell","wm","dismiss-keyguard")
         dev.run("shell","mkdir","-p","/sdcard/Download")
         dev.run("push",str(cht),"/sdcard/Download/"+cht.name)
         dev.run("install","--no-streaming",str(apk),timeout=120)
         dev.open(package)
         landscape=max((rect(n) for n in dev.dump() if rect(n)),key=lambda b:(b[2]-b[0])*(b[3]-b[1]))
         assert landscape[2]-landscape[0]==720 and 340<=landscape[3]-landscape[1]<=400, "Player is not in the 720x400 landscape lab viewport"
-        imported_selection(dev,cht.name)
+        batch=args.maker_version=="0.1.17"
+        imported_selection(dev,cht.name,batch=batch)
         # Wait for the import to commit; no force-stop during async validation.
         dev.finds(lambda n:n.get("package")==package and label(0) in n.get("text",""),
                   label="first saved group shown after import")
-        assert_saved_off(dev)
+        assert_saved_off(dev,batch=batch)
         dev.run("shell","am","force-stop",package)
         dev.open(package)
         dev.cheat_hub()
-        assert_saved_off(dev)
-        print("PASS reopening generated Player preserves only saved groups, still off",flush=True)
+        assert_saved_off(dev,batch=batch)
+        if batch:
+            print("PASS saved-off library exceeds 16: first, 17th and last remain off after force-stop",flush=True)
+        else:
+            print("PASS reopening generated Player preserves only saved groups, still off",flush=True)
 
 
 def self_test():
@@ -272,7 +372,16 @@ def self_test():
         addr=int(a,16)&0x0fffffff
         assert 0x02000000<=addr<=0x0203fffe and addr%2==0 and int(v,16)==i+1
     assert catalog.count("_enable = false")==ROWS and "_enable = true" not in catalog
-    print("PASS authored ROM header, exact CodeBreaker WRAM-only records and all 24 catalog entries disabled; no Android ran")
+    assert [batch_summary(n) for n in (0,ROWS)]==["0 elegidos · 24 resultados","24 elegidos · 24 resultados"]
+    package="app.gbamaker.game.g0000000000000000"
+    assert focus_marker(f"  mCurrentFocus=Window{{aaa u0 {package}/{PLAYER}}}",package)=="player-direct"
+    assert focus_marker("  mCurrentFocus=Window{aaa u0 com.android.systemui/StatusBar}",package)=="system-ui"
+    assert focus_marker("  mCurrentFocus=Window{aaa u0 com.android.launcher3/.Launcher}",package)=="launcher"
+    assert focus_marker("  mCurrentFocus=null",package)=="unavailable"
+    assert crash_marker(f"Process: {package}, PID: 42",package)=="java-record"
+    assert crash_marker(f"pid: 42, tid: 43 >>> {package} <<<",package)=="native-record"
+    assert crash_marker(f"Process: {package}extra, PID: 42",package)=="no-matching-record"
+    print("PASS authored ROM, 24 disabled WRAM-only entries, safe startup diagnostics; no Android ran")
 
 
 def main():
@@ -282,6 +391,7 @@ def main():
     p.add_argument("--disposable-avd",action="store_true")
     p.add_argument("--serial")
     p.add_argument("--maker",type=Path)
+    p.add_argument("--maker-version",choices=VERSIONS,default="0.1.15")
     p.add_argument("--sha256")
     p.add_argument("--sdk",type=Path,default=os.environ.get("ANDROID_SDK_ROOT") or os.environ.get("ANDROID_HOME"))
     p.add_argument("--adb",default="adb")

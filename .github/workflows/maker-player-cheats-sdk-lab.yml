@@ -29,7 +29,7 @@ jobs:
           sdk="${ANDROID_SDK_ROOT:-${ANDROID_HOME:?}}"
           "$sdk/cmdline-tools/latest/bin/sdkmanager" --sdk_root="$sdk" 'platform-tools' 'emulator' 'build-tools;35.0.0' 'system-images;android-28;google_apis;x86_64'
           test -s "$sdk/system-images/android-28/google_apis/x86_64/system.img"
-      - name: Probe published Maker 0.1.15 in a disposable guest
+      - name: Probe published Maker 0.1.17 in a disposable guest
         run: |
           set -euo pipefail
           sdk="${ANDROID_SDK_ROOT:-${ANDROID_HOME:?}}"
@@ -39,9 +39,9 @@ jobs:
           mkdir -p "$ANDROID_AVD_HOME"
           trap 'adb -s emulator-5558 emu kill >/dev/null 2>&1 || true; rm -rf -- "$tmp"' EXIT
           curl --fail --silent --show-error --location --max-time 45 \
-            https://github.com/Leonisaurov/GBA2APK/releases/download/maker-v0.1.15/GBA2APK-Maker.apk \
+            https://github.com/Leonisaurov/GBA2APK/releases/download/maker-v0.1.17/GBA2APK-Maker.apk \
             -o "$tmp/Maker.apk"
-          hash=77cef1368b3ee84371c41d0accec271fbe6ba71f421aedb8fc3af591c301e72b
+          hash=0bd8e00183da690996e6648d75e5f622d6e85270e984869d85207cfda1c8accf
           printf '%s  %s\n' "$hash" "$tmp/Maker.apk" | sha256sum --check
           printf 'no\n' | "$sdk/cmdline-tools/latest/bin/avdmanager" create avd --name maker-player-cheats-lab \
             --package 'system-images;android-28;google_apis;x86_64' --device pixel_2
@@ -56,4 +56,4 @@ jobs:
           adb -s emulator-5558 shell wm size 400x720
           adb -s emulator-5558 shell wm density 160
           python3 maker-emulator/scripts/smoke-player-cheats-kvm.py \
-            --serial emulator-5558 --disposable-avd --maker "$tmp/Maker.apk" --sha256 "$hash" --sdk "$sdk"
+            --maker-version 0.1.17 --serial emulator-5558 --disposable-avd --maker "$tmp/Maker.apk" --sha256 "$hash" --sdk "$sdk"
