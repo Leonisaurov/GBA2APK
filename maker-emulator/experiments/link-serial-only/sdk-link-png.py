@@ -88,7 +88,9 @@ def sample(data):
 
 
 # Coordinates are inside large painted fixture cells, not on glyph edges.
-_BACKGROUND=((40,34),(200,34),(25,65),(215,65),(30,111),(210,111),(52,135),(190,135))
+# Sample the middle band left/right of the A glyph to avoid the touch
+# controls drawn over the fixture's framebuffer (cruceta, A/B, L/R, etc.).
+_BACKGROUND=((74,37),(165,37),(70,65),(170,65),(70,105),(170,105),(75,130),(165,130))
 _WHITE=((112,56),(120,56),(128,56),(104,64),(136,64),(112,80),(120,80),(128,80),
         (104,88),(136,88))
 _HOLES=((104,56),(136,56),(112,64),(120,64),(128,64),(112,88),(120,88),(128,88))

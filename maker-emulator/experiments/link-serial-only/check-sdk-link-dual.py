@@ -64,7 +64,7 @@ class Dual(unittest.TestCase):
     def test_spatial_fixture_no_single_blue_pixel_or_solid_screen(self):
         w,h=360,200
         glyph=(14,17,17,31,17,17,17)
-        def image(phase,mode):
+        def image(phase,mode,overlays=True):
             rgb={"blue":(0,0,255),"amber":(255,255,0),"green":(0,255,0)}[phase]
             k=1.125  # centered letterboxed GBA framebuffer, slightly smaller than max
             stream=bytearray()
@@ -80,6 +80,10 @@ class Dual(unittest.TestCase):
                     if (mode=="glyph" and 100<=gx<140 and 52<=gy<108 and
                         glyph[int((gy-52)//8)]&(16>>int((gx-100)//8))):
                         color=(255,255,255)
+                    if overlays and ((x-.17*w)**2+(y-.71*h)**2 < (.154*h)**2 or
+                                     (x-.83*w)**2+(y-.67*h)**2 < (.09*h)**2 or
+                                     (x-.70*w)**2+(y-.80*h)**2 < (.09*h)**2):
+                        color=(22,22,88)  # drawn above game, must not count as background
                     stream.extend(color)
             def chunk(name,data):
                 return struct.pack(">I",len(data))+name+data+struct.pack(">I",zlib.crc32(name+data))
