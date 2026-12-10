@@ -16,7 +16,7 @@ for abi in "$@"; do
   if [ ! -f "$core/libmgba.a" ]; then core="$BASE/object-$abi/mgba"; fi
   mkdir -p "$OUT/$abi"
   "$B/${target}26-clang" -shared -fPIC -O2 -D_GNU_SOURCE -DENABLE_VFS -DENABLE_DIRECTORIES -DM_CORE_GBA \
-    -I"$BASE/upstream/include" -I"$core/include" player/native/direct.c player/native/direct_jni.c player/native/direct_audio_jni.c \
+    -I"$BASE/upstream/include" -I"$core/include" player/native/direct.c player/native/direct_jni.c player/native/direct_audio_jni.c player/native/direct_solar_jni.c \
     "$core/libmgba.a" -llog -lz -ldl -lm -Wl,-z,max-page-size=16384 -o "$OUT/$abi/libmain.so"
   "$B/llvm-readelf" -lW "$OUT/$abi/libmain.so" | awk '$1=="LOAD" {seen++; if($NF!="0x4000") bad++} END{exit(!seen || bad)}'
 done

@@ -332,7 +332,7 @@ public final class DirectActivity extends Activity implements InputManager.Input
     private void showSaveMenu(){
         input.cancelTouch();
         final String credits=readCoverCredits();
-        final String[] items=new String[credits==null?18:19];
+        final String[] items=new String[credits==null?19:20];
         items[0]="Guardar rápido";
         items[1]="Cargar rápido";
         items[2]="Cargar autoguardado";
@@ -345,9 +345,11 @@ public final class DirectActivity extends Activity implements InputManager.Input
         items[15]="Elegir velocidad alternativa";
         items[16]="Configurar mando";
         items[17]="Trucos del juego";
-        if(credits!=null)items[18]="Créditos de la portada";
+        items[18]="Sensor solar";
+        if(credits!=null)items[19]="Créditos de la portada";
         new AlertDialog.Builder(this).setTitle("Partidas").setItems(items,(dialog,which)->{
-            if(which==18){
+            if(which==18){DirectSolar.offer(this,queue,()->core);return;}
+            if(which==19){
                 new AlertDialog.Builder(this).setTitle("Créditos de la portada").setMessage(credits)
                     .setPositiveButton("Cerrar",null).show();
                 return;

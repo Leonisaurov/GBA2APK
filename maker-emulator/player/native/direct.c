@@ -3,6 +3,8 @@
 #include <mgba/internal/gba/cheats.h>
 #include <mgba/core/core.h>
 #include <mgba/core/serialize.h>
+#include <mgba/gba/interface.h>
+#include <mgba/internal/gba/gba.h>
 #include <mgba-util/crc32.h>
 #include <mgba-util/image.h>
 #include <mgba-util/vfs.h>
@@ -21,6 +23,8 @@ struct Direct {
     bool cheat_locked;
     unsigned char romSha1[20];
     mColor pixels[DIRECT_PIXELS];
+    struct GBALuminanceSource solar_source;
+    int solar_level;
     struct mAVStream pcm_stream;
     bool pcm_enabled;
     unsigned pcm_divisor, pcm_group;
@@ -28,6 +32,24 @@ struct Direct {
     size_t pcm_frames;
     int16_t pcm[DIRECT_PCM_FRAMES * DIRECT_PCM_CHANNELS];
 };
+/* GBA samples the photodiode when the guest resets the GPIO counter.
+ * Use the curve and inverted threshold from pinned mGBA's Qt frontend. */
+static uint8_t solar_read(struct GBALuminanceSource *source) {
+    const struct Direct *d=(const struct Direct *)((const char *)source -
+        offsetof(struct Direct,solar_source));
+    const int level=d->solar_level;
+    return (uint8_t)(0xFF-(0x16+(level?GBA_LUX_LEVELS[level-1]:0)));
+}
+int direct_solar_level(struct Direct *d) {
+    if(!d || d->core->platform(d->core)!=mPLATFORM_GBA)return -1;
+    const struct GBA *gba=(const struct GBA *)d->core->board;
+    return (gba->memory.hw.devices & HW_LIGHT_SENSOR)?d->solar_level:-1;
+}
+int direct_solar_set(struct Direct *d, int level) {
+    if(level<0 || level>10 || direct_solar_level(d)<0)return -1;
+    d->solar_level=level;
+    return level;
+}
 static struct Direct *pcm_owner(struct mAVStream *s) {
     return (struct Direct *)((char *)s - offsetof(struct Direct,pcm_stream));
 }
@@ -209,6 +231,10 @@ struct Direct *direct_open(const char *path, const char **error) {
     c->checksum(c,d->romSha1,mCHECKSUM_SHA1);
     (void)mCoreAutoloadSave(c);
     c->reset(c);
+    if(direct_solar_level(d)>=0) {
+        d->solar_source.readLuminance=solar_read;
+        c->setPeripheral(c,mPERIPH_GBA_LUMINANCE,&d->solar_source);
+    }
     *error=NULL;
     return d;
 }
