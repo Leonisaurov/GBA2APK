@@ -394,14 +394,17 @@ function analyze(rom,entry,blocks,{derivedWordLoads=false,sparseInventory=false}
             // skipping it preserve the same general-register state.
             next(fall,key,"sequential",registers);
         }else if(derivedWordLoads&&cond<15&&((op&0x0f700000)===0x05100000||
-                  ((op&0x0f700070)===0x07100000&&(op&15)!==15))){
-            // ARM pre-indexed word LDR, no writeback. Register offsets
-            // initially cover only LSL immediate (including no shift).
+                  ((op&0x0f700010)===0x07100000&&(op&15)!==15&&(op&0x00000fe0)!==0x60))){
+            // ARM pre-indexed word LDR, no writeback. Immediate shifts
+            // follow ARMv4T's offset shifter; RRX needs unknown live C.
             // R15 destination stays ARM and aligns down to a word.
             const rn=(op>>>16)&15,dst=(op>>>12)&15,base=rn===15?p+8:registers[rn],
                 index=op&0x02000000?registers[op&15]:op&4095,
-                magnitude=index===undefined?undefined:
-                    op&0x02000000?(index<<((op>>>7)&31))>>>0:index;
+                amount=(op>>>7)&31,mode=(op>>>5)&3,
+                magnitude=index===undefined||!(op&0x02000000)?index:
+                    (mode===0?index<<amount:mode===1?(amount?index>>>amount:0):
+                        mode===2?index>>(amount||31):
+                        (index>>>amount)|(index<<(32-amount)))>>>0;
             const address=base===undefined||magnitude===undefined?undefined:
                 (base+((op&0x00800000)?magnitude:-magnitude))>>>0,value=derivedWord(key,address);
             if(dst===15){

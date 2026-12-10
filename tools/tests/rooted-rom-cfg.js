@@ -505,9 +505,9 @@ function indexedTableFixture(offset,t,variant="known"){
         f.w(baseProducer,variant==="pc-base"?0xe1a00000:variant==="alias"?0xe3a0040a|(b<<12):
             0xe28f0000|(b<<12)|(base-baseProducer-8));
         f.w(index,0xe3a00000|(r<<12)|encodedIndex);
-        f.w(load,(cond<<28)|(variant==="post-index"?0x0610f000:0x0710f000)|(subtract?0:0x00800000)|(b<<16)|(shift<<7)|
+        f.w(load,(cond<<28)|(variant==="post-index"?0x0610f000:0x0710f000)|(subtract?0:0x00800000)|(b<<16)|((variant==="rrx"?0:shift)<<7)|
             (variant==="pc-index"?15:r)|(variant==="writeback"?0x00200000:0)|
-            (variant==="shift-register"?0x10:variant==="other-shift"?0x20:0)|
+            (variant==="shift-register"?0x10:variant==="rrx"?0x60:0)|
             (variant==="byte"?0x00400000:0));
         // Put a real unaligned base in Rn; a scaled index alone cannot do it.
         if(variant==="unaligned")f.w(baseProducer,0xe28f0000|(b<<12)|(base-baseProducer-8+1));
@@ -536,7 +536,7 @@ for(const [t,variant,reason] of [
     [false,"unaligned","unaligned-derived-word"],[false,"alias","noncanonical-derived-word"],
     [false,"byte","unsupported-rooted-transfer"],[false,"writeback","unsupported-rooted-transfer"],
     [false,"post-index","unsupported-rooted-transfer"],
-    [false,"shift-register","unsupported-rooted-transfer"],[false,"other-shift","unsupported-rooted-transfer"],
+    [false,"shift-register","unsupported-rooted-transfer"],[false,"rrx","unsupported-rooted-transfer"],
     [false,"pc-index","unsupported-rooted-transfer"],
     [true,"unknown-base","unknown-derived-word-base"],[true,"unknown-index","unknown-derived-word-base"],
     [true,"unaligned","unaligned-derived-word"],[true,"byte","unsupported-rooted-transfer"],
