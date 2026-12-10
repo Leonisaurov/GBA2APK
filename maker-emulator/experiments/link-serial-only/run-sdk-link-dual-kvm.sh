@@ -99,6 +99,12 @@ if [[ ${MAKER_LINK_DUAL_REVERSED_UNLINK:-} == 1 ]]; then
     echo 'INFO reversed host/guest AVD assignments; checking real menu disconnect after two rounds'
 fi
 max_seconds=570
+if [[ ${MAKER_LINK_DUAL_PRESENCE:-} == 1 ]]; then
+    [[ ${MAKER_LINK_DUAL_LIFECYCLE:-} == 0 && ${MAKER_LINK_DUAL_REVERSED_UNLINK:-} == 0 ]] || exit 64
+    more+=(--verify-presence)
+    max_seconds=750
+    echo 'INFO scoped Wi-Fi presence: consent, reject/accept, manual handoff and expiry'
+fi
 if [[ ${MAKER_LINK_DUAL_LIFECYCLE:-} == 1 ]]; then
     more+=(--verify-lifecycle)
     max_seconds=850

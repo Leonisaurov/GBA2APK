@@ -113,8 +113,18 @@ def consent_button(nodes,app,label):
     return find_node(nodes,app,label,actionable=True)
 
 
+def scoped_presence():
+    spec=importlib.util.spec_from_file_location("presence",Path(__file__).with_name("sdk-link-presence.py"))
+    module=importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+    return module
+
+
+presence=scoped_presence()
+
+
 def idle_link(nodes,app):
-    return (find_node(nodes,app,"Cable Link por red local") is not None and
+    return presence.idle(nodes,app) or (find_node(nodes,app,"Cable Link por red local") is not None and
             find_node(nodes,app,"Crear invitación",actionable=True) is not None and
             find_node(nodes,app,"Pegar invitación",actionable=True) is not None and
             find_node(nodes,app,"Desconectar") is None)

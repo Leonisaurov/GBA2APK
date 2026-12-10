@@ -1,0 +1,75 @@
+package com.gitsnup.mgbaandroid;
+
+import java.util.ArrayList;
+import java.util.LinkedHashMap;
+import java.util.List;
+import java.util.function.LongSupplier;
+
+/** UI-thread-only state for Cable Link's opt-in Wi-Fi presence. No socket authority. */
+final class LanPresence {
+    enum Mode { OFF, SEARCH, AVAILABLE }
+    interface Port {
+        void start(Mode mode, long epoch);
+        void stop(long epoch);
+    }
+    static final long WINDOW_MS = 60_000;
+    static final long PEER_MS = 15_000;
+    private static final int LIMIT = 24;
+    private final Port port;
+    private final LongSupplier clock;
+    private final LinkedHashMap<String, Row> rows = new LinkedHashMap<>();
+    private Mode mode = Mode.OFF;
+    private long epoch, deadline;
+    static final class Row {
+        final String id, alias;
+        private final long deadline;
+        Row(String id, String alias, long deadline) {
+            this.id=id; this.alias=alias; this.deadline=deadline;
+        }
+    }
+    LanPresence(Port port, LongSupplier monotonicMillis) { this.port=port; clock=monotonicMillis; }
+    boolean consent(Mode next, boolean permitted, boolean foreground, boolean localWifi) {
+        stop();
+        if (next==null || next==Mode.OFF || !permitted || !foreground || !localWifi) return false;
+        mode=next;
+        deadline=clock.getAsLong()+WINDOW_MS;
+        long generation=++epoch;
+        try { port.start(next,generation); }
+        catch (RuntimeException e) { stop(); return false; }
+        return mode==next && generation==epoch;
+    }
+    void stop() {
+        Mode before=mode;
+        long old=epoch++;
+        mode=Mode.OFF;
+        rows.clear();
+        if (before!=Mode.OFF) port.stop(old);
+    }
+    void tick() {
+        long now=clock.getAsLong();
+        if (mode!=Mode.OFF && now>=deadline) stop();
+        rows.values().removeIf(r->now>=r.deadline);
+    }
+    void heard(long callbackEpoch,String id,String alias) {
+        add(callbackEpoch,id,alias,false);
+    }
+    void heardUntilLost(long callbackEpoch,String id,String alias) {
+        add(callbackEpoch,id,alias,true);
+    }
+    private void add(long callbackEpoch,String id,String alias,boolean untilLost) {
+        tick();
+        if (mode!=Mode.SEARCH || epoch!=callbackEpoch || !validId(id) || !validAlias(alias)) return;
+        if (!rows.containsKey(id) && rows.size()>=LIMIT) return;
+        rows.put(id,new Row(id,alias,untilLost?deadline:clock.getAsLong()+PEER_MS));
+    }
+    void lost(long callbackEpoch,String id) {
+        if (mode==Mode.SEARCH && epoch==callbackEpoch) rows.remove(id);
+    }
+    List<Row> visible() { tick(); return new ArrayList<>(rows.values()); }
+    Row select(String id) { tick(); return rows.get(id); }
+    private static boolean validId(String s) { return s!=null && s.length()==32 && s.matches("[a-f0-9]+"); }
+    private static boolean validAlias(String s) {
+        return s!=null && s.length()<=24 && s.matches("[\\p{L}\\p{N}][\\p{L}\\p{N} _-]*") &&
+            s.getBytes(java.nio.charset.StandardCharsets.UTF_8).length<=48;
+    }
+}

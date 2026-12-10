@@ -84,7 +84,11 @@ def invite_from(nodes,app,host_ip):
 
 def click(device,app,label,seconds=24):
     def button():
-        return lab.find_node(device.dump(),app,label,actionable=True)
+        nodes=device.dump()
+        if lab.presence.idle(nodes,app) and label in lab.presence.OPTIONS:
+            if active_focus(device,app) not in ("game","app-window"):return None
+            return lab.presence.list_item(nodes,app,label)
+        return lab.find_node(nodes,app,label,actionable=True)
     try:
         node=lab.wait(f"required foreground button unavailable: {label}",button,seconds)
     except lab.Fail as exc:
@@ -532,6 +536,7 @@ def exact_idle_link(nodes,app):
         return sum(n.get("package")==app and n.get("text")==label and
                    (not actionable or (n.get("enabled")=="true" and n.get("clickable")=="true"))
                    for n in nodes)==1
+    if ui_owner(nodes,app)=="player" and lab.presence.idle(nodes,app):return True
     return (ui_owner(nodes,app)=="player" and
             matches("Cable Link por red local") and
             all(matches(label,True) for label in ("Crear invitación","Pegar invitación","Desactivar Link")) and
@@ -747,9 +752,7 @@ def verify_disconnect(pool,devices,apps):
         device.tap(*lab.center(open_android_link_menu(device,app,role)))
         def idle():
             snap=device.dump()
-            return True if (lab.find_node(snap,app,"Crear invitación",actionable=True) is not None and
-                            lab.find_node(snap,app,"Pegar invitación",actionable=True) is not None and
-                            lab.find_node(snap,app,"Desconectar") is None) else None
+            return True if exact_idle_link(snap,app) else None
         lab.wait(f"role {role} did not return to the unpaired invitation menu",idle,25)
     lab.step("PASS dual_unlink: real guest disconnect; host resumed solo and both can start fresh invitations")
 
@@ -798,6 +801,9 @@ def run(args):
                                lambda d:external_frame(d,devices.index(d),apps[devices.index(d)],"blue"))
                 for role,(d,app) in enumerate(zip(devices,apps)):
                     verify_opt_in(d,app,role)
+                if args.verify_presence:
+                    lab.presence.run(sys.modules[__name__],devices,apps)
+                    return
                 if args.verify_lifecycle:
                     prepare_lifecycle(devices,apps,ips,components)
                 else:
@@ -853,6 +859,7 @@ if __name__=="__main__":
         p.add_argument("--"+name,required=True,type=Path)
     p.add_argument("--verify-disconnect",action="store_true")
     p.add_argument("--verify-lifecycle",action="store_true")
+    p.add_argument("--verify-presence",action="store_true")
     try:
         run(p.parse_args())
     except (lab.Fail,OSError,ValueError,zipfile.BadZipFile,subprocess.TimeoutExpired) as exc:

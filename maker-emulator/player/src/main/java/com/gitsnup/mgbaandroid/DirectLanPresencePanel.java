@@ -1,0 +1,302 @@
+package com.gitsnup.mgbaandroid;
+
+import android.app.Activity;
+import android.app.AlertDialog;
+import android.content.Context;
+import android.net.Network;
+import android.net.nsd.NsdManager;
+import android.net.nsd.NsdServiceInfo;
+import android.net.wifi.WifiManager;
+import android.os.Build;
+import android.os.Handler;
+import android.os.Looper;
+import android.os.SystemClock;
+import android.widget.ArrayAdapter;
+import android.widget.Toast;
+import java.security.SecureRandom;
+import java.net.Inet4Address;
+import java.net.InetAddress;
+import java.util.concurrent.CountDownLatch;
+import java.util.concurrent.TimeUnit;
+import java.util.concurrent.atomic.AtomicBoolean;
+import java.util.function.Predicate;
+import java.util.List;
+import java.util.function.BooleanSupplier;
+
+/** Foreground-only discovery. It never opens any transport, resolves, or creates an invitation. */
+final class DirectLanPresencePanel {
+    private static final String TYPE="_gba2apk-r._tcp.";
+    private static final int SCOPE_API=33;
+    private final Activity activity;
+    private final Network network;
+    private final InetAddress address;
+    private final Predicate<InetAddress> subnet;
+    private final Runnable createInvite;
+    private DirectLanTls.AttemptSocket outgoing;
+    private int attempt;
+    private boolean browsing;
+    private final BooleanSupplier stillLocal;
+    private final Runnable manualInvite;
+    private final Handler handler=new Handler(Looper.getMainLooper());
+    private final NsdManager nsd;
+    private final LanPresence presence;
+    private AlertDialog dialog;
+    private Lease lease;
+    private long until;
+    private final Runnable refresh=this::refresh;
+
+    DirectLanPresencePanel(Activity activity,Network network,InetAddress address,Predicate<InetAddress> subnet,
+                           BooleanSupplier stillLocal,Runnable manualInvite,Runnable createInvite){
+        this.activity=activity;this.network=network;this.address=address;this.subnet=subnet;
+        this.stillLocal=stillLocal;this.manualInvite=manualInvite;this.createInvite=createInvite;
+        nsd=(NsdManager)activity.getSystemService(Context.NSD_SERVICE);
+        presence=new LanPresence(new LanPresence.Port(){
+            @Override public void start(LanPresence.Mode mode,long epoch){
+                Lease next=new Lease(epoch);lease=next;
+                next.start(mode);
+            }
+            @Override public void stop(long ignored){
+                Lease old=lease;lease=null;if(old!=null)old.stop();
+            }
+        },SystemClock::elapsedRealtime);
+    }
+    static boolean supported(){return Build.VERSION.SDK_INT>=SCOPE_API;}
+
+    void show(boolean available){
+        if(!supported()||nsd==null||!stillLocal.getAsBoolean()){failed();return;}
+        if(available){
+            // Use a short per-session random label; never use Android device name, ROM or account.
+            String hex=randomId();
+            String alias="Jugador "+hex.substring(0,6);
+            AlertDialog ask=new AlertDialog.Builder(activity).setTitle("¿Mostrarte en esta red?")
+                .setMessage("En esta red aparecerás como "+alias+" por un minuto. No se enviará ninguna invitación.")
+                .setNegativeButton("Cancelar",null)
+                .setPositiveButton("Disponible",(d,w)->start(true,hex,alias)).create();
+            mount(ask);return;
+        }
+        start(false,null,null);
+    }
+    private void mount(AlertDialog next){
+        AlertDialog old=dialog;dialog=next;if(old!=null)old.dismiss();
+        next.setOnDismissListener(d->{if(dialog==next)stop();});
+        next.show();
+    }
+    private void start(boolean available,String id,String alias){
+        if(!stillLocal.getAsBoolean()){failed();return;}
+        AlertDialog.Builder builder=new AlertDialog.Builder(activity)
+            .setTitle(available?alias:"Personas disponibles")
+            .setNegativeButton("Cerrar",null);
+        if(available){
+            builder.setMessage("Visible en esta red por un minuto. Nadie se conecta desde esta pantalla.");
+        }else{
+            ArrayAdapter<String> adapter=new ArrayAdapter<>(activity,android.R.layout.simple_list_item_1);
+            adapter.add("Buscando…");
+            builder.setAdapter(adapter,null);
+        }
+        AlertDialog next=builder.create();
+        browsing=!available;
+        mount(next);
+        if(!presence.consent(available?LanPresence.Mode.AVAILABLE:LanPresence.Mode.SEARCH,true,true,true)){
+            failed();return;
+        }
+        Lease active=lease;
+        try{
+            active.listen(available,id,alias);
+        }catch(RuntimeException e){failed();return;}
+        until=SystemClock.elapsedRealtime()+LanPresence.WINDOW_MS;
+        if(!available)next.getListView().setOnItemClickListener((p,v,i,k)->{
+            Lease listLease=active;if(lease!=listLease)return;
+            List<LanPresence.Row> rows=presence.visible();
+            if(i<0||i>=listLease.displayed.size())return;
+            String selected=listLease.displayed.get(i);
+            for(LanPresence.Row row:rows)if(row.id.equals(selected)){
+                // Opening this prompt ends discovery; names are not verified identity.
+                browsing=false;
+                AlertDialog info=new AlertDialog.Builder(activity).setTitle(row.alias)
+                    .setMessage("Nombre sin verificar. Enviar una solicitud no conecta el juego.")
+                    .setNegativeButton("Cancelar",null)
+                    .setNeutralButton("Pegar invitación",(q,w)->manualInvite.run())
+                    .setPositiveButton("Enviar solicitud",(q,w)->{}).create();
+                mount(info);
+                // Keep the owning dialog alive until send() replaces it, rather than
+                // allowing Android's default button behavior to cancel the operation.
+                info.getButton(AlertDialog.BUTTON_POSITIVE).setOnClickListener(vv->send(listLease,row.id));
+                return;
+            }
+        });
+        handler.post(refresh);
+    }
+    private void redraw(List<LanPresence.Row> rows){
+        if(!browsing||dialog==null||lease==null||lease.discovery==null)return;
+        @SuppressWarnings("unchecked") ArrayAdapter<String> adapter=(ArrayAdapter<String>)dialog.getListView().getAdapter();
+        lease.displayed.clear();adapter.setNotifyOnChange(false);adapter.clear();
+        if(rows.isEmpty())adapter.add("Buscando…");
+        for(LanPresence.Row row:rows){lease.displayed.add(row.id);adapter.add(row.alias);}
+        adapter.notifyDataSetChanged();
+    }
+    private void send(Lease current,String id){
+        EndPoint endpoint=current.services.get(id);
+        LanPresence.Row row=presence.select(id);
+        if(!stillLocal.getAsBoolean()||lease!=current||endpoint==null||row==null){failed();return;}
+        int ticket=++attempt;
+        mount(new AlertDialog.Builder(activity).setTitle("Solicitud de Link")
+            .setMessage("Buscando a "+row.alias+" en la red local…").setNegativeButton("Cancelar",null).create());
+        try{
+            nsd.resolveService(endpoint.service,handler::post,new NsdManager.ResolveListener(){
+                @Override public void onResolveFailed(NsdServiceInfo s,int error){if(ticket==attempt)failed();}
+                @Override public void onServiceResolved(NsdServiceInfo s){
+                    if(ticket!=attempt)return;
+                    if(!stillLocal.getAsBoolean()||!network.equals(s.getNetwork())||
+                        !endpoint.service.getServiceName().equals(s.getServiceName())||
+                        !TYPE.equalsIgnoreCase(s.getServiceType())){failed();return;}
+                    InetAddress target=s.getHost();
+                    if(Build.VERSION.SDK_INT>=34){
+                        target=null;
+                        for(InetAddress ip:s.getHostAddresses())if(ip instanceof Inet4Address&&subnet.test(ip)){target=ip;break;}
+                    }
+                    if(!(target instanceof Inet4Address)||!target.isSiteLocalAddress()||target.equals(address)||!subnet.test(target)){failed();return;}
+                    query(ticket,target,s.getPort(),id);
+                }
+            });
+            handler.postDelayed(()->{if(ticket==attempt&&outgoing==null)failed();},4000);
+        }catch(RuntimeException failure){failed();}
+    }
+    private void query(int ticket,InetAddress target,int port,String id){
+        DirectLanTls.AttemptSocket open=new DirectLanTls.AttemptSocket();outgoing=open;
+        Thread worker=new Thread(()->{
+            try{
+                int result=DirectLanRequest.send(target,port,id,network.getSocketFactory(),subnet,open);
+                handler.post(()->{
+                    if(ticket!=attempt||!stillLocal.getAsBoolean())return;
+                    outgoing=null;attempt++;
+                    presence.stop();
+                    if(result!=DirectLanRequest.ACCEPT){
+                        stop();Toast.makeText(activity,result==DirectLanRequest.BUSY?"Esa persona no está disponible.":"Solicitud no aceptada.",Toast.LENGTH_LONG).show();return;
+                    }
+                    mount(new AlertDialog.Builder(activity).setTitle("Solicitud aceptada")
+                        .setMessage("Pídele su invitación por un canal conocido para verificar con quién te enlazas.")
+                        .setNegativeButton("Cerrar",null).setPositiveButton("Pegar invitación",(d,w)->manualInvite.run()).create());
+                });
+            }catch(java.io.IOException|RuntimeException failure){handler.post(()->{if(ticket==attempt)failed();});}
+        },"LinkKnockSend");
+        worker.setDaemon(true);worker.start();
+    }
+    private boolean receive(Lease receiver) throws InterruptedException {
+        CountDownLatch answer=new CountDownLatch(1);
+        AtomicBoolean allow=new AtomicBoolean();
+        handler.post(()->{
+            if(!receiver.live()||!stillLocal.getAsBoolean()||answer.getCount()==0){answer.countDown();return;}
+            AlertDialog ask=new AlertDialog.Builder(activity).setTitle("¿Aceptar solicitud de Link?")
+                .setMessage("Un dispositivo cercano quiere enlazarse. Aceptar no abre el juego ni comparte una invitación.")
+                .setNegativeButton("Rechazar",(d,w)->completeAnswer(answer,askHolder(receiver),false,allow))
+                .setPositiveButton("Aceptar",(d,w)->completeAnswer(answer,askHolder(receiver),true,allow))
+                .setOnCancelListener(d->answer.countDown()).create();
+            AlertDialog old=dialog;dialog=ask;if(old!=null)old.dismiss();
+            receiver.requestDialog=ask;
+            ask.setOnDismissListener(d->answer.countDown());
+            ask.show();
+        });
+        try{return answer.await(18000,TimeUnit.MILLISECONDS)&&allow.get();}
+        finally{answer.countDown();}
+    }
+    private static AlertDialog askHolder(Lease receiver){return receiver.requestDialog;}
+    private void completeAnswer(CountDownLatch answer,AlertDialog ask,boolean accept,AtomicBoolean allow){
+        if(answer.getCount()!=0&&dialog==ask&&stillLocal.getAsBoolean())allow.set(accept);
+        answer.countDown();
+    }
+    private void completed(Lease receiver,boolean accepted){
+        if(!receiver.live()||!stillLocal.getAsBoolean())return;
+        if(!accepted){stop();return;}
+        presence.stop();
+        mount(new AlertDialog.Builder(activity).setTitle("Solicitud aceptada")
+            .setMessage("Crea una invitación y compártela por un canal conocido para establecer el Link seguro.")
+            .setNegativeButton("Cerrar",null).setPositiveButton("Crear invitación",(d,w)->createInvite.run()).create());
+    }
+    private void refresh(){
+        if(lease==null)return;
+        if(!stillLocal.getAsBoolean()||SystemClock.elapsedRealtime()>=until){stop();return;}
+        handler.postDelayed(refresh,500);
+    }
+    private void failed(){
+        stop();Toast.makeText(activity,"No se pudo usar la búsqueda local. Puedes usar una invitación manual.",Toast.LENGTH_LONG).show();
+    }
+    void stop(){
+        handler.removeCallbacks(refresh);attempt++;browsing=false;presence.stop();
+        DirectLanTls.AttemptSocket socket=outgoing;outgoing=null;if(socket!=null)socket.stop();
+        AlertDialog old=dialog;dialog=null;if(old!=null)old.dismiss();
+    }
+    private static String randomId(){
+        char[] out=new char[32];byte[] bytes=new byte[16];new SecureRandom().nextBytes(bytes);
+        for(int i=0;i<bytes.length;i++){out[2*i]=Character.forDigit((bytes[i]>>>4)&15,16);out[2*i+1]=Character.forDigit(bytes[i]&15,16);}
+        return new String(out);
+    }
+    private static final class EndPoint { final NsdServiceInfo service; EndPoint(NsdServiceInfo s){service=s;} }
+    private final class Lease{
+        final long epoch;
+        final java.util.ArrayList<String> displayed=new java.util.ArrayList<>();
+        final java.util.Map<String,EndPoint> services=new java.util.HashMap<>();
+        NsdManager.DiscoveryListener discovery;
+        volatile DirectLanRequest.Host host;
+        AlertDialog requestDialog;
+        NsdManager.RegistrationListener registration;
+        WifiManager.MulticastLock lock;
+        boolean registered,discovering;
+        Lease(long epoch){this.epoch=epoch;}
+        boolean live(){return lease==this;}
+        void start(LanPresence.Mode mode){
+            WifiManager wifi=(WifiManager)activity.getApplicationContext().getSystemService(Context.WIFI_SERVICE);
+            if(wifi==null)throw new IllegalStateException();
+            lock=wifi.createMulticastLock("MakerLanPresence");lock.setReferenceCounted(false);lock.acquire();
+        }
+        void listen(boolean advertise,String id,String alias){
+            if(advertise){
+                try{
+                    host=new DirectLanRequest.Host(address,id,subnet,()->receive(this),ok->handler.post(()->completed(this,ok)));
+                }catch(java.io.IOException e){throw new IllegalStateException(e);}
+                NsdServiceInfo info=new NsdServiceInfo();info.setNetwork(network);
+                info.setServiceType(TYPE); info.setServiceName("p1-"+id+"-"+alias);info.setPort(host.port());
+                registration=new NsdManager.RegistrationListener(){
+                    @Override public void onServiceRegistered(NsdServiceInfo s){handler.post(()->{registered=true;if(!live())stopRegistration();});}
+                    @Override public void onRegistrationFailed(NsdServiceInfo s,int error){handler.post(()->{if(live())failed();});}
+                    @Override public void onServiceUnregistered(NsdServiceInfo s){}
+                    @Override public void onUnregistrationFailed(NsdServiceInfo s,int error){handler.post(()->retryRegistration());}
+                };
+                nsd.registerService(info,NsdManager.PROTOCOL_DNS_SD,handler::post,registration);
+            }else{
+                discovery=new NsdManager.DiscoveryListener(){
+                    @Override public void onDiscoveryStarted(String type){discovering=true;if(!live())stopDiscovery();}
+                    @Override public void onStartDiscoveryFailed(String type,int error){if(live())failed();}
+                    @Override public void onStopDiscoveryFailed(String type,int error){retryDiscovery();}
+                    @Override public void onDiscoveryStopped(String type){}
+                    @Override public void onServiceFound(NsdServiceInfo s){
+                        if(!live()||!network.equals(s.getNetwork()))return;
+                        String name=s.getServiceName();
+                        if(name==null||name.length()<38||!name.startsWith("p1-")||name.charAt(35)!='-')return;
+                        String id=name.substring(3,35);
+                        presence.heardUntilLost(epoch,id,name.substring(36));
+                        if(presence.select(id)!=null)services.put(id,new EndPoint(s));
+                        redraw(presence.visible());
+                    }
+                    @Override public void onServiceLost(NsdServiceInfo s){
+                        if(!live()||!network.equals(s.getNetwork()))return;
+                        String name=s.getServiceName();
+                        if(name==null||name.length()<38||!name.startsWith("p1-")||name.charAt(35)!='-')return;
+                        String id=name.substring(3,35);
+                        services.remove(id);presence.lost(epoch,id);redraw(presence.visible());
+                    }
+                };
+                nsd.discoverServices(TYPE,NsdManager.PROTOCOL_DNS_SD,network,handler::post,discovery);
+            }
+        }
+        int regRetries,discoveryRetries;
+        void retryRegistration(){if(regRetries++<2){registered=true;stopRegistration();}}
+        void retryDiscovery(){if(discoveryRetries++<2){discovering=true;stopDiscovery();}}
+        void stopRegistration(){if(registered){registered=false;try{nsd.unregisterService(registration);}catch(RuntimeException ignored){}}}
+        void stopDiscovery(){if(discovering){discovering=false;try{nsd.stopServiceDiscovery(discovery);}catch(RuntimeException ignored){}}}
+        void stop(){
+            stopDiscovery();stopRegistration();services.clear();
+            DirectLanRequest.Host active=host;host=null;if(active!=null)active.close();
+            if(lock!=null&&lock.isHeld())lock.release();
+        }
+    }
+}

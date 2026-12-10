@@ -331,6 +331,30 @@ class Dual(unittest.TestCase):
                     self.assertEqual(d.actions,[])
                     controls.assert_not_called()
 
+    def test_presence_list_requires_actual_list_parent_and_exact_owners(self):
+        presence=dual.lab.presence
+        app="app.gbamaker.game.gf0123456789abcde"
+        def make(label="",cls="android.widget.Button",package=app,click="true"):
+            return ET.Element("node",{"package":package,"text":label,"class":cls,
+                                      "clickable":click,"enabled":"true","bounds":"[40,40][140,95]"})
+        menu=make(cls="android.widget.ListView",click="false")
+        rows=[make(label,"android.widget.TextView",click="false") for label in presence.OPTIONS]
+        menu.extend(rows)
+        real=[make(presence.TITLE),make("Volver"),make("Desactivar Link"),menu,*rows]
+        self.assertTrue(dual.exact_idle_link(real,app))
+        self.assertIs(presence.list_item(real,app,"Buscar personas"),rows[0])
+        # A visually similar label outside the ListView cannot authorize a tap.
+        self.assertIsNone(presence.list_item(rows,app,"Buscar personas"))
+        self.assertFalse(presence.idle([*real[:3],*rows],app))
+        self.assertFalse(dual.exact_idle_link(real+[make("Chromium",package="unknown.app")],app))
+        foreign=make(cls="android.widget.ListView",package="other.app",click="false")
+        foreign.extend(rows)
+        self.assertIsNone(presence.list_item([foreign,*rows],app,"Buscar personas"))
+        copy=make("Buscar personas","android.widget.TextView",click="false")
+        menu.append(copy)
+        self.assertIsNone(presence.list_item(real+[copy],app,"Buscar personas"))
+        self.assertFalse(dual.exact_idle_link(real+[copy],app))
+
     def test_task_refocus_requires_existing_exact_player_and_known_different_top(self):
         app="app.gbamaker.game.g1234567890abcdef"
         actual=(f"  * Hist #0: ActivityRecord{{11 u0 {app}/.DirectActivity t9}}\n").encode()
