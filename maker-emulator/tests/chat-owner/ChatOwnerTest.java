@@ -8,19 +8,20 @@ import java.util.Arrays;
 final class ChatOwnerTest {
     static void ok(boolean b){if(!b)throw new AssertionError();}
     static final class Native implements DirectCoopOwner.Core {
-        boolean exact; long heartbeat,epoch; int menu,ticket,reply,action,n,commit,map=7,acks,reads,publishes;
+        boolean exact,frozen; long heartbeat,epoch; int menu,ticket,reply,action,n,commit,map=7,x=3,stage,acks,reads,publishes;
         byte[] next;
         Native(boolean exact){this.exact=exact;}
         public boolean exactChatProfile(){return exact;}
+        public int keyboardStage(){return stage;}
         public byte[] confirmedText(){reads++;return next==null?null:next.clone();}
         public boolean ackText(long e,long t){ok(e==epoch&&t>0);acks++;return true;}
         public boolean arm(){return true;}
-        public long[] menuPoll(){return new long[]{++heartbeat,0,reply,action};}
+        public long[] menuPoll(){return new long[]{frozen?heartbeat:++heartbeat,0,reply,action};}
         public int nextTicket(){return ++n;}
         public boolean menuWrite(int k,int t,int f){menu=k;ticket=t;return true;}
         public byte[] localName(int t,int d){return new byte[]{65,0,0,0,0,0,0,0,0};}
         public boolean profile(int t,int c,byte[] name,int look){return true;}
-        public long[] sample(){return new long[]{heartbeat,epoch,commit,epoch==0?1:9,map,3,4,1};}
+        public long[] sample(){return new long[]{heartbeat,epoch,commit,epoch==0?1:stage==5?8:9,map,x,4,1};}
         public boolean publish(long e,long sender,int c,int seq,int map,int x,int y,int flags){epoch=e;commit=c;publishes++;return true;}
         public void disarm(boolean clear){}
         void choose(int k,int value){ok(menu==k);reply=ticket;action=value;}
@@ -28,11 +29,13 @@ final class ChatOwnerTest {
             .putInt((int)epoch).putInt(ticket).put(new byte[]{72,101,108,108,111}).array();}
     }
     static final class Wire implements DirectCoopOwner.Link {
-        final boolean host,cap; boolean closed,failNext; Wire peer; byte[] last; int sent;
+        final boolean host,cap; boolean closed,failNext,busy; long generation; Wire peer; byte[] last,lastBusy; int sent,positions,busyCount;
         ArrayDeque<byte[]> incoming=new ArrayDeque<>();
         Wire(boolean h,boolean c){host=h;cap=c;}
         public boolean host(){return host;}
         public boolean chatCapable(){return cap;}
+        public boolean busyCapable(){return busy;}
+        public long busyEpoch(){return generation;}
         public boolean closed(){return closed;}
         public byte[] poll(){return incoming.poll();}
         public void close(){closed=true;}
@@ -41,6 +44,8 @@ final class ChatOwnerTest {
                 if(failNext)throw new IOException("synthetic queue refused");
                 sent++;last=p.clone();
             }
+            if(p[0]==3)positions++;
+            if(p[0]==0x48){busyCount++;lastBusy=p.clone();}
             peer.incoming.add(p.clone());
         }
     }
@@ -52,7 +57,8 @@ final class ChatOwnerTest {
             A=new DirectCoopOwner(a,x,s->{});B=new DirectCoopOwner(b,y,s->{});
             ok(A.bind()&&B.bind());
         }
-        void ticks(int n){while(n-->0){A.pulse(++now);B.pulse(now);}}
+        void ticks(int n){ticks(n,1);}
+        void ticks(int n,int ms){while(n-->0){now+=ms;A.pulse(now);B.pulse(now);}}
         void grant(){ticks(3);a.choose(2,4);ticks(3);b.choose(1,1);ticks(36);}
     }
     public static void main(String[] args){
@@ -78,6 +84,7 @@ final class ChatOwnerTest {
             no.y.incoming.add(attack);no.ticks(5);
             ok(no.x.sent==0&&no.a.reads==0&&no.B.pollChatNotice()==null);
         }
+        KeyboardOwnerTest.check();
         System.out.println("PASS owner chat grant/exact ABI/route/outbox/ACK/replay/load contrast");
     }
 }

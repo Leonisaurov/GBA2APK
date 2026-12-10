@@ -9,6 +9,8 @@ import java.security.SecureRandom;
 final class DirectCoopOwner {
     interface Core {
         default boolean exactChatProfile(){return false;}
+        /** Native stage read from the signed bound guest; -1 means unavailable. */
+        default int keyboardStage(){return -1;}
         default byte[] confirmedText(){return null;}
         default boolean ackText(long epoch,long ticket){return false;}
         boolean arm();
@@ -23,6 +25,9 @@ final class DirectCoopOwner {
     }
     interface Link extends DirectCoopConsent.Send {
         default boolean chatCapable(){return false;}
+        /** Distinct mutually negotiated keyboard-lease wire version, never implied by legacy chat. */
+        default boolean busyCapable(){return false;}
+        default long busyEpoch(){return 0;}
         boolean host();
         boolean closed();
         byte[] poll();
@@ -36,11 +41,46 @@ final class DirectCoopOwner {
     private final DirectCoopConsent protocol;
     private final long epoch,sender;
     private final DirectCoopChat chat=new DirectCoopChat();
+    private final DirectCoopKeyboardLease keyboard=new DirectCoopKeyboardLease();
+    private long adjacentAt=-1,adjacentPeer;
+    private int adjacentMap=-1;
+    private void keyboardScenes(){
+        DirectCoopConsent.Scene peer=protocol.scene();
+        keyboard.scenes(sequence,peer==null?0:peer.seq);
+    }
+    private boolean recentKeyboardContact(long now,DirectCoopConsent.Scene peer){
+        return peer!=null&&adjacentAt>=0&&now-adjacentAt<250&&
+                now-lastRemoteAt<250&&adjacentMap==peer.map&&adjacentPeer==peer.seq;
+    }
+    private void observeKeyboard(long now,boolean fresh)throws IOException{
+        if(!link.busyCapable()||!link.chatCapable()||!core.exactChatProfile()||!protocol.allowed()||!profiled)return;
+        int stage=core.keyboardStage();
+        if(stage<0){if(keyboard.localPaused())throw new IOException("lost exact keyboard evidence");return;}
+        long[] row=core.sample();
+        boolean field=row!=null&&row.length==8&&row[1]==epoch&&(row[3]&9)==9;
+        DirectCoopConsent.Scene peer=protocol.scene();
+        boolean freshPeer=peer!=null&&now-lastRemoteAt<250;
+        boolean contact=field&&freshPeer&&row[4]==peer.map
+            &&Math.abs(row[5]-peer.x)+Math.abs(row[6]-peer.y)==1;
+        if(stage==4){
+            // The native Hablar stage attests the input/facing. Its field
+            // scene may already be hidden: use only recent preceding contact.
+            boolean preceding=recentKeyboardContact(now,peer);
+            if(fresh&&contact){adjacentAt=now;adjacentMap=peer.map;adjacentPeer=peer.seq;}
+            keyboard.localStage(stage,fresh&&(contact||preceding),false,link);
+        }else{
+            keyboard.localStage(stage,false,fresh&&field,link);
+            if(fresh&&!keyboard.blocksVisualOrText()&&contact){
+                adjacentAt=now;adjacentMap=peer.map;adjacentPeer=peer.seq;
+            }
+            else if(stage!=5&&(!contact||!freshPeer)){adjacentAt=-1;adjacentMap=-1;}
+        }
+    }
     private long claimedText,lastNow;
     private int chatPublishedMap=-1;
     private boolean chatAllowed(){
         return !retired&&!link.closed()&&core.exactChatProfile()&&link.chatCapable()&&
-                protocol.allowed()&&profiled&&lastNow-lastRemoteAt<2500;
+                protocol.allowed()&&profiled&&!keyboard.blocksVisualOrText()&&lastNow-lastRemoteAt<2500;
     }
     private void chatContext(long[] sample){
         DirectCoopConsent.Scene other=protocol.scene();
@@ -149,10 +189,15 @@ final class DirectCoopOwner {
         boolean fresh=m[0]>0&&m[0]>prevHeartbeat;
         if(fresh){prevHeartbeat=m[0];heartbeatSeenAt=clock;freshCount++;}
         if(link.closed()){retire(fresh);return;}
-        if(clock-heartbeatSeenAt>=120){retire(false);return;}
+        boolean wasPaused=keyboard.paused(),wasLocalPaused=keyboard.localPaused();
         lastNow=now;
         int before=protocol.status();
         protocol.tick(now);
+        keyboard.configure(link.busyCapable()&&link.chatCapable()&&core.exactChatProfile()&&profiled&&protocol.allowed(),
+                protocol.grant(),link.busyEpoch(),now);
+        keyboardScenes();
+        if(keyboard.failed()){retire(false);return;}
+        observeKeyboard(now,fresh);
         for(int i=0;i<4;i++){
             byte[] data=link.poll();
             if(data==null)break;
@@ -162,13 +207,27 @@ final class DirectCoopOwner {
                     chatContext(core.sample());
                     chat.receive(data);
                 }
-            }else protocol.receive(data,now);
+            }else if(data.length>0&&Byte.toUnsignedInt(data[0])==DirectCoopKeyboardLease.LEAD){
+                keyboard.receive(data,recentKeyboardContact(now,protocol.scene()));
+            }else if(data.length==0||data[0]!=3||!keyboard.paused()){
+                protocol.receive(data,now);
+                // A resumed scene and following chat can arrive in the same
+                // pump; advance the field barrier before handling that chat.
+                keyboardScenes();
+            }
         }
         if(before!=protocol.status()&&protocol.status()==DirectCoopConsent.IDLE){
             menuKind=0;decisionTicket=decision=0;
             notice.event("La invitación de partida se cerró.");
         }
         if(profiled&&!protocol.allowed()){retire(fresh);return;}
+        if(keyboard.blocksVisualOrText())chatContext(null);
+        if(wasPaused&&!keyboard.paused()){
+            lastRemoteAt=now;lastWrite=clock;
+        }
+        if(wasLocalPaused&&!keyboard.localPaused())heartbeatSeenAt=clock;
+        if(clock-heartbeatSeenAt>=120&&!keyboard.localPaused()){retire(false);return;}
+        if(keyboard.paused())return; // No ordinary position traffic or text while typing.
         if(!fresh||freshCount<2)return;
         if(menuWrittenKind!=0&&m[2]==menuWrittenTicket&&m[3]!=0){
             int was=menuWrittenKind, action=(int)m[3], used=menuWrittenTicket;
@@ -219,8 +278,9 @@ final class DirectCoopOwner {
             link.send(protocol.publish(new DirectCoopConsent.Scene(++sequence,(int)s[4],(int)s[5],(int)s[6],((int)s[3]>>>1)&3)));
             chatPublishedMap=(int)s[4];
         }
+        keyboardScenes();
         emitConfirmedChat(s);
-        if(clock-lastWrite<6||!active||remote==null)return;
+        if(keyboard.blocksVisualOrText()||clock-lastWrite<6||!active||remote==null)return;
         if(commit==0){
             if(s[7]!=1||s[1]!=0||s[2]!=0||(s[3]&8)!=0)throw new IOException("not idle");
             if(link.closed()||!core.publish(epoch,sender,1,0,1,0,0,0))throw new IOException("HELLO declined");
@@ -239,6 +299,7 @@ final class DirectCoopOwner {
     void retire(boolean clear){
         checkOwner();
         if(retired)return;retired=true;withdrawableTicket=0;
+        keyboard.close();
         chat.close();
         try{core.disarm(clear);}finally{link.close();}
     }

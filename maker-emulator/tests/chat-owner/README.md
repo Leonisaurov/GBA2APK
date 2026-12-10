@@ -15,3 +15,15 @@ network frame can apply a checkpoint or write to native state.
 The base adapter defaults deny until signed ABI7 and native outbox
 methods are integrated. This check does not run native, a ROM, TLS or
 Android and cannot certify any one of them.
+
+## Stock game keyboard lease
+
+The JVM owner fixture advances both peers through an accepted grant, supplies
+exact-signature stage observations and adjacent authenticated field scenes,
+then holds one mock guest's stock keyboard heartbeat for over 220 displayed
+frames / 3.5 seconds. It checks no presence, core write, text read or ACK while
+quiet, RETURN alone not delivering text, both newer field scenes before chat,
+and one explicit outbox send. It also checks replay, the fixed 20-second limit,
+close/reconnect with a new epoch, no negotiation and no contact. A remote
+START can suspend the peer scene timer but not this guest's heartbeat watchdog.
+The fixture does not exercise a real game ROM, a socket, JNI or Android.
