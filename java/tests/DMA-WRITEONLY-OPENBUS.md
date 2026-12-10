@@ -95,3 +95,50 @@ tocar producción, mantener negativos de solapamiento y cambio de
 donante, dirección y ancho, DMA anterior con y sin efecto,
 IRQ/retornos y dos disposiciones de prueba comparables por región.
 Cotejar con hardware o trazas independientes cuando sea viable.
+
+## Ventana dinámica: primera regla candidata y límite de la referencia
+
+```sh
+python3 tools/tests/dma-openbus-window-oracle.py /ruta/mgba_libretro.so
+```
+
+Este segundo arnés usa únicamente código ejecutado en ROM inmutable,
+cuatro canales, ambos anchos de DMA, una o dos unidades desde IWRAM a
+EWRAM, y carga alineada de media palabra de SAD en *otro* canal.
+Cruza ARM y las dos fases de Thumb con tres corredores: lectura
+inmediatamente después de activar, un NOP interpuesto y un salto
+tomado que descarta la secuencia de instrucciones traídas. Cada caso
+se ejecuta sin DMA, con DMA y al volver al mismo PC con DMA desactivado.
+Las 432 observaciones comprueban las unidades escritas y las palabras
+vecinas: el NOP o el salto no suprimen la transferencia.
+
+En la referencia probada, 48 lecturas consecutivas a un DMA real
+reciben la mitad baja de *su última unidad*, y 336 controles reciben
+la mitad baja de la instrucción traída. Se deja sin clasificar el
+corredor directo que vuelve a entrar al mismo PC después de un DMA
+anterior: su lectura con el DMA deshabilitado no tuvo efecto en el
+destino, pero el valor no siguió la regla normal de prefetch de mGBA
+en 48 observaciones. Sólo una coincidió con el último dato del DMA.
+En el núcleo probado, la elección de bus por igualdad del PC usa un
+marcador de planificación; el procesamiento de eventos también
+actualiza el bus a partir de prefetch. Esto explica por qué una
+suposición sobre la identidad del evento o persistencia del dato
+sería insegura; no es una afirmación de que el hardware real haga
+esto, ni una regla según el valor numérico del PC.
+
+Un candidato futuro para el arnés desligado podría admitir sólo un
+camino fresco y demostrablemente lineal con IRQ excluidas, una
+transferencia inmediata ordinaria desde RAM materializada, destino
+RAM acotado y sin arbitraje, y el siguiente load verificado en modo
+y flujo. La autoridad sería un comprobante efímero de **esa
+terminación concreta**, con captura del dato de la última unidad y
+su anchura, no el registro de dirección ni un sitio de código fijado.
+Sin activación real y tras cualquier discontinuidad, el modelo no
+puede optar por prefetch salvo que se prueben la ruta y las dos
+lecturas de instrucción, y se descarte una transferencia concurrente
+o pasada que aún afecte la ventana. Una revisita al mismo PC sin
+una prueba renovada no hereda el comprobante. Por ahora no se admite
+el temporizador, la contención, IRQ/retornos, escrituras concurrentes,
+DMA inválido o incompleto, ni reanudación desde un estado intermedio;
+estos casos requieren evidencia adicional. No hay cambios de salida
+ni nueva implementación de bus en el runtime.
