@@ -709,6 +709,7 @@ public final class MakerActivity extends Activity {
         final String title;
         final AlertDialog owner,gallery;
         final CoverChoice use;
+        final boolean compare;
         final TextView status;
         final LinearLayout remote,feedback;
         final android.widget.ProgressBar spinner;
@@ -723,7 +724,7 @@ public final class MakerActivity extends Activity {
         CoverGallery(Prepared stage,String title,AlertDialog owner,Button search,CoverChoice result,
                      Runnable chooseOwnImage){
             this.stage=stage;this.title=title;this.owner=owner;
-            boolean compare=chooseOwnImage!=null;
+            compare=chooseOwnImage!=null;
             LinearLayout panel=new LinearLayout(MakerActivity.this);
             panel.setOrientation(LinearLayout.VERTICAL);
             panel.setPadding(coverDp(12),coverDp(6),coverDp(12),coverDp(8));
@@ -744,23 +745,39 @@ public final class MakerActivity extends Activity {
             feedback.addView(status);
             remote=new LinearLayout(MakerActivity.this);
             remote.setOrientation(LinearLayout.VERTICAL);
+            final Button filters=compare?galleryAction("Filtros"):null;
+            final Button ownImage=compare?galleryAction("Mi imagen"):null;
+            final Button launchbox=compare?galleryAction("Explorar LaunchBox en Maker"):null;
             if(compare){
+                filters.setContentDescription("Filtros de portada");
+                LinearLayout header=new LinearLayout(MakerActivity.this);
+                boolean stacked=getResources().getConfiguration().fontScale>1.2f;
+                header.setOrientation(stacked?LinearLayout.VERTICAL:LinearLayout.HORIZONTAL);
+                if(stacked){
+                    header.addView(filters,new LinearLayout.LayoutParams(-1,-2));
+                    header.addView(ownImage,new LinearLayout.LayoutParams(-1,-2));
+                }else{
+                    LinearLayout.LayoutParams first=new LinearLayout.LayoutParams(0,-2,1);
+                    first.setMarginEnd(dp(6));
+                    header.addView(filters,first);
+                    header.addView(ownImage,new LinearLayout.LayoutParams(0,-2,1));
+                }
+                panel.addView(header,new LinearLayout.LayoutParams(-1,-2));
                 panel.addView(feedback);
                 rows.addView(remote);
             }
             panel.addView(scroll,new LinearLayout.LayoutParams(-1,0,1));
-            final Button launchbox=compare?optionButton("Explorar LaunchBox en Maker"):null;
-            if(compare)panel.addView(launchbox);
-            AlertDialog.Builder builder=new AlertDialog.Builder(MakerActivity.this)
-                .setTitle(compare?"Portadas":"Diseños sin internet").setView(panel).setNegativeButton("Volver",null);
-            if(compare){
-                builder.setNeutralButton("Filtros y fuentes",null);
-                builder.setPositiveButton("Mi imagen",(d,w)->chooseOwnImage.run());
-            }
-            gallery=builder.create();
+            if(compare)panel.addView(launchbox,new LinearLayout.LayoutParams(-1,-2));
+            gallery=new AlertDialog.Builder(MakerActivity.this)
+                .setTitle(compare?"Portadas":"Diseños sin internet").setView(panel).setNegativeButton("Volver",null)
+                .create();
             use=(png,credit)->{result.accept(png,credit);gallery.dismiss();};
-            if(compare)launchbox.setOnClickListener(v->startLaunchBox(stage,owner,search,use,
-                lastTitle==null?stage.coverIdentity.suggestedQuery(title,stage.patch!=null):lastTitle));
+            if(compare){
+                filters.setOnClickListener(v->chooseSuggestionSources(this));
+                ownImage.setOnClickListener(v->{gallery.dismiss();chooseOwnImage.run();});
+                launchbox.setOnClickListener(v->startLaunchBox(stage,owner,search,use,
+                    lastTitle==null?stage.coverIdentity.suggestedQuery(title,stage.patch!=null):lastTitle));
+            }
 
             galleryHeading(rows,compare?"Diseños sin internet":"Elige un diseño");
             CoverIdentity.Art art=stage.coverIdentity.art(title,stage.patch!=null);
@@ -782,11 +799,13 @@ public final class MakerActivity extends Activity {
             if(!coverDialogActive(stage,owner))return;
             opened=true;
             gallery.show();
-            Button filters=gallery.getButton(AlertDialog.BUTTON_NEUTRAL);
-            if(filters!=null&&filters.getVisibility()==View.VISIBLE){
-                filters.setOnClickListener(v->chooseSuggestionSources(this));
-                render(0);
-            }
+            if(compare)render(0);
+        }
+        private Button galleryAction(String title){
+            Button button=optionButton(title);
+            button.setMinWidth(0);button.setMinimumWidth(0);
+            button.setPaddingRelative(dp(8),dp(4),dp(8),dp(4));
+            return button;
         }
         boolean isOpen(){return opened&&gallery.isShowing()&&coverDialogActive(stage,owner);}
         void cancelTasks(){
