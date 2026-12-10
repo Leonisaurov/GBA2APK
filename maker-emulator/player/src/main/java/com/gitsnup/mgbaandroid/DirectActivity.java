@@ -173,7 +173,7 @@ public final class DirectActivity extends Activity implements InputManager.Input
     }
     @Override public void onWindowFocusChanged(boolean focused){
         super.onWindowFocusChanged(focused);
-        if(!focused){input.clear();if(display!=null)display.invalidate();}
+        if(!focused){input.clear();if(display!=null){display.clearStick();display.invalidate();}}
     }
     @Override public void onInputDeviceAdded(int id){}
     @Override public void onInputDeviceChanged(int id){onInputDeviceRemoved(id);}
@@ -370,16 +370,102 @@ public final class DirectActivity extends Activity implements InputManager.Input
             });
         }).setNegativeButton("Volver",null).show();
     }
+    private static final String PAD_PREF="profile-v1";
+    private PadSettings readPad(){
+        return PadSettings.decode(getSharedPreferences("touch-controls",MODE_PRIVATE).getString(PAD_PREF,null));
+    }
+    private void savePad(PadSettings settings){
+        getSharedPreferences("touch-controls",MODE_PRIVATE).edit().putString(PAD_PREF,settings.encode()).apply();
+    }
+    private void showTouchMenu(){
+        input.cancelTouch();
+        display.clearStick();
+        PadSettings profile=display.settings;
+        final String[] items={"Mover controles",profile.stick?"Cambiar a cruceta":"Cambiar a joystick","Tema y colores","Restablecer controles"};
+        new AlertDialog.Builder(this).setTitle("Controles táctiles").setItems(items,(dialog,which)->{
+            if(which==0){display.startEdit();return;}
+            if(which==1){profile.stick=!profile.stick;savePad(profile);display.invalidate();return;}
+            if(which==2){
+                new AlertDialog.Builder(this).setTitle("Tema y colores")
+                    .setSingleChoiceItems(PadSettings.THEMES,profile.theme,(picker,theme)->{
+                        profile.theme=theme;savePad(profile);display.invalidate();picker.dismiss();
+                    }).setNegativeButton("Volver",null).show();
+                return;
+            }
+            new AlertDialog.Builder(this).setTitle("Restablecer controles")
+                .setMessage("Se restaurarán las posiciones, la cruceta y los colores originales.")
+                .setPositiveButton("Restablecer",(confirm,button)->display.setPad(new PadSettings(),true))
+                .setNegativeButton("Cancelar",null).show();
+        }).setNegativeButton("Volver",null).show();
+    }
+    @Override public void onBackPressed(){
+        if(display!=null&&display.editing){display.finishEdit(false);return;}
+        super.onBackPressed();
+    }
     private final class Display extends View {
         private final Paint paint=new Paint();
         private final int[] dirs={UP,DOWN,LEFT,RIGHT};
         private final String[] arrows={"↑","↓","←","→"};
         private final Rect gameRect=new Rect();
         private boolean canvasReported;
-        private PadLayout layout=new PadLayout(0,0);
+        private PadSettings settings=readPad(), beforeEdit;
+        private PadLayout layout=new PadLayout(0,0,settings);
+        private final RectF touchMenuHit=new RectF(),speedHit=new RectF();
+        private boolean editing;
+        private int dragId=-1, dragTarget=-1, stickId=-1;
+        private float dragX,dragY,dragStartX,dragStartY,stickX,stickY;
+        void setPad(PadSettings profile,boolean persist){
+            settings=profile;layout=new PadLayout(getWidth(),getHeight(),settings);
+            if(persist)savePad(settings);
+            input.cancelTouch();clearStick();invalidate();
+        }
+        void clearStick(){stickId=-1;stickX=stickY=0;}
+        void startEdit(){
+            beforeEdit=settings;
+            editing=true;setPad(settings.copy(),false);
+            Toast.makeText(DirectActivity.this,"Arrastra cada control y toca GUARDAR. Atrás cancela.",Toast.LENGTH_LONG).show();
+        }
+        void finishEdit(boolean keep){
+            editing=false;dragId=dragTarget=-1;
+            setPad(keep?settings:beforeEdit,keep);
+            beforeEdit=null;
+        }
+        boolean editTouch(MotionEvent e){
+            int action=e.getActionMasked(), index=e.getActionIndex();
+            if(action==MotionEvent.ACTION_CANCEL){
+                if(dragTarget>=0)settings.move(dragTarget,dragStartX,dragStartY);
+                dragId=dragTarget=-1;invalidate();return true;
+            }
+            if(action==MotionEvent.ACTION_DOWN){
+                float x=e.getX(),y=e.getY();
+                if(saveMenuHit.contains(x,y)){finishEdit(true);return true;}
+                dragTarget=layout.targetAt(x,y);
+                if(dragTarget<0)return true;
+                dragId=e.getPointerId(0);
+                dragStartX=settings.x[dragTarget];dragStartY=settings.y[dragTarget];
+                dragX=x-(dragTarget==PadSettings.PAD?layout.padX():layout.x(dragTarget));
+                dragY=y-(dragTarget==PadSettings.PAD?layout.padY():layout.y(dragTarget));
+            }else if(action==MotionEvent.ACTION_MOVE && dragId>=0){
+                int pointer=e.findPointerIndex(dragId);
+                if(pointer>=0){
+                    float radiusY=dragTarget==PadSettings.PAD?layout.padRadius():layout.ry(dragTarget);
+                    layout.move(dragTarget,e.getX(pointer)-dragX,
+                        Math.max(saveMenuHit.bottom+radiusY,e.getY(pointer)-dragY));
+                }
+            }else if((action==MotionEvent.ACTION_UP||action==MotionEvent.ACTION_POINTER_UP)&&
+                     e.getPointerId(index)==dragId){
+                if(layout.clashes(dragTarget)){
+                    settings.move(dragTarget,dragStartX,dragStartY);
+                    Toast.makeText(DirectActivity.this,"Deja libre el centro de los demás controles.",Toast.LENGTH_SHORT).show();
+                }
+                dragId=dragTarget=-1;
+            }
+            invalidate();return true;
+        }
         private final HashMap<Integer,Integer> pointers=new HashMap<>();
         @Override protected void onSizeChanged(int w,int h,int ow,int oh){
-            layout=new PadLayout(w,h);
+            layout=new PadLayout(w,h,settings);
+            clearStick();dragId=dragTarget=-1;
             input.cancelTouch();
         }
         Display(){super(DirectActivity.this);paint.setFilterBitmap(false);}
@@ -397,12 +483,12 @@ public final class DirectActivity extends Activity implements InputManager.Input
                 paint.setTextSize(20);
                 c.drawText(status,16,32,paint);
             }
-            int held=input.held();
+            int held=editing?0:input.held();
             paint.setTextAlign(Paint.Align.CENTER);
             float base=Math.min(getWidth(),getHeight());
             for(int i=0;i<layout.count();i++){
                 float cx=layout.x(i),cy=layout.y(i),rx=layout.rx(i),ry=layout.ry(i);
-                paint.setColor((held&layout.button(i))!=0?0xef1d677c:0xa0303030);
+                paint.setColor(settings.color(dragTarget==i||(held&layout.button(i))!=0));
                 if(layout.round(i))c.drawCircle(cx,cy,rx,paint);
                 else c.drawRoundRect(cx-rx,cy-ry,cx+rx,cy+ry,ry*.35f,ry*.35f,paint);
                 paint.setColor(Color.WHITE);
@@ -410,14 +496,22 @@ public final class DirectActivity extends Activity implements InputManager.Input
                 c.drawText(layout.label(i),cx,cy-(paint.ascent()+paint.descent())/2,paint);
             }
             float pX=layout.padX(),pY=layout.padY(),r=layout.padRadius();
-            paint.setColor(0xb0303030);
+            paint.setColor(settings.color(dragTarget==PadSettings.PAD));
             c.drawCircle(pX,pY,r,paint);
-            paint.setTextSize(base*.066f);
-            for(int i=0;i<dirs.length;i++){
-                float dx=(i==2?-.55f:i==3?.55f:0)*r;
-                float dy=(i==0?-.55f:i==1?.55f:0)*r;
-                paint.setColor((held&dirs[i])!=0?0xff78e6ff:Color.WHITE);
-                c.drawText(arrows[i],pX+dx,pY+dy-(paint.ascent()+paint.descent())/2,paint);
+            if(settings.stick){
+                float dx=stickId<0?0:stickX-pX,dy=stickId<0?0:stickY-pY;
+                float length=(float)Math.hypot(dx,dy);
+                if(length>r*.58f){dx*=r*.58f/length;dy*=r*.58f/length;}
+                paint.setColor(settings.accent());
+                c.drawCircle(pX+dx,pY+dy,r*.32f,paint);
+            }else{
+                paint.setTextSize(base*.066f);
+                for(int i=0;i<dirs.length;i++){
+                    float dx=(i==2?-.55f:i==3?.55f:0)*r;
+                    float dy=(i==0?-.55f:i==1?.55f:0)*r;
+                    paint.setColor((held&dirs[i])!=0?settings.accent():Color.WHITE);
+                    c.drawText(arrows[i],pX+dx,pY+dy-(paint.ascent()+paint.descent())/2,paint);
+                }
             }
             float saveW=base*.28f,saveH=base*.09f;
             saveMenuHit.set(getWidth()*.5f-saveW*.5f,base*.018f,getWidth()*.5f+saveW*.5f,base*.018f+saveH);
@@ -425,22 +519,55 @@ public final class DirectActivity extends Activity implements InputManager.Input
             c.drawRoundRect(saveMenuHit,base*.018f,base*.018f,paint);
             paint.setColor(Color.WHITE);
             paint.setTextSize(base*.043f);
-            c.drawText("PARTIDAS",saveMenuHit.centerX(),saveMenuHit.centerY()-(paint.ascent()+paint.descent())/2,paint);
+            c.drawText(editing?"GUARDAR":"PARTIDAS",saveMenuHit.centerX(),saveMenuHit.centerY()-(paint.ascent()+paint.descent())/2,paint);
+            if(!editing){
+                touchMenuHit.set(saveMenuHit);touchMenuHit.offset(-base*.30f,0);
+                paint.setColor(0xd0282835);
+                c.drawRoundRect(touchMenuHit,base*.018f,base*.018f,paint);
+                paint.setColor(Color.WHITE);
+                paint.setTextSize(base*.039f);
+                c.drawText("CONTROLES",touchMenuHit.centerX(),touchMenuHit.centerY()-(paint.ascent()+paint.descent())/2,paint);
+                speedHit.set(saveMenuHit);speedHit.offset(base*.30f,0);
+                paint.setColor(activeSpeed==FramePacer.NORMAL?0xd0282835:0xeb16495d);
+                c.drawRoundRect(speedHit,base*.018f,base*.018f,paint);
+                paint.setColor(Color.WHITE);
+                c.drawText("VEL. "+SPEED_LABELS[java.util.Arrays.binarySearch(SPEEDS,activeSpeed)],
+                    speedHit.centerX(),speedHit.centerY()-(paint.ascent()+paint.descent())/2,paint);
+            }
             paint.setTextAlign(Paint.Align.LEFT);
             if(fresh && !canvasReported){canvasReported=true;drawn=true;Log.i(TAG,"First mGBA bitmap drawn on Android Canvas");setSoundActive(active);}
         }
         @Override public boolean onTouchEvent(MotionEvent e){
-            int action=e.getActionMasked();
+            if(editing)return editTouch(e);
+            int action=e.getActionMasked(),index=e.getActionIndex();
             if(action==MotionEvent.ACTION_CANCEL){
-                input.cancelTouch();invalidate();return true;
+                input.cancelTouch();clearStick();invalidate();return true;
             }
             if(action==MotionEvent.ACTION_DOWN && saveMenuHit.contains(e.getX(),e.getY())){
                 performClick();showSaveMenu();return true;
             }
+            if(action==MotionEvent.ACTION_DOWN && speedHit.contains(e.getX(),e.getY())){
+                input.cancelTouch();performClick();toggleSpeed();invalidate();return true;
+            }
+            if(action==MotionEvent.ACTION_DOWN && touchMenuHit.contains(e.getX(),e.getY())){
+                performClick();showTouchMenu();return true;
+            }
+            if(action==MotionEvent.ACTION_DOWN)clearStick();
+            if(settings.stick&&(action==MotionEvent.ACTION_DOWN||action==MotionEvent.ACTION_POINTER_DOWN)
+               &&stickId<0&&layout.targetAt(e.getX(index),e.getY(index))==PadSettings.PAD)
+                stickId=e.getPointerId(index);
+            if((action==MotionEvent.ACTION_UP||action==MotionEvent.ACTION_POINTER_UP)&&e.getPointerId(index)==stickId)
+                clearStick();
             pointers.clear();
             for(int i=0;i<e.getPointerCount();i++){
-                if(i==e.getActionIndex()&&(action==MotionEvent.ACTION_UP||action==MotionEvent.ACTION_POINTER_UP))continue;
-                int bit=layout.buttonAt(e.getX(i),e.getY(i));
+                if(i==index&&(action==MotionEvent.ACTION_UP||action==MotionEvent.ACTION_POINTER_UP))continue;
+                float tx=e.getX(i),ty=e.getY(i);
+                int bit;
+                if(e.getPointerId(i)==stickId){
+                    stickX=tx;stickY=ty;
+                    bit=layout.padDirections(tx,ty,true);
+                }else if(settings.stick&&layout.targetAt(tx,ty)==PadSettings.PAD)bit=0;
+                else bit=layout.buttonAt(tx,ty);
                 if(bit!=0)pointers.put(e.getPointerId(i),bit);
             }
             input.touches(pointers);
