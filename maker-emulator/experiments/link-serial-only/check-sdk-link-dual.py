@@ -299,6 +299,38 @@ class Dual(unittest.TestCase):
         with self.assertRaises(dual.lab.Fail):
             dual.check_link_idle_events(("LAN_CONSENT_GRANTED","HOST_BOUND"),allow_consent=True)
 
+    def test_back_requires_known_player_idle_dialog_and_returns_to_game(self):
+        app="app.gbamaker.game.g1234567890abcdef"
+        def node(label,package=app):
+            return ET.Element("node",{"package":package,"text":label,"enabled":"true","clickable":"true"})
+        nodes=[node(label) for label in ("Cable Link por red local","Crear invitación","Pegar invitación","Desactivar Link")]
+        class Device:
+            def __init__(self,nodes): self.nodes=nodes; self.actions=[]
+            def dump(self): return self.nodes
+            def run(self,*args): self.actions.append(args)
+        def immediate(label,probe,_seconds):
+            result=probe()
+            if result is None: raise dual.lab.Fail(label)
+            return result
+        samples=((nodes,"game",True),(nodes,"app-window",True),(nodes,"other-window",False),
+                 (nodes[1:],"game",False),(nodes[:-1],"game",False),
+                 (nodes+[node("Desactivar Link")],"game",False),
+                 (nodes+[node("Desconectar")],"game",False),
+                 (nodes+[node("foreign menu","external.app")],"game",False))
+        for tree,focus,allowed in samples:
+            d=Device(tree)
+            with patch.object(dual,"active_focus",return_value=focus), patch.object(dual.lab,"wait",side_effect=immediate), \
+                 patch.object(dual,"foreground_controls") as controls:
+                if allowed:
+                    dual.dismiss_idle_link(d,app)
+                    self.assertEqual(d.actions,[("shell","input","keyevent","4")])
+                    controls.assert_called_once_with(d,app)
+                else:
+                    with self.assertRaisesRegex(dual.lab.Fail,"idle Cable Link.*focus="):
+                        dual.dismiss_idle_link(d,app)
+                    self.assertEqual(d.actions,[])
+                    controls.assert_not_called()
+
     def test_task_refocus_requires_existing_exact_player_and_known_different_top(self):
         app="app.gbamaker.game.g1234567890abcdef"
         actual=(f"  * Hist #0: ActivityRecord{{11 u0 {app}/.DirectActivity t9}}\n").encode()

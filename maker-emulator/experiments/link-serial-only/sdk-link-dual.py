@@ -83,8 +83,12 @@ def invite_from(nodes,app,host_ip):
 
 
 def click(device,app,label,seconds=24):
-    node=lab.wait("required foreground button unavailable",
-                  lambda:lab.find_node(device.dump(),app,label,actionable=True),seconds)
+    def button():
+        return lab.find_node(device.dump(),app,label,actionable=True)
+    try:
+        node=lab.wait(f"required foreground button unavailable: {label}",button,seconds)
+    except lab.Fail as exc:
+        raise lab.Fail(f"{exc}; focus={active_focus(device,app)} ui={ui_owner(device.dump(),app)}") from None
     device.tap(*lab.center(node))
 
 
@@ -523,6 +527,32 @@ def check_link_idle_events(current,allow_consent=False):
         raise lab.Fail("consent-only stage unexpectedly started Link activity or evidence was missing")
 
 
+def exact_idle_link(nodes,app):
+    def matches(label,actionable=False):
+        return sum(n.get("package")==app and n.get("text")==label and
+                   (not actionable or (n.get("enabled")=="true" and n.get("clickable")=="true"))
+                   for n in nodes)==1
+    return (ui_owner(nodes,app)=="player" and
+            matches("Cable Link por red local") and
+            all(matches(label,True) for label in ("Crear invitación","Pegar invitación","Desactivar Link")) and
+            not any(lab.find_node(nodes,app,label) is not None for label in
+                    ("Desconectar","Link Wi‑Fi experimental","Pega la invitación","¿Aceptar al invitado?")))
+
+
+def dismiss_idle_link(device,app):
+    def gate():
+        nodes=device.dump()
+        if exact_idle_link(nodes,app) and active_focus(device,app) in ("game","app-window"):
+            return True
+        return None
+    try:
+        lab.wait("idle Cable Link por red local dialog not actionable for Back",gate,25)
+    except lab.Fail as exc:
+        raise lab.Fail(f"{exc}; focus={active_focus(device,app)} ui={ui_owner(device.dump(),app)}") from None
+    device.run("shell","input","keyevent","4")
+    foreground_controls(device,app)
+
+
 def verify_opt_in(device,app,role):
     check_link_idle_events(events(device))
     enter_link(device,app,role)
@@ -538,10 +568,16 @@ def verify_opt_in(device,app,role):
     expect_new(device,(),("LAN_CONSENT_SHOWN","LAN_CONSENT_SHOWN","LAN_CONSENT_GRANTED"),
                "opt_in: consent dismissal/reopen/activation events missing",LINK_TRAFFIC)
     check_link_idle_events(events(device),allow_consent=True)
-    click(device,app,"Volver")
-    foreground_controls(device,app)
+    dismiss_idle_link(device,app)
+    # Reopen and close again to verify Back left the preference enabled,
+    # without implicit host/join or another grant.
+    before_reopen=events(device)
+    enter_link(device,app,role)
+    dismiss_idle_link(device,app)
+    expect_new(device,before_reopen,("LINK_MENU_OPEN",),"opt_in: Back changed consent preference",
+               LINK_TRAFFIC+("LAN_CONSENT_SHOWN","LAN_CONSENT_GRANTED","LAN_CONSENT_REVOKED"))
     check_link_idle_events(events(device),allow_consent=True)
-    lab.step(f"PASS opt_in_no_listener: role {role} opened, dismissed, and enabled without starting Link")
+    lab.step(f"PASS opt_in_no_listener: role {role} returned to game, retained consent, and did not start Link")
 
 
 def verify_opt_out(device,app,role):
@@ -665,7 +701,7 @@ def verify_state_locked(device,app):
 
 def verify_state_resume(device,app):
     # At this point verify_disconnect left the idle Link menu open.
-    click(device,app,"Volver")
+    dismiss_idle_link(device,app)
     for label,marker in (("Guardar rápido","QUICK_STATE_PERSISTED"),("Cargar rápido","QUICK_STATE_RELOADED")):
         old=events(device)
         parts(device,app)
