@@ -23,7 +23,7 @@ public final class ClassicProbe extends Activity {
     private BluetoothAdapter adapter;
     private LinearLayout form;
     private TextView status;
-    private boolean inquiry, registered;
+    private boolean inquiry, registered, requestingNearby;
     private long scanEpoch;
     private Attempt active;
 
@@ -39,7 +39,7 @@ public final class ClassicProbe extends Activity {
             mark("NO_CLASSIC_ADAPTER");return;
         }
         mark("CLASSIC_ADAPTER_PRESENT");
-        button("1. Permisos de dispositivos cercanos",()->requestPermissions(PERMISSIONS,GRANT));
+        button("1. Permisos de dispositivos cercanos",this::requestNearby);
         button("2. Encender Bluetooth",()->{
             if(adapter.isEnabled())mark("ADAPTER_ON");
             else startActivityForResult(new Intent(BluetoothAdapter.ACTION_REQUEST_ENABLE),ENABLE);
@@ -77,9 +77,34 @@ public final class ClassicProbe extends Activity {
             try{task.run();}catch(SecurityException denied){mark("PERMISSION_REJECTED");}
         });
     }
+    private void requestNearby(){
+        Log.i(TAG,"NEARBY_CLICK_RECEIVED");
+        if(requestingNearby){Log.i(TAG,"NEARBY_DUPLICATE_BLOCKED");return;}
+        if(permitted()){Log.i(TAG,"NEARBY_ALREADY_GRANTED");return;}
+        Log.i(TAG,hasWindowFocus()?"NEARBY_CLICK_FOCUSED":"NEARBY_CLICK_UNFOCUSED");
+        requestingNearby=true;
+        try{
+            requestPermissions(PERMISSIONS,GRANT);
+            Log.i(TAG,"NEARBY_DISPATCH_RETURNED");
+        }catch(SecurityException | IllegalArgumentException e){
+            requestingNearby=false;
+            Log.i(TAG,"NEARBY_DISPATCH_REJECTED");
+            mark("PERMISSION_REJECTED");
+        }
+    }
+    @Override public void onWindowFocusChanged(boolean focused){
+        super.onWindowFocusChanged(focused);
+        if(requestingNearby)Log.i(TAG,focused?"NEARBY_FOCUS_RETURNED":"NEARBY_FOCUS_LEFT");
+    }
     @Override public void onRequestPermissionsResult(int n,String[] p,int[] results){
         super.onRequestPermissionsResult(n,p,results);
-        if(n==GRANT)mark(permitted()?"PERMISSIONS_GRANTED":"PERMISSIONS_DENIED");
+        if(n!=GRANT)return;
+        requestingNearby=false;
+        if(p.length==0 || results.length==0)Log.i(TAG,"NEARBY_RESULT_EMPTY");
+        else if(p.length!=PERMISSIONS.length || p.length!=results.length)
+            Log.i(TAG,"NEARBY_RESULT_PARTIAL");
+        else Log.i(TAG,"NEARBY_RESULT_COMPLETE");
+        mark(permitted()?"PERMISSIONS_GRANTED":"PERMISSIONS_DENIED");
     }
     @Override public void onActivityResult(int n,int result,Intent data){
         super.onActivityResult(n,result,data);

@@ -145,3 +145,10 @@ installed SDK declares `NetsimCliUi`, the run requests it only on its
 temporary AVD launches. The client must query that daemon successfully;
 no cross-version compatibility is presumed. Readable adapters are reported
 independently, but that is not a substitute for a same-daemon inventory.
+
+If the Nearby prompt is not found, read the fixed `nearby_trace` markers:
+no click means input was not delivered to the probe handler; a click and
+dispatch without callback distinguishes a pending framework request from a
+completed empty/partial/denied callback. Focus loss is corroboration only,
+not evidence of consent. No marker replaces the validated stock Allow tap
+and the app's immediate checks of all three permissions.

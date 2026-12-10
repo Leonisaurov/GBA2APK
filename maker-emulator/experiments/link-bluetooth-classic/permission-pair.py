@@ -51,6 +51,37 @@ def window_category(nodes):
     return "+".join(categories) if categories else "other"
 
 
+NEARBY_MARKERS = frozenset({
+    "NEARBY_CLICK_RECEIVED", "NEARBY_CLICK_FOCUSED", "NEARBY_CLICK_UNFOCUSED",
+    "NEARBY_DUPLICATE_BLOCKED", "NEARBY_ALREADY_GRANTED", "NEARBY_DISPATCH_RETURNED",
+    "NEARBY_DISPATCH_REJECTED", "NEARBY_FOCUS_LEFT", "NEARBY_FOCUS_RETURNED",
+    "NEARBY_RESULT_EMPTY", "NEARBY_RESULT_PARTIAL", "NEARBY_RESULT_COMPLETE",
+    "PERMISSIONS_DENIED", "PERMISSIONS_GRANTED",
+})
+
+
+def nearby_status(log, start):
+    return ",".join(dict.fromkeys(m for m in log[start:] if m in NEARBY_MARKERS)) or "none"
+
+
+def request_nearby(a):
+    before = a.log()
+    try:
+        a.button("1. Permisos de dispositivos cercanos", "nearby_request")
+        a.observed("NEARBY_CLICK_RECEIVED", before.count("NEARBY_CLICK_RECEIVED"))
+        a.observed("NEARBY_DISPATCH_RETURNED", before.count("NEARBY_DISPATCH_RETURNED"))
+        a.prompt("nearby_dialog", lambda n: target(n, {PERMISSION}, {"Allow", "ALLOW"},
+                 PERMISSION + r":id/permission_allow_button", ("Maker Classic Lab", "nearby")), 16)
+        a.observed("PERMISSIONS_GRANTED", before.count("PERMISSIONS_GRANTED"))
+    finally:
+        # Include only fixed markers from this request, not prior launches.
+        try:
+            outcome = nearby_status(a.log(), len(before))
+        except (RuntimeError, subprocess.SubprocessError):
+            outcome = "unavailable"
+        print("CLASSIC_TIER2 {} nearby_trace {}".format(a.role, outcome), flush=True)
+
+
 def pairing_target(nodes, peer):
     return target(nodes, DIALOGS, {"Pair", "PAIR"}, r"android:id/button1",
                   ("pair", peer))
@@ -147,11 +178,7 @@ def exercise(adb):
             raise RuntimeError("unexpected emulator SDK or non-US test locale")
         a.cmd("shell", "wm", "dismiss-keyguard")
         a.action("2. Encender Bluetooth", "PERMISSIONS_REQUIRED")
-        before = a.log().count("PERMISSIONS_GRANTED")
-        a.button("1. Permisos de dispositivos cercanos", "nearby_request")
-        a.prompt("nearby_dialog", lambda n: target(n, {PERMISSION}, {"Allow", "ALLOW"},
-                 PERMISSION + r":id/permission_allow_button", ("Maker Classic Lab", "nearby")), 16)
-        a.observed("PERMISSIONS_GRANTED", before)
+        request_nearby(a)
         a.button("2. Encender Bluetooth", "adapter_enable")
         # Some stock AOSP images already boot with the controller enabled.
         if not a.log().count("ADAPTER_ON"):
@@ -243,7 +270,10 @@ def selftest():
         assert str(err) == "host nearby_dialog no_control dumps=0 window=unavailable"
     else:
         raise AssertionError("missing staged timeout")
-    print("PASS pairing selector, stage attribution, sanitized windows and fresh hierarchy read")
+    assert nearby_status(["NEARBY_CLICK_RECEIVED", "SECRET_FROM_DEVICE",
+                          "NEARBY_RESULT_EMPTY", "NEARBY_RESULT_EMPTY"], 1) == "NEARBY_RESULT_EMPTY"
+    assert nearby_status(["SECRET_FROM_DEVICE"], 0) == "none"
+    print("PASS pairing selector, stage attribution, sanitized windows/trace and fresh hierarchy read")
 
 
 if __name__ == "__main__":
