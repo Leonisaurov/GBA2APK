@@ -23,8 +23,9 @@ def require(check, message):
 
 def versions(maker, player):
     require(maker == player, 'Maker/Player version mismatch')
-    if maker[1] == '0.1.32':
-        require(maker[0] == '33', '0.1.32 must have versionCode 33')
+    expected = {'0.1.32': '33', '0.1.33': '34'}.get(maker[1])
+    if expected is not None:
+        require(maker[0] == expected, f'{maker[1]} must have versionCode {expected}')
 
 
 def source():
