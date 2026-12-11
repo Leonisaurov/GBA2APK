@@ -136,6 +136,7 @@
         "crt",
         "nullable-crt-slot",
         "crt-forwarder",
+        "detached-crt-copy-output-lock",
         "thumb-crt-callbacks",
         "constructor-arrays",
         "world-layout",
@@ -449,6 +450,9 @@
     },
     "detached-bios-affine-store-lock": {
       "node": "tools/tests/detached-bios-affine-store-lock.js"
+    },
+    "detached-crt-copy-output-lock": {
+      "node": "tools/tests/detached-crt-copy-output-lock.js"
     },
     "bios-huffman-tree-bounds": {
       "node": "tools/tests/bios-huffman-tree-bounds.js"

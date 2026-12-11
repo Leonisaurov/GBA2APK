@@ -297,3 +297,22 @@ del invitado no cambian ese byte, como en el modo sin BIOS de mGBA.
 Los estados de guardado anteriores no restauran un valor visible erróneo
 en ese byte. La prueba no acredita lecturas de mayor anchura, ejecución
 dentro de un BIOS físico ni HALTCNT en la dirección adyacente.
+
+### Límites de rechazo de escrituras BIOS y CRT a IWRAM protegida
+
+Estos casos se prueban con el cartucho retirado al ejecutar Java. «Protegida»
+significa aquí que el runtime tiene un puente CRT virtual instalado; no
+equivale a un rango fijo de BIOS ni a error de escritura del hardware.
+
+| Ruta | Verificado por el arnés | No cubierto por esa prueba |
+| --- | --- | --- |
+| BIOS dinámica de recursos: BitUnPack, LZ77, RLE, Huffman y Delta | Rechazo previo ante colisión con bytes o relleno que efectivamente se escribirían; resultado permitido no cambia. | Semántica y cronología BIOS completa; escrituras a IO no tratadas como IWRAM. |
+| BIOS estática de recursos | LZ77/RLE/Diff16 en el escritor común, BitUnPack parcial y FastFill en sus rutas separadas. | No implica admisión estática de todos los argumentos o recursos. |
+| CpuSet/CpuFastSet dinámicos, BgAffineSet y ObjAffineSet | Destino físico, cruces de espejo y orden de solapamientos legales; los huecos entre coeficientes dispersos no bloquean. | Lectura tardía de ROM no materializada y otras excepciones de fuente; no se convierten en transacciones. |
+| CRT estático de datos y relleno | La fila materializada valida toda la salida antes del pase a cero o de cualquier relleno; admite puentes adyacentes. | Ruta parcial que sustituye marcas de código, instalación de banco ejecutable, IRQ y DMA. |
+
+La fila parcial del catálogo llama a `clearTypedCrtCode` como parte de la
+sustitución de procedencia; no es equivalente a la fila de datos completa.
+La instalación de bancos ejecutables puede ajustar marcas antes de escribir
+sus literales. Ahí faltan controles antes/después sobre marcas y bytes; no
+basta reutilizar el arnés de datos/zero-fill ni declarar la protección cerrada.

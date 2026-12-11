@@ -1780,6 +1780,9 @@ public final class Game {
     }
     void beginTypedCrtCopy(int source,int dest,int control,int bytes){
         checkTypedCrtCopy(source,dest,control,bytes);
+        // Literal chunks follow this zero pass in the same native row.
+        // Check the whole row before either phase writes any bytes.
+        requireUnlockedBiosOutput(dest,bytes);
         for(int i=0;i<bytes;i+=4)ww(dest+i,0);
     }
     void beginPartialTypedCrtCopy(int source,int dest,int control,int bytes){
@@ -1796,6 +1799,7 @@ public final class Game {
     void fillTypedCrtWords(int source,int dest,int control,int bytes,int value){
         checkTypedCrtCopy(source,dest,control,bytes);
         if((control&0xffe00000)!=0x85000000)unsupported("control CRT no corresponde a un relleno");
+        requireUnlockedBiosOutput(dest,bytes);
         for(int i=0;i<bytes;i+=4)ww(dest+i,value);
     }
     void installTypedCrtBank(int source,int dest,int control,int bytes,int[] code,int[] offsets,int[] values){
