@@ -80,5 +80,17 @@ Android. The hardened native host contrast separately checks a wrong-thread
 offer, one strip queued ahead, and a duplicate refusal while a prior offer
 is still pending, using the real GBA core. A successful offer signifies
 queued, not decoded or accepted by the guest; cancellation cannot retract a
-card already accepted by the owner. There is no Activity wiring, JNI glue,
+card already accepted by the owner. There is no Activity wiring, production JNI glue,
 Player publishing, commercial cartridge, or Android end-to-end claim.
+
+## One JVM-to-native end-to-end fixture
+With a pinned static position-independent Maker mGBA build and the host JDK
+headers, run `MGBA_SOURCE=… MGBA_PIC=… JNI_HEADERS=… bash tests/check-owner-jni.sh`.
+This connects the real bounded Java owner/import hand-off through an actual
+JNI array copy to the hardened scanner, not a Java stand-in for its queue.
+The synthetic cart receives two authored stripes only at the expected guest
+bus edges, verifies distinct dots and unchanged Flash, and refuses a wrong
+thread, ordinary cart, cancellation, invalid size, uniform strip or full
+pending queue. Closing and opening a new core leaves no queued prior data.
+JNI here is test-only, with no Android or Player JNI registration, no camera
+or network, no retail card decoding and no manifest changes.
