@@ -173,3 +173,13 @@ directory, and JVM workers likewise receive only the key path. The harness
 checks its own worker commands and output for accidental disclosure before
 printing results, and cleans the scratch directory on completion or a
 handled interrupt. This is a disposable fixture, never a product signer.
+
+The independent-process runner additionally cuts the freshly authenticated
+cable after both accepted the next lease, before any packet reaches the
+owner wire. One side provisionally binds without running a frame; the
+other is held for 60 ms (host) or 160 ms (guest), revokes the transport,
+and cannot bind its closed endpoint. The bound process observes real
+TLS EOF on the serial channel and retires without calling send or poll.
+A separate test sidecar synchronizes the injection and records both
+refusals, not a production feature. Neither core advances from the four
+old IRQs, neither reuses the spent lease, and both keep local SRAM.

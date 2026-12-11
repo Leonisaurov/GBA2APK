@@ -49,11 +49,53 @@ public final class RecoveryProcessHoldout {
         public void close()throws Exception{serial.close();control.close();}
     }
     private static long since(long start){return TimeUnit.NANOSECONDS.toMillis(System.nanoTime()-start);}
+    private static final class FirstPacketCounter implements DirectLinkOwner.Channel {
+        private final DirectLanChannel delegate;
+        int sendCalls,pollCalls;
+        FirstPacketCounter(DirectLanWire wire){delegate=new DirectLanChannel(wire);}
+        public boolean send(DirectLinkOwner.Packet p){sendCalls++;return delegate.send(p);}
+        public DirectLinkOwner.Packet poll(){pollCalls++;return delegate.poll();}
+        public boolean isClosed(){return delegate.isClosed();}
+        public void close(){delegate.close();}
+    }
+    private static void cutBeforeFirstPacket(Side fresh,DirectLinkOwner owner,long core,int role,int[] pixels,
+            int revokeRole,long delayMs,long nonce,long nativeEpoch,long boundary,long frozen,
+            SafeRecoveryWindow admission,long now,String session,String peer)throws Exception{
+        FirstPacketCounter channel=new FirstPacketCounter(fresh.serial);
+        boolean revokes=role==revokeRole;
+        if(!revokes)check(owner.start(core,role,channel),"one owner locally binds before transport failure");
+        check(cycles(core)==frozen&&channel.sendCalls==0&&channel.pollCalls==0,
+              "no serial send, poll or core work before the guarded handoff");
+        check(witness(fresh.control,role,4,revokes?0:2,nonce,nativeEpoch,boundary)==(revokes?2:0),
+              "held peer bind and unbound revoker are synchronized only in the lab");
+        if(revokes){
+            // Inject the bounded tail delay after both accepted the fresh
+            // lease, before this side can hand the new channel to its owner.
+            Thread.sleep(delayMs);
+            check(!channel.isClosed()&&cycles(core)==frozen,"revocation is not a preexisting transport failure");
+            channel.close();
+            check(!owner.start(core,role,channel)&&!owner.running(),"revoked endpoint cannot be bound");
+        }else{
+            long waitStart=System.nanoTime();
+            while(!channel.isClosed()&&since(waitStart)<2500)Thread.sleep(5);
+            check(channel.isClosed(),"other process actually observed peer EOF");
+            check(owner.render(core,0,pixels,now)==DirectLinkOwner.SOLO&&!owner.running(),
+                  "attached owner retires at EOF before its first packet");
+        }
+        check(witness(fresh.control,role,5,0,nonce,nativeEpoch,boundary)==0,
+              "both processes acknowledge revocation without using the cable");
+        check(cycles(core)==frozen&&stat(core,2)==4&&stat(core,6)==15&&stat(core,1)==1&&stat(core,4)==0&&
+              read(core,0x0e000008,1)==(role==0?0x62:0xae)&&channel.sendCalls==0&&channel.pollCalls==0,
+              "revocation preserves all old IRQs/SRAM, with no replay or first packet");
+        check(admission.fresh(now,2,boundary,session,peer,true,true,true,true)==SafeRecoveryWindow.Result.REFUSED,
+              "late agreement replay cannot reacquire a retired lease");
+    }
     private static void run(String[] args)throws Exception{
         final int role=Integer.parseInt(args[3]);
         final String scenario=args[4],session="independent-native-seal",peer="fixture-pair";
         check(role==0||role==1,"valid role");
-        check(scenario.equals("quiet")||scenario.equals("expire")||scenario.equals("leave"),"valid scenario");
+        int revokeRole=scenario.equals("first-cut-host")?0:scenario.equals("first-cut-guest")?1:-1;
+        check(scenario.equals("quiet")||scenario.equals("expire")||scenario.equals("leave")||revokeRole>=0,"valid scenario");
         boolean host=role==0;
         long chosenNonce=host?new SecureRandom().nextLong():0;
         Path rendezvous=Paths.get(args[5]);
@@ -105,7 +147,7 @@ public final class RecoveryProcessHoldout {
                                    old.nonce,nativeEpoch,boundary);
                 check(other==0||other==2,"valid final vote");
                 boolean both=actual==SafeRecoveryWindow.Result.NEW_CLEAN_EPOCH&&other==2;
-                check(both==scenario.equals("quiet"),"no unilateral start after one negative decision");
+                check(both==(scenario.equals("quiet")||revokeRole>=0),"no unilateral start after one negative decision");
                 check(admission.fresh(now,2,boundary,session,peer,true,true,true,true)==SafeRecoveryWindow.Result.REFUSED,
                       "retired lease never reopens");
                 if(!both){
@@ -113,6 +155,12 @@ public final class RecoveryProcessHoldout {
                           read(core,0x0e000008,1)==(host?0x62:0xae),"refusal keeps actual core, four old words and SRAM");
                     check(witness(fresh.control,role,4,4,old.nonce,nativeEpoch,boundary)==4,"both reject before teardown");
                     System.out.println("INDEPENDENT_LINK_OK "+scenario+" role="+role+" local="+actual);
+                    return;
+                }
+                if(revokeRole>=0){
+                    cutBeforeFirstPacket(fresh,owner,core,role,pixels,revokeRole,revokeRole==0?60:160,
+                        old.nonce,nativeEpoch,boundary,frozen,admission,now,session,peer);
+                    System.out.println("INDEPENDENT_LINK_OK "+scenario+" role="+role+" revoked before first packet");
                     return;
                 }
                 check(owner.start(core,role,new DirectLanChannel(fresh.serial)),"start new empty independent cable");
