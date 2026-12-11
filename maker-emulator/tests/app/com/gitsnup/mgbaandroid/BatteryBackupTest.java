@@ -16,6 +16,7 @@ public final class BatteryBackupTest {
         private final RandomAccessFile file;
         final int mode;
         int writes, syncs;
+        boolean probedEnd;
         TestFile(Path path,int mode)throws IOException{file=new RandomAccessFile(path.toFile(),"rw");this.mode=mode;}
         @Override public long length()throws IOException{return file.length();}
         @Override public void rewind()throws IOException{file.seek(0);}
@@ -25,7 +26,15 @@ public final class BatteryBackupTest {
             file.write(bytes,offset,n);writes++;
             return n;
         }
-        @Override public int read(byte[] bytes,int count)throws IOException{return file.read(bytes,0,Math.min(11,count));}
+        @Override public int read(byte[] bytes,int count)throws IOException{
+            int n=file.read(bytes,0,Math.min(11,count));
+            if(n==-1){
+                probedEnd=true;
+                if(mode==5)return 0; // ambiguous no-progress indication, not verified EOF
+                if(mode==6)file.setLength(file.length()-1); // size changes at the verification boundary
+            }
+            return n;
+        }
         @Override public void sync()throws IOException{
             syncs++;
             if(mode==2)throw new IOException("Forced sync failure");
@@ -48,7 +57,7 @@ public final class BatteryBackupTest {
                     byte[] bytes=data(base+extra);Files.write(p,new byte[0]);
                     try(TestFile f=new TestFile(p,0)){
                         BatteryBackup.writeExact(f,bytes);
-                        if(f.syncs!=1)throw new AssertionError("No durability gate");
+                        if(f.syncs!=1||!f.probedEnd)throw new AssertionError("No durable full readback");
                     }
                     if(!Arrays.equals(bytes,Files.readAllBytes(p)))throw new AssertionError("Changed .sav format");
                 }
@@ -59,7 +68,7 @@ public final class BatteryBackupTest {
                 if(f.writes!=0 || f.syncs!=0)throw new AssertionError("Overwrote existing document");
             }
             if(!Arrays.equals(old,Files.readAllBytes(p)))throw new AssertionError("Existing file changed");
-            for(int mode:new int[]{1,2,3,4}){
+            for(int mode:new int[]{1,2,3,4,5,6}){
                 Files.write(p,new byte[0]);
                 try(TestFile f=new TestFile(p,mode)){refused(()->BatteryBackup.writeExact(f,standard));}
             }
@@ -67,7 +76,7 @@ public final class BatteryBackupTest {
             if(!BatteryBackup.filename("../Pokémon: Esmeralda").equals("Pokémon Esmeralda-respaldo.sav"))
                 throw new AssertionError("Unsafe filename");
             if(!BatteryBackup.filename(null).equals("partida-respaldo.sav"))throw new AssertionError("Empty filename");
-            System.out.println("PASS .sav exact local file transfer: 10 canonical sizes, short I/O, nonempty target, sync/readback failure and safe names");
+            System.out.println("PASS .sav exact local file transfer: 10 canonical sizes, short I/O, nonempty target, sync/readback/EOF failure and safe names");
         } finally {Files.deleteIfExists(p);}
     }
 }
