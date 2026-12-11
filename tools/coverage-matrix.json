@@ -205,6 +205,7 @@
         "detached-bios-static-destination",
         "detached-bios-static-typed-store",
         "detached-bios-dynamic-copy-lock",
+        "detached-bios-affine-store-lock",
         "detached-video-dma-immediate",
         "detached-video-dma-blanking",
         "bios-graphics",
@@ -445,6 +446,9 @@
     },
     "detached-bios-dynamic-copy-lock": {
       "node": "tools/tests/detached-bios-dynamic-copy-lock.js"
+    },
+    "detached-bios-affine-store-lock": {
+      "node": "tools/tests/detached-bios-affine-store-lock.js"
     },
     "bios-huffman-tree-bounds": {
       "node": "tools/tests/bios-huffman-tree-bounds.js"

@@ -972,6 +972,7 @@ public final class Game {
     private void affineSet(boolean object){
         int from=R[0],to=R[1],count=R[2],stride=object?R[3]:2;
         if(count<0||count>65536)unsupported("cantidad afín BIOS fuera de rango");
+        if(lockedCrtBank!=null&&count!=0)requireUnlockedAffineOutput(object,to,count,stride);
         for(int i=0;i<count;i++){
             int params=from+(object?0:12);
             int sx=(short)rh(params),sy=(short)rh(params+2),theta=rh(params+4)>>>8;
@@ -985,6 +986,23 @@ public final class Game {
                 ww(to+12,rw(from+4)-c*cx-d*cy);
                 from+=20;to+=16;
             }
+        }
+    }
+
+    private void requireUnlockedAffineOutput(boolean object,int to,int count,int stride){
+        if(!object){
+            // The coefficient stores align to a halfword, while the
+            // two reference stores align to a word. A halfword-offset
+            // base still has no gap, but loses the final two lanes.
+            requireUnlockedBiosOutput(to&~1,count*16-(to&2));
+        }else if(stride==2){
+            requireUnlockedBiosOutput(to&~1,count*8);
+        }else{
+            // ObjAffineSet scatters coefficients (normally into OAM).
+            // A bounding interval would incorrectly protect the holes
+            // and miss the meaning of negative/mirrored output strides.
+            for(int i=0;i<count;i++,to+=4*stride)
+                for(int j=0;j<4;j++)requireUnlockedBiosOutput((to+j*stride)&~1,2);
         }
     }
 
