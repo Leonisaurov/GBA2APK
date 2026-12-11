@@ -137,3 +137,16 @@ coordinator are test-only, unrelated to the released serial wire format.
 The synthetic transcript tracks the exact transfer payloads, not arbitrary
 pending socket messages or a distributed consensus protocol. It does not
 prove Android, physical radio behavior, or resumability during a transfer.
+
+A separate handoff-race fixture allows a real solo-frame callback on only one
+core *after* both owners negotiated the correct fresh epoch and *before*
+either binds it. Old Link teardown has freed the native lock, so this really
+advances cycles and the synthetic guest's frame counter (up to two video frames
+when the first stops at a raster boundary). A last role-bound
+vote rechecks local cycles, completed IRQ count and idle stage; either
+player's negative vote prevents both binds. Both sides keep their actually
+observed state (no rollback, extra IRQ, or SRAM write), and the old admission
+is spent. This test injects the callback on the owner thread, once for each
+role. It is not a general race-proof handoff or a protocol change: the test
+owns both threads, fixes the injection point, and exchanges votes only over
+the existing test sidecar.

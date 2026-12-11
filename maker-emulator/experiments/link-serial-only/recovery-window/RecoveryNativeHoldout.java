@@ -265,7 +265,10 @@ public final class RecoveryNativeHoldout {
     private static final class SealedCut {
         final long nonce=new SecureRandom().nextLong();
         final boolean wrongEpoch;
-        SealedCut(boolean wrongEpoch){this.wrongEpoch=wrongEpoch;}
+        final int localProgressRole;
+        SealedCut(boolean wrongEpoch,int localProgressRole){
+            this.wrongEpoch=wrongEpoch;this.localProgressRole=localProgressRole;
+        }
         final CyclicBarrier sealed=new CyclicBarrier(3),newBound=new CyclicBarrier(2),newDone=new CyclicBarrier(2);
         final CountDownLatch resume=new CountDownLatch(1);
         volatile Pair fresh;
@@ -329,6 +332,42 @@ public final class RecoveryNativeHoldout {
                   "matching successor authorizes an empty lease");
             check(admission.fresh(now,newEpoch,boundary,SESSION,PEER,true,true,true,true)==SafeRecoveryWindow.Result.REFUSED,
                   "clean lease authorization is one shot");
+            // A real local callback can race with the admitted handoff: once
+            // EOF has freed the old native lock, the solo frame entry point
+            // does work. Inject on the owner thread, not by forging a flag.
+            if(role==cut.localProgressRole){
+                int guestFrames=stat(core,5);
+                int rc=frameSolo(core,0,pixels);
+                check(rc>=0&&cycles(core)>frozen&&stat(core,2)==4,
+                      "local solo callback really advanced the synthetic game after admission, rc="+rc+
+                      " cycles="+cycles(core)+" old="+frozen+" prior/new guest frames="+guestFrames+"/"+stat(core,5));
+                // One host video frame may end at the precise raster boundary
+                // before the fixture increments its guest frame marker.
+                if(stat(core,5)==guestFrames){
+                    check(frameSolo(core,0,pixels)>=0&&stat(core,2)==4,"bounded second solo frame, no extra transfer");
+                }
+                check(stat(core,5)>guestFrames&&stat(core,2)==4,"guest code actually observed a new frame");
+            }
+            long localCycles=cycles(core);
+            int localFrames=stat(core,5),localStage=stat(core,3);
+            boolean stillHere=localCycles==frozen&&stat(core,2)==boundary&&stat(core,4)==0&&
+                localStage==2&&!DirectLinkNative.multi(core)&&DirectLinkNative.transfer(core)==0;
+            long otherVote=witness(cut.freshControl.at(role),role,3,stillHere?newEpoch:0,cut.nonce,serialEpoch,boundary);
+            check(otherVote==0||otherVote==newEpoch,"invalid final vote");
+            check(cycles(core)==localCycles&&stat(core,5)==localFrames&&stat(core,3)==localStage,
+                  "voting must not rewrite or advance the observed native state");
+            if(cut.localProgressRole>=0){
+                check(!((stillHere)&&(otherVote==newEpoch))&&
+                      (role==cut.localProgressRole?!stillHere&&otherVote==newEpoch:stillHere&&otherVote==0),
+                      "one late local callback causes a bilateral refusal before attaching");
+                check(!owner.running()&&stat(core,2)==4&&stat(core,6)==15&&stat(core,1)==1&&
+                      read(core,0x0e000008,1)==(role==0?0x62:0xae),
+                      "refusal retains once-only old results and private SRAM, no rollback");
+                check(admission.fresh(now,newEpoch,boundary,SESSION,PEER,true,true,true,true)==SafeRecoveryWindow.Result.REFUSED,
+                      "raced attempt cannot be retried");
+                return;
+            }
+            check(stillHere&&otherVote==newEpoch,"both pre-bind votes must confirm a quiet core");
             check(owner.start(core,role,new DirectLanChannel(role==0?cut.fresh.host:cut.fresh.guest)),"same owner, new pinned cable");
             cut.newBound.await(5,TimeUnit.SECONDS);
             start=System.nanoTime();
@@ -345,8 +384,8 @@ public final class RecoveryNativeHoldout {
             throw new AssertionError("did not complete after sealed reconnect");
         } finally {owner.stop();close(core);}
     }
-    private static void sealedRecovery(String[] args,KeyManagerFactory km,X509Certificate cert,ExecutorService jobs,boolean wrongEpoch)throws Exception{
-        SealedCut cut=new SealedCut(wrongEpoch);
+    private static void sealedRecovery(String[] args,KeyManagerFactory km,X509Certificate cert,ExecutorService jobs,boolean wrongEpoch,int localProgressRole)throws Exception{
+        SealedCut cut=new SealedCut(wrongEpoch,localProgressRole);
         try(Pair old=new Pair(km,cert,jobs);ControlPair control=new ControlPair(km,cert,jobs)){
             Future<?> a=jobs.submit(()->{sealedPlayer(args[2],0,old,control,cut);return null;});
             Future<?> b=jobs.submit(()->{sealedPlayer(args[3],1,old,control,cut);return null;});
@@ -366,6 +405,8 @@ public final class RecoveryNativeHoldout {
         }
         System.out.println(wrongEpoch?
             "PASS wrong fresh epoch after a real bilateral idle seal: both native cores remain paused at four IRQs":
+            localProgressRole>=0?
+            "PASS late solo frame from role "+localProgressRole+" after fresh agreement blocks both binds, preserves observed native state":
             "PASS sealed four old native IRQs and transcript before cut; same cores receive four new IRQs exactly once");
     }
     public static void main(String[] args)throws Exception{
@@ -378,8 +419,10 @@ public final class RecoveryNativeHoldout {
         X509Certificate certificate=(X509Certificate)store.getCertificate("test");
         ExecutorService jobs=Executors.newFixedThreadPool(4);
         jointCutoff(args,km,certificate,jobs);
-        sealedRecovery(args,km,certificate,jobs,true);
-        sealedRecovery(args,km,certificate,jobs,false);
+        sealedRecovery(args,km,certificate,jobs,true,-1);
+        sealedRecovery(args,km,certificate,jobs,false,0);
+        sealedRecovery(args,km,certificate,jobs,false,1);
+        sealedRecovery(args,km,certificate,jobs,false,-1);
         Cut c=new Cut();
         try(Pair old=new Pair(km,certificate,jobs)){
             Future<?> a=jobs.submit(()->{player(args[2],0,old,c);return null;});

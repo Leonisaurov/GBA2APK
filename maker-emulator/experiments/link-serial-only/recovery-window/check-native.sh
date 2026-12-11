@@ -44,4 +44,8 @@ if ! timeout 40 "${j}java" -ea -cp "$temp" com.gitsnup.mgbaandroid.RecoveryNativ
     "$temp/link.so" "$temp/key.p12" "$temp/role0.gba" "$temp/role1.gba" "$temp/unsafe0.gba" "$temp/unsafe1.gba" >"$temp/result" 2>&1; then
   tail -60 "$temp/result" >&2;exit 1
 fi
-grep '^PASS ' "$temp/result"
+# Native logging may interleave a prefix with a complete Java status marker.
+for marker in 'PASS sealed four old native IRQs' 'PASS late solo frame from role 0' 'PASS late solo frame from role 1'; do
+  if ! grep -Fq "$marker" "$temp/result"; then tail -60 "$temp/result" >&2;exit 1;fi
+done
+sed -n 's/^.*\(PASS .*\)$/\1/p' "$temp/result"
