@@ -34,6 +34,14 @@ final class CheatDiagnostics {
         if(entries>0)return "No hay resultados con estos filtros.";
         return status!=null?status:"No hay códigos disponibles.";
     }
+    static String pickerSummary(int selected,int visible,int unsupported,String freshness,boolean refreshFailed){
+        String counts=selected+" elegidos · "+visible+" resultados";
+        String refusal=unsupported>0?"\nFormato no admitido: "+unsupported:"";
+        // This footer is intentionally compact. Put a failed refresh before
+        // metadata that may be ellipsized, and do not make the old list seem empty.
+        String retained=refreshFailed?"No se actualizó. Se conserva la copia.\n":"";
+        return retained+counts+refusal+freshness;
+    }
     static String explanation(CheatCatalog.ParseReport parsed,int accepted,java.util.Map<Reason,Integer> rejected){
         StringBuilder out=new StringBuilder("En el catálogo: "+parsed.total+" · admitidos: "+accepted);
         if(parsed.badSyntax>0)out.append("\nFormato no admitido: ").append(parsed.badSyntax);

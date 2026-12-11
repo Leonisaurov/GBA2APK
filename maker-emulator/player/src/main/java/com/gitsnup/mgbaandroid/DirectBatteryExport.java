@@ -98,7 +98,7 @@ final class DirectBatteryExport {
     private void finish(boolean success,int count){
         writing=false;
         if(visible())tell(success?"Respaldo .sav guardado ("+count+" bytes).":
-            "No pude verificar el archivo de respaldo. El guardado del juego no se cambió.");
+            "No pude verificar la copia .sav. El archivo elegido puede estar incompleto; tu partida no cambió.");
     }
 
     private boolean isLocal(Uri uri){
@@ -134,7 +134,10 @@ final class DirectBatteryExport {
                     try{return Os.write(fd,data,offset,count);}catch(ErrnoException e){throw new IOException(e);}
                 }
                 @Override public int read(byte[] data,int count)throws IOException {
-                    try{return Os.read(fd,data,0,count);}catch(ErrnoException e){throw new IOException(e);}
+                    try{
+                        int n=Os.read(fd,data,0,count);
+                        return n==0?-1:n;
+                    }catch(ErrnoException e){throw new IOException(e);}
                 }
                 @Override public void sync() throws IOException {fd.sync();}
             },bytes);

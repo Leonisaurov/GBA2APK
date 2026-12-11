@@ -9,6 +9,7 @@ final class BatteryBackup {
         long length() throws IOException;
         void rewind() throws IOException;
         int write(byte[] bytes,int offset,int count) throws IOException;
+        /** Returns a positive byte count, or -1 at end of file. */
         int read(byte[] bytes,int count) throws IOException;
         void sync() throws IOException;
     }
@@ -40,7 +41,8 @@ final class BatteryBackup {
                 if(actual[i]!=bytes[offset+i])throw new IOException("Backup readback differs");
             offset+=n;
         }
-        if(target.read(actual,1)>0)throw new IOException("Unexpected backup suffix");
+        if(target.read(actual,1)!=-1 || target.length()!=bytes.length)
+            throw new IOException("Could not verify backup end");
     }
 
     static String filename(CharSequence label){
