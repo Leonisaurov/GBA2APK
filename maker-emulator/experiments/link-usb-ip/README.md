@@ -32,3 +32,19 @@ Different lab routes:
 Run `bash check.sh` for policy controls. The next gate is to observe a
 real OS-selected USB network, prove source/route on both ends and exercise
 disconnect; keep the product path disabled without that evidence.
+
+`UsbIpLease` models serialized callback delivery for an explicitly selected
+handle/generation. A bare availability signal or early link properties
+cannot open a session. Later callbacks must attest an exclusive USB
+transport followed by a valid source/peer route for that same generation.
+Loss, reclassification, or changed selected link properties retires an
+admitted USB owner once; the retired lease cannot rearm. The harness keeps
+an independent Wi-Fi sentinel and checks it survives all these events,
+including a Wi-Fi callback with the exact same subnet.
+
+This does not instantiate Android ConnectivityManager, bind a real socket,
+authenticate a peer, inspect actual routing, or observe any emulated or
+physical USB network. Keep the Player's USB transport disabled. When an
+eligible Android environment is available, first observe its actual
+NetworkCapabilities/LinkProperties without a socket; only then proceed
+with a separate Android adapter and authentication evidence.
