@@ -81,6 +81,17 @@ public final class LibretroCheatCatalogTest {
             .equals("2 elegidos · 3 resultados\nFormato no admitido: 1\nConsultada: 11/12/26, 1:32"));
         String explanation=CheatDiagnostics.explanation(en.report,1,java.util.Collections.emptyMap());
         check(explanation.contains("Formato no admitido: 1")&&!explanation.contains("Datos inválidos"));
+        // Exercise the same provider artifact conversion used for a fresh or
+        // cached exact-edition result, including the text shown in its details.
+        LibretroCheatCatalog.Match partiallyCorrupt=LibretroCheatCatalog.fromArtifact(name,revision,en.artifact,raw(
+            "cheats = 3\ncheat0_desc=\"Conflicting row\"\ncheat0_code=\"82000000 0001\"\ncheat00_code=broken\n"+
+            "cheat1_desc=\"Unrelated row\"\ncheat1_code=\"82000002 0002\"\n"+
+            "cheat1024_desc=\"Index outside cap\"\ncheat1024_code=\"82000004 0003\"\n"));
+        check(partiallyCorrupt.rows.size()==1&&partiallyCorrupt.rows.get(0).name.equals("Unrelated row"));
+        String details=CheatDiagnostics.explanation(partiallyCorrupt.report,1,java.util.Collections.emptyMap());
+        check(details.contains("En el catálogo: 3 · admitidos: 1")&&
+              details.contains("Datos inválidos o incompletos: 1")&&
+              details.contains("Por encima del límite de lectura: 1")&&!details.contains("Formato no admitido:"));
         try{LibretroCheatCatalog.identify(raw(dat+game("Other","BPEE","1F1C08FB",EN)),BPEE);throw new AssertionError();}
         catch(IOException expected){}
         try{LibretroCheatCatalog.identify(raw("clrmamepro (\n)\n"+game("../bad","BPEE","1F1C08FB",EN)),BPEE);throw new AssertionError();}

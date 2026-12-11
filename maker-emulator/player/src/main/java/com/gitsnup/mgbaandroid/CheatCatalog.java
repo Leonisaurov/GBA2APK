@@ -12,6 +12,7 @@ final class CheatCatalog {
     static final String SOURCE="https://github.com/libretro/libretro-database";
     static final String US="a9dec84dfe7f62ab2220bafaef7479da0929d066ece16a6885f6226db19085af";
     static final String ES="e32c82bd10f174cf4019123b36f3ef7729105fb6634d9aa6b61413ee5101a55e";
+    private static final int LIBRETRO_INDEX_LIMIT=1024;
     private static final Pattern LIBRETRO=Pattern.compile("(?m)^[ \t]*cheats[ \t]*=");
     private static final Pattern FIELD=Pattern.compile("cheat([0-9]{1,4})_(desc|code)\\s*=\\s*\"([^\"]*)\"\\s*");
     private static final Pattern DECLARED=Pattern.compile("cheats[ \t]*=[ \t]*([0-9]{1,4})");
@@ -80,17 +81,21 @@ final class CheatCatalog {
                 if(declared==-1)declared=Integer.parseInt(header.group(1));else declared=-2;
             }
             Matcher found=INDEXED.matcher(line);
-            if(found.matches())indexed.add(Integer.parseInt(found.group(1)));
+            if(!found.matches())continue;
+            int i=Integer.parseInt(found.group(1));
+            indexed.add(i);
+            if(i>=LIBRETRO_INDEX_LIMIT)continue;
             Matcher m=FIELD.matcher(line);
-            if(!m.matches())continue;
-            int i=Integer.parseInt(m.group(1));
-            if(i>=1024)continue;
+            // Do not revive a valid value when another declaration of the
+            // same row is malformed, including equivalent padded indices.
+            if(!m.matches()){bad.add(i);continue;}
             Map<Integer,String> out="desc".equals(m.group(2))?names:codes;
             if(out.put(i,m.group(3))!=null)bad.add(i);
         }
         ArrayList<Entry> result=new ArrayList<>();
         int invalid=0,syntax=0,limited=0;
         for(int i:indexed){
+            if(i>=LIBRETRO_INDEX_LIMIT){limited++;continue;}
             String title=names.getOrDefault(i,"").trim();
             String raw=codes.get(i);
             if(bad.contains(i)||title.length()<1||title.length()>60||title.matches("(?s).*[\\p{Cc}\\p{Cf}].*")

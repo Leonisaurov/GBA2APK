@@ -27,6 +27,22 @@ public final class CheatCatalogTest {
         require(read("cheat0_desc = \"Prueba\"\ncheat0_code = \"0203f000:12+0203f001:34\"",5).get(0).codes.equals("0203F000:12\n0203F001:34"));
         require(read("cheat0_desc = \"Ejemplo\"\ncheat0_code = \"3203F000+0000+basura\"",0).isEmpty());
         require(read("cheat0_desc = \"Ejemplo\"\ncheat0_code = \"3203F000+0000\"\ncheat0_desc = \"duplicado\"",0).isEmpty());
+        // A malformed duplicate may be a corrupt attempt to replace an
+        // otherwise valid value. Neither order is permission to keep it.
+        String valid0="cheat0_desc = \"Old label\"\ncheat0_code = \"8203F000+1234\"\n";
+        String valid1="cheat1_desc = \"Known other row\"\ncheat1_code = \"8203F002+5678\"\n";
+        String offLimit="cheat1024_desc = \"Outside parser index window\"\ncheat1024_code = \"8203F004+1111\"\n";
+        for(String conflicting:new String[]{"cheat00_code = missing quotes\n",
+                                            "cheat0_desc = \"truncated\n",
+                                            "cheat0_code = \"8203F000+9999\" trailing\n"}){
+            for(String sequence:new String[]{valid0+conflicting,conflicting+valid0}){
+                String collection="cheats = 3\n"+sequence+valid1+offLimit;
+                CheatCatalog.ParseReport report=CheatCatalog.parseLibretro(
+                    new ByteArrayInputStream(collection.getBytes(StandardCharsets.UTF_8)),0);
+                require(report.total==3&&report.invalidFields==1&&report.badSyntax==0&&report.overLimit==1);
+                require(report.rows.size()==1&&report.rows.get(0).name.equals("Known other row"));
+            }
+        }
         List<CheatCatalog.Entry> mgba=read("\ufeff!disabled\r\n# Poción\r\n8203F000 0001\r\n"
           +"!PARv3 raw\n# Otro tipo\n0223F000 00003344\n"
           +"!master\n# directorio no admitido\n0223F000 00005555\n"
