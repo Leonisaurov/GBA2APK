@@ -113,7 +113,7 @@ public final class Game {
     private int[] typedDmaSpans=NO_DMA_FIELDS,typedDmaOffsets=NO_DMA_FIELDS,typedDmaValues=NO_DMA_FIELDS;
     private int bootIrqSrc=-1,bootIrqDst,bootIrqBytes;
     private int[] bootIrqOffsets,bootIrqValues;
-    private java.util.BitSet virtualCrtCode,lockedCrtBank;
+    private java.util.BitSet virtualCrtCode,lockedCrtBank,crtForwarderStarts;
     public interface AudioResources { java.io.InputStream open(String name)throws java.io.IOException; }
     private final AudioResources audioResources;
     public Game(byte[] input) {
@@ -2085,7 +2085,18 @@ public final class Game {
         checkTypedCrtCopy(source,dest,control,bytes);
         for(int t:targets)if((t&1)==0||t<0x080000c1||t>=0x08000000+Program.ROM_LENGTH)
             unsupported("destino del puente CRT fuera de límites");
-        if(virtualCrtCode==null){virtualCrtCode=new java.util.BitSet(0x8000);lockedCrtBank=new java.util.BitSet(0x8000);}
+        if(crtForwarderStarts!=null){
+            // Each row owns twelve instruction bytes plus its four-byte literal.
+            for(int old=crtForwarderStarts.nextSetBit(Math.max(0,p-15));old>=0&&old<p+bytes;
+                old=crtForwarderStarts.nextSetBit(old+1)){
+                if(old<p || old+16>p+bytes || ((old-p)&15)!=0)
+                    unsupported("solapamiento parcial de puentes CRT traducidos");
+            }
+        }else{
+            virtualCrtCode=new java.util.BitSet(0x8000);
+            lockedCrtBank=new java.util.BitSet(0x8000);
+            crtForwarderStarts=new java.util.BitSet(0x8000);
+        }
         if(queuedTileQueue!=null){
             QueuedTileQueue q=queuedTileQueue;
             if(dest<=q.countAddress&&q.countAddress<dest+bytes||
@@ -2099,11 +2110,14 @@ public final class Game {
         lockedCrtBank.set(p,p+bytes);
         for(int i=0,at=p;i<targets.length;i++,at+=16){
             virtualCrtCode.set(at,at+12);
+            crtForwarderStarts.set(at);
             put16(iwram,at+12,targets[i]);
             put16(iwram,at+14,targets[i]>>>16);
         }
     }
     private void clearTypedCrtCode(int from,int to){
+        if(crtForwarderStarts!=null&&to>from)
+            crtForwarderStarts.clear(Math.max(0,from-15),to);
         if(virtualCrtCode!=null){virtualCrtCode.clear(from,to);lockedCrtBank.clear(from,to);}
         if(preparedIwram!=null)preparedIwram.clear(from,to);
         if(missingIwram!=null)missingIwram.clear(from,to);
@@ -2112,7 +2126,8 @@ public final class Game {
     }
     void requireTypedCrtCode(int address,int bytes){
         int p=address-0x03000000;
-        if(virtualCrtCode==null||p<0||p>0x7ffc-bytes||virtualCrtCode.nextClearBit(p)<p+bytes)
+        if(virtualCrtCode==null||p<0||p>0x7ffc-bytes||virtualCrtCode.nextClearBit(p)<p+bytes||
+            (bytes==12&&(crtForwarderStarts==null||!crtForwarderStarts.get(p))))
             unsupported("puente CRT todavía no preparado");
     }
     void putTypedCrtWords(int dest,int[] offset,int[] values){

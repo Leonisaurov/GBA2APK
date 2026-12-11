@@ -112,7 +112,32 @@ final class Check {
         }
         check(stale==(delta!=0||invalid),"forwarder left stale IWRAM or revoked a valid owner");
     }
+    static void bridgeOverlap(int delta)throws Exception{
+        Game g=new Game(new byte[0]);
+        int old=${f.dest},src=0x08000400,ctrl=0x84000004;
+        g.R[0]=src;g.R[1]=old;g.R[2]=ctrl;
+        g.installTypedCrtForwarders(src,old,ctrl,new int[]{0x08000401});
+        g.requireTypedCrtCode(old,12);
+        byte[] before=g.iwram.clone();
+        boolean conflict=delta!=0&&Math.abs(delta)<16,rejected=false;
+        g.R[1]=old+delta;
+        try {g.installTypedCrtForwarders(src,g.R[1],ctrl,new int[]{0x08000405});}
+        catch(IllegalStateException e){
+            if(!e.getMessage().contains("solapamiento parcial de puentes CRT"))throw e;
+            rejected=true;
+        }
+        check(rejected==conflict,"wrong bridge overlap outcome: "+delta);
+        g.requireTypedCrtCode(old,12);
+        if(rejected){
+            check(Arrays.equals(g.iwram,before),"torn bridge wrote bytes");
+            check(g.rw(old+12)==0x08000401,"old literal lost");
+        }else{
+            g.requireTypedCrtCode(old+delta,12);
+            check(g.rw(old+delta+12)==0x08000405,"new literal not installed");
+        }
+    }
     public static void main(String[] args)throws Exception{
+        for(int delta:new int[]{-16,-12,-8,-4,0,4,8,12,16})bridgeOverlap(delta);
         replace(0,false);replace(-16,false);replace(4,false);replace(0,true);
         for(int offset:new int[]{-16,0,4,16,24,32})test(offset);
     }
@@ -131,5 +156,5 @@ try{
         assert.deepEqual(p.entryPoints,[f.dest+Number(thumb)]);
         jvm(f,label);
     }
-    console.log("PASS 16 forwarder ownership and rejection controls, 8 adjacent bank installs and 16 atomic executable-bank ownership refusals");
+    console.log("PASS 36 bridge overlaps/controls, 16 forwarder ownership and rejection controls, 8 adjacent bank installs and 16 atomic executable-bank ownership refusals");
 }finally{fs.rmSync(tmp,{recursive:true,force:true});}
