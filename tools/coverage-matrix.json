@@ -287,6 +287,7 @@
         "detached-postflg-byte",
         "detached-soundcnt-readback",
         "detached-square-frequency-readback",
+        "detached-psg-control-readback",
         "timed-dma",
         "timed-dma-core",
         "affine-dma-resource-audit",
@@ -515,6 +516,9 @@
     },
     "detached-soundcnt-readback": {
       "node": "tools/tests/detached-soundcnt-readback.js"
+    },
+    "detached-psg-control-readback": {
+      "node": "tools/tests/detached-psg-control-readback.js"
     },
     "detached-square-frequency-readback": {
       "node": "tools/tests/detached-square-frequency-readback.js"

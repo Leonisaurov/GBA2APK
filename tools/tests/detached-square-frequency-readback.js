@@ -51,7 +51,7 @@ final class SquareReadback {
     static void directed(boolean t)throws Exception {
         Game g=new Game(new byte[0]);
         write(g,t,0,0x84,0x80);
-        // Independent wave/noise register controls from the unchanged lane.
+        // Neighboring wave/noise controls retain their own independent latches.
         write(g,t,1,0x74,0x4543);write(g,t,1,0x7c,0x40b7);
         for(int off:new int[]{0x64,0x6c})for(int v:VAL)for(int mode=0;mode<3;mode++){
             if(mode==0){write(g,t,0,off,v&255);write(g,t,0,off+1,v>>>8);}
@@ -61,7 +61,8 @@ final class SquareReadback {
             eq(read(g,t,0,off+1),(v>>>8)&0x40,"readable high length bit only");
             eq(read(g,t,1,off),v&0x4000,"halfword control view");
             eq(read(g,t,2,off),v&0x4000,"word view with unchanged zero adjacent halfword");
-            eq(read(g,t,1,0x74),0x4543,"unmodified SOUND3CNT_X");
+            eq(raw(g,0x74),0x4543,"unmodified wave frequency latch");
+            eq(read(g,t,1,0x74),0x4000,"masked wave control view");
             eq(read(g,t,1,0x7c),0x40b7,"unmodified SOUND4CNT_H");
         }
         write(g,t,1,0x62,0xf080);write(g,t,1,0x68,0xf080);
