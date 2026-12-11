@@ -6,6 +6,8 @@ import io
 import re
 import subprocess
 import tempfile
+import time
+import xml.etree.ElementTree as ET
 import zipfile
 from importlib.util import spec_from_file_location,module_from_spec
 from pathlib import Path
@@ -48,6 +50,43 @@ class Device(old.Device,catalog.CatalogDevice):
     current_focus=catalog.CatalogDevice.current_focus
     wait_toolbar=catalog.CatalogDevice.wait_toolbar
     submit_android28_save=retail.Device.submit_android28_save
+
+    def cancel_surface(self):
+        nodes=self.dump()
+        focus=self.current_focus()
+        if focus=="documentsui" and any(self.is_title_editor(n) and old.SAFE_NAME.fullmatch(n.get("text",""))
+                                        for n in nodes):
+            return "picker"
+        if (focus in ("player-direct","player-owned-other-window","unavailable") and self.resumed()=="player-direct"
+                and any(self.word("Menú del juego")(n) and old.lab.actionable(n) for n in nodes)):
+            return "player"
+        return "transition"
+
+    def cancel_export(self):
+        # API35 does not always expose the IME field used by the API28
+        # harness. Back may hide the keyboard first or close DocumentsUI at
+        # once. Never send a second Back on a Player or an unowned surface.
+        cancel_owned_picker(self.cancel_surface,self.back)
+        self.wait_toolbar()
+
+def cancel_owned_picker(surface,back,pause=time.sleep,clock=time.monotonic):
+    stop=clock()+30
+    backs=0
+    picker_streak=0
+    while clock()<stop:
+        try:kind=surface()
+        except (subprocess.CalledProcessError,subprocess.TimeoutExpired,ET.ParseError):kind="transition"
+        if kind=="player":
+            if backs:return
+            raise AssertionError("Expected DocumentsUI before cancellation")
+        picker_streak=picker_streak+1 if kind=="picker" else 0
+        if picker_streak>=2 and backs<2:
+            back()
+            backs+=1
+            picker_streak=0
+            pause(.75)
+        else:pause(.25)
+    raise AssertionError(f"Did not reach the owned Player after {backs} picker backs")
 
 def run(args):
     import os
@@ -101,6 +140,23 @@ def self_test():
     catalog.check_startup_guard()
     assert Device.current_focus is catalog.CatalogDevice.current_focus
     assert Device.submit_android28_save is retail.Device.submit_android28_save
+    def check_cancel(sequence,need,should_pass):
+        states=iter(sequence)
+        now=[0]
+        backs=[]
+        try:
+            cancel_owned_picker(lambda:next(states,"transition"),lambda:backs.append(now[0]),
+                pause=lambda dt:now.__setitem__(0,now[0]+dt),clock=lambda:now[0])
+        except AssertionError:
+            assert not should_pass
+        else:assert should_pass
+        assert len(backs)==need
+    check_cancel(["picker","picker","transition","player"],1,True)
+    check_cancel(["picker","picker","transition","picker","picker","player"],2,True)
+    check_cancel(["picker","picker","transition","picker","transition","player"],1,True)
+    check_cancel(["transition","player"],0,False)
+    check_cancel(["transition"],0,False)
+    check_cancel(["picker"]*12,2,False)
     print("PASS generation-side reuse guards and API35 chooser; Android not run")
 
 if __name__=="__main__":
