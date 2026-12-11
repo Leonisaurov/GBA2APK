@@ -115,11 +115,18 @@ holds an actual successful picker callback in memory, invokes Activity.recreate(
 then checks forwarding the old callback to the replacement's adapter does not
 reach its queue. The test does not claim Android routes that callback to a new
 Activity on its own. A fresh selection must reach the new owner exactly once with the
-expected length and SHA-256. This is a host queue, not a JNI scanner test.
-It proves no real card, production Activity, permissions, camera or microphone.
+expected length and SHA-256. The optional native lab queues that one authored
+strip into a pinned Maker mGBA core on the owner thread, consumes it through
+the scanner's guest bus, checks the exact dot transition, then checks that
+its synthetic SRAM has not changed. The host command
+`bash android-lab/check-native-owner.sh` verifies the common JNI source with
+the pinned static PIC build, `MGBA_SOURCE`, `MGBA_PIC` and `JNI_HEADERS`.
+It refuses a late read after owner close, stale handle even on the same
+thread, foreign threads, duplicate scan and ordinary carts. This is a lab
+only, not a production Activity, permissions, camera, microphone or card test.
 
 Run `python3 android-lab/smoke.py --self-test` for selector and trace controls.
 Only the Android job may report
-`EREADER_REAL_DOCUMENTSUI_CANCEL_RECREATE_FRESH_OK`. The job uses a throwaway
+`EREADER_REAL_DOCUMENTSUI_NATIVE_SCAN_OK`. The job uses a throwaway
 test APK and an isolated AOSP API 35 emulator; it produces no release or
 workflow artifacts.

@@ -12,7 +12,7 @@ jobs:
   documents-ui:
     if: github.repository == 'Leonisaurov/GBA2APK' && github.ref == 'refs/heads/maker-ereader-jni-lab'
     runs-on: ubuntu-24.04
-    timeout-minutes: 25
+    timeout-minutes: 40
     defaults:
       run:
         shell: bash
@@ -45,6 +45,7 @@ jobs:
           cp -a "$runner_sdk/licenses" "$sdk/licenses"
           "$sdk/cmdline-tools/latest/bin/sdkmanager" --sdk_root="$sdk" \
             'platform-tools' 'emulator' 'platforms;android-35' 'build-tools;35.0.0' \
+            'ndk;28.1.13356709' 'cmake;3.22.1' \
             'system-images;android-35;default;x86_64'
           printf 'ANDROID_HOME=%s\nANDROID_SDK_ROOT=%s\n' "$sdk" "$sdk" >> "$GITHUB_ENV"
       - name: Cancel, recreate, and import through the real system picker
@@ -71,14 +72,28 @@ jobs:
           trap 'cleanup "$?"' EXIT
           trap 'exit 143' TERM
           trap 'exit 130' INT
-          mkdir "$tmp/classes" "$tmp/dex"
+          export NATIVE_OUT="$tmp/native" NATIVE_JOBS=2
+          bash ../../scripts/build-native.sh x86_64
+          core="$NATIVE_OUT/object-x86_64/mgba"
+          src="$NATIVE_OUT/upstream"
+          ndk="$sdk/ndk/28.1.13356709/toolchains/llvm/prebuilt/linux-x86_64/bin"
+          cp "$src/src/gba/cart/ereader.c" "$tmp/hardened.c"
+          patch --silent "$tmp/hardened.c" < mgba-reader-bounds.patch
+          mkdir -p "$tmp/classes" "$tmp/dex" "$tmp/dex/lib/x86_64"
+          "$ndk/x86_64-linux-android29-clang" -shared -fPIC -O2 -std=gnu11 -D_GNU_SOURCE \
+              -DENABLE_VFS -DENABLE_DIRECTORIES -DM_CORE_GBA -DCHECK_EREADER_OWNER \
+              -I"$src/include" -I"$core/include" android-lab/native-reader-lab.c \
+              "$tmp/hardened.c" "$core/libmgba.a" -llog -lz -ldl -lm \
+              -Wl,-z,max-page-size=16384 -o "$tmp/dex/lib/x86_64/libereader_saf_lab.so"
+          "$ndk/llvm-readelf" -lW "$tmp/dex/lib/x86_64/libereader_saf_lab.so" |
+            awk '$1=="LOAD" {seen++; if($NF!="0x4000") bad++} END{exit(!seen || bad)}'
           jar="$sdk/platforms/android-35/android.jar"
-          javac --release 8 -cp "$jar" -d "$tmp/classes" java/*.java android-lab/ReaderSafActivity.java
+          javac --release 8 -cp "$jar" -d "$tmp/classes" java/*.java android-lab/{ReaderSafActivity,NativeReaderLab}.java
           mapfile -t classes < <(find "$tmp/classes" -name '*.class' | sort)
           d8 --min-api 29 --lib "$jar" --output "$tmp/dex" "${classes[@]}"
           aapt2 link -I "$jar" --manifest android-lab/AndroidManifest.xml -o "$tmp/unsigned.apk"
-          (cd "$tmp/dex"; zip -q "$tmp/unsigned.apk" classes.dex)
-          zipalign -f 4 "$tmp/unsigned.apk" "$tmp/aligned.apk"
+          (cd "$tmp/dex"; zip -q "$tmp/unsigned.apk" classes.dex; zip -q -0 "$tmp/unsigned.apk" lib/x86_64/libereader_saf_lab.so)
+          zipalign -P 16 -f 4 "$tmp/unsigned.apk" "$tmp/aligned.apk"
           set +x
           export LAB_PASS="$(openssl rand -hex 32)"
           keytool -genkeypair -keyalg RSA -keysize 2048 -alias ereaderqa -dname CN=ReaderSafFixture \

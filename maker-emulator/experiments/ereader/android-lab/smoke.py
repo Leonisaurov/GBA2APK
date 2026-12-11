@@ -11,7 +11,7 @@ PACKAGE = "org.gba2apk.ereadersaflab"
 ACTIVITY = PACKAGE + "/com.gitsnup.mgbaandroid.ReaderSafActivity"
 FIRST = 0x7301
 NAME = "gba2apk-saf-qa-dots.raw"
-DIGEST = hashlib.sha256(bytes((17+29*i) % 256 for i in range(1872))).hexdigest()
+DIGEST = hashlib.sha256(bytes([2])+bytes(1871)).hexdigest()
 
 
 def tap_point(xml, labels, picker=False):
@@ -36,15 +36,19 @@ def validate_trace(logs):
         f"LAUNCHED 1 {FIRST+1}", f"CAPTURED_BEFORE_RECREATE 1 {FIRST+1}", f"DESTROY 1 {FIRST+1}",
         f"CREATE 2 {FIRST+1} IDLE", f"RESULT 2 {FIRST+1} -1 false true",
         f"LAUNCHED 2 {FIRST+2}", f"RESULT 2 {FIRST+2} -1 true true",
-        f"QUEUED 2 {FIRST+2} 1872 {DIGEST}", f"DRAIN_DONE 2 {FIRST+2} QUEUED",
+        f"NATIVE_SCANNED 2 {FIRST+2} 1872 {DIGEST}", f"DRAIN_DONE 2 {FIRST+2} QUEUED",
     ]
     for line in expected:
         if logs.count(line) != 1:
             raise AssertionError(f"Missing or repeated trace event: {line}")
-    if logs.count("QUEUED ") != 1:
+    if logs.count("NATIVE_SCANNED ") != 1:
         raise AssertionError("Stale or duplicate result reached the queue")
     # Consecutive app and worker log entries may interleave, but the worker
     # completion and visible marker are fenced by the exact request code.
+    # The first owner's closure reports zero native scans, and the sole
+    # scan must originate from the fresh callback on the second owner.
+    if logs.count("NATIVE_CLOSED 1 0") != 1 or logs.count("NATIVE_CLOSED 2 1") != 1:
+        raise AssertionError("native owners did not close with the expected scan counts")
     begin, cancelled, old_launch, held, retired, new, stale, fresh = [
         logs.index(expected[i]) for i in (0,4,5,6,7,8,9,10)]
     if not begin < cancelled < old_launch < held < retired < new < stale < fresh:
@@ -121,8 +125,11 @@ def run(serial, apk):
         documents()
         pick_fixture()
         mark(f"DRAIN_DONE 2 {FIRST+2} QUEUED")
+        mark("NATIVE_CLOSED 1 0")
+        tap("Close lab core")
+        mark("NATIVE_CLOSED 2 1")
         validate_trace(logs())
-        print("EREADER_REAL_DOCUMENTSUI_CANCEL_RECREATE_FRESH_OK")
+        print("EREADER_REAL_DOCUMENTSUI_NATIVE_SCAN_OK")
     finally:
         # The workflow discards the entire AVD after diagnostics.
         adb("shell","rm","-f","/data/local/tmp/ereader-saf-qa.xml")
@@ -138,18 +145,18 @@ def self_test():
         pass
     else:
         raise AssertionError("non-picker node passed picker-gated selection")
-    clean = "\n".join((
+    clean = "\n".join(("NATIVE_CLOSED 1 0", "NATIVE_CLOSED 2 1",
         f"CREATE 1 {FIRST-1} IDLE", "FIXTURE_READY", f"LAUNCHED 1 {FIRST}",
         f"RESULT 1 {FIRST} 0 true false", "CANCEL_IDLE 1 IDLE", f"LAUNCHED 1 {FIRST+1}",
         f"CAPTURED_BEFORE_RECREATE 1 {FIRST+1}", f"DESTROY 1 {FIRST+1}", f"CREATE 2 {FIRST+1} IDLE", f"RESULT 2 {FIRST+1} -1 false true",
         f"LAUNCHED 2 {FIRST+2}", f"RESULT 2 {FIRST+2} -1 true true",
-        f"QUEUED 2 {FIRST+2} 1872 {DIGEST}", f"DRAIN_DONE 2 {FIRST+2} QUEUED",
+        f"NATIVE_SCANNED 2 {FIRST+2} 1872 {DIGEST}", f"DRAIN_DONE 2 {FIRST+2} QUEUED",
     ))
     validate_trace(clean)
-    for bad in (clean.replace(" -1 false true"," -1 true true"),
-                clean+f"\nQUEUED 2 {FIRST+1} 1872 {DIGEST}",
+    for bad in (clean.replace("NATIVE_CLOSED 2 1","NATIVE_CLOSED 2 0"),clean.replace(" -1 false true"," -1 true true"),
+                clean+f"\nNATIVE_SCANNED 2 {FIRST+1} 1872 {DIGEST}",
                 clean.replace(f"CREATE 2 {FIRST+1}",f"CREATE 2 {FIRST-1}"),
-                clean.replace(f"QUEUED 2 {FIRST+2} 1872 {DIGEST}",f"QUEUED 2 {FIRST+2} 1872 "+64*"f")):
+                clean.replace(f"NATIVE_SCANNED 2 {FIRST+2} 1872 {DIGEST}",f"NATIVE_SCANNED 2 {FIRST+2} 1872 "+64*"f")):
         try:
             validate_trace(bad)
         except AssertionError:

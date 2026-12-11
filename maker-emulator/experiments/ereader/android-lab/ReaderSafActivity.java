@@ -25,6 +25,8 @@ public final class ReaderSafActivity extends Activity {
     private static final int FIRST = 0x7301;
     private final ExecutorService io = Executors.newSingleThreadExecutor();
     private HandlerThread core;
+    private Handler coreHandler;
+    private long nativeSession; // emulation-owner thread only
     private EReaderImportOwner owner;
     private EReaderPickerRequests requests;
     private int generation;
@@ -49,6 +51,12 @@ public final class ReaderSafActivity extends Activity {
                 state == null ? FIRST-1 : state.getInt("highest"));
         core = new HandlerThread("DisposableReaderQueue");
         core.start();
+        coreHandler = new Handler(core.getLooper());
+        coreHandler.post(() -> {
+            nativeSession=NativeReaderLab.open(true);
+            if (nativeSession==0) throw new IllegalStateException("native session unavailable");
+            marker("NATIVE_OPEN "+generation+" "+nativeSession);
+        });
         owner = new EReaderImportOwner(core);
         LinearLayout layout = new LinearLayout(this);
         layout.setOrientation(LinearLayout.VERTICAL);
@@ -73,6 +81,11 @@ public final class ReaderSafActivity extends Activity {
         layout.addView(fixture);
         layout.addView(picker);
         layout.addView(delayedPicker);
+        Button finish = new Button(this);
+        finish.setText("Close lab core");
+        finish.setAllCaps(false);
+        finish.setOnClickListener(v -> finish());
+        layout.addView(finish);
         setContentView(layout);
         marker("CREATE "+generation+" "+requests.highestUsed()+" "+owner.state());
         if (generation == 2 && pendingForRecreatedActivity != null) {
@@ -97,7 +110,7 @@ public final class ReaderSafActivity extends Activity {
         // Known synthetic verifier input. This demonstrates framing and byte
         // handoff, not card protocol fidelity; no device data is read.
         byte[] bytes = new byte[EReaderRaw.SHORT];
-        for (int i=0;i<bytes.length;i++) bytes[i]=(byte)(17+29*i);
+        bytes[0] = 2;
         Uri row = null;
         try {
             ContentValues values = new ContentValues();
@@ -143,7 +156,7 @@ public final class ReaderSafActivity extends Activity {
             marker("CANCEL_IDLE "+generation+" "+owner.state());
             return;
         }
-        Handler target = new Handler(core.getLooper());
+        Handler target = coreHandler;
         target.post(new Runnable() {
             int count;
             @Override public void run() {
@@ -152,7 +165,10 @@ public final class ReaderSafActivity extends Activity {
                         StringBuilder hash = new StringBuilder();
                         for (byte b : MessageDigest.getInstance("SHA-256").digest(bytes))
                             hash.append(String.format(java.util.Locale.ROOT,"%02x",b&255));
-                        marker("QUEUED "+generation+" "+request+" "+bytes.length+" "+hash);
+                        if (!NativeReaderLab.queueAndScan(nativeSession,bytes)) return false;
+                        if (NativeReaderLab.completed(nativeSession)!=1)
+                            throw new AssertionError("wrong native completion count");
+                        marker("NATIVE_SCANNED "+generation+" "+request+" "+bytes.length+" "+hash);
                         return true;
                     } catch (java.security.NoSuchAlgorithmException ex) {
                         throw new AssertionError(ex);
@@ -175,6 +191,15 @@ public final class ReaderSafActivity extends Activity {
         requests.retire();
         owner.close();
         io.shutdownNow();
+        coreHandler.post(() -> {
+            int count=NativeReaderLab.completed(nativeSession);
+            if (count<0 || !NativeReaderLab.close(nativeSession))
+                throw new IllegalStateException("native owner close changed save state");
+            if (NativeReaderLab.completed(nativeSession)!=-1)
+                throw new AssertionError("closed native session stayed addressable");
+            nativeSession=0;
+            marker("NATIVE_CLOSED "+generation+" "+count);
+        });
         core.quitSafely();
         marker("DESTROY "+generation+" "+requests.highestUsed());
         super.onDestroy();
