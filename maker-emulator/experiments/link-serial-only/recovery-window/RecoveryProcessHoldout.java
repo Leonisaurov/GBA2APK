@@ -90,12 +90,104 @@ public final class RecoveryProcessHoldout {
         check(admission.fresh(now,2,boundary,session,peer,true,true,true,true)==SafeRecoveryWindow.Result.REFUSED,
               "late agreement replay cannot reacquire a retired lease");
     }
+    private static final class FirstModeChannel implements DirectLinkOwner.Channel {
+        private final DirectLanChannel actual;
+        private final boolean sendingFirst;
+        private DirectLinkOwner.Packet queued,heldReply;
+        int transmitted,decoded,ownerReceipts;
+        FirstModeChannel(DirectLanWire wire,boolean sendingFirst){
+            this.actual=new DirectLanChannel(wire);this.sendingFirst=sendingFirst;
+        }
+        private void firstMode(DirectLinkOwner.Packet p){
+            check(p.valid()&&p.kind==DirectLinkOwner.MODE&&p.epoch==1&&p.word==0,
+                  "expected exactly the first MODE off packet of the new serial owner");
+        }
+        public boolean send(DirectLinkOwner.Packet p){
+            firstMode(p);
+            if(sendingFirst){
+                check(transmitted==0,"no second early serial packet");
+                if(!actual.send(p))return false;
+                transmitted++;return true;
+            }
+            // Test-only TX hold: retain the response without putting it on
+            // the wire. It is then discarded on the injected cut.
+            check(heldReply==null,"exactly one reply attempted");
+            heldReply=p;return true;
+        }
+        void decodeFirst()throws Exception{
+            check(!sendingFirst&&decoded==0,"fresh receiver only");
+            long began=System.nanoTime();
+            while(since(began)<2200){
+                queued=actual.poll();
+                if(queued!=null){firstMode(queued);decoded++;return;}
+                if(actual.isClosed())break;
+                Thread.sleep(5);
+            }
+            throw new AssertionError("first MODE did not arrive on the actual authenticated TLS wire");
+        }
+        public DirectLinkOwner.Packet poll(){
+            if(queued!=null){
+                DirectLinkOwner.Packet p=queued;queued=null;ownerReceipts++;return p;
+            }
+            check(actual.poll()==null,"unexpected second serial packet");
+            return null;
+        }
+        public boolean isClosed(){return actual.isClosed();}
+        public void close(){queued=null;heldReply=null;actual.close();}
+    }
+    private static void cutAtFirstMode(Side fresh,DirectLinkOwner owner,long core,int role,int[] pixels,
+            boolean observe,long nonce,long nativeEpoch,long boundary,long frozen,
+            SafeRecoveryWindow admission,long now,String session,String peer)throws Exception{
+        // Exercise opposite transmit directions in the two cut placements.
+        boolean sender=role==(observe?1:0);
+        FirstModeChannel channel=new FirstModeChannel(fresh.serial,sender);
+        check(owner.start(core,role,channel)&&cycles(core)==frozen,"both owners bind a new clean cable");
+        check(witness(fresh.control,role,4,2,nonce,nativeEpoch,boundary)==2,"both bound before the first MODE");
+        if(sender){
+            check(owner.render(core,0,pixels,now)!=DirectLinkOwner.SOLO&&channel.transmitted==1&&
+                  channel.ownerReceipts==0&&cycles(core)>frozen,"only one early MODE transmitted");
+        }
+        check(witness(fresh.control,role,5,sender?1:0,nonce,nativeEpoch,boundary)==(sender?0:1),
+              "sender has attempted exactly one MODE, receiver has not run");
+        if(!sender){
+            channel.decodeFirst();
+            check(channel.ownerReceipts==0&&cycles(core)==frozen,"TLS receipt is earlier than native owner receipt");
+            if(observe){
+                check(owner.render(core,0,pixels,now)!=DirectLinkOwner.SOLO&&channel.ownerReceipts==1&&
+                      channel.heldReply!=null&&channel.transmitted==0&&cycles(core)>frozen,
+                      "owner actually consumed first MODE while its own reply remained held");
+            }else{
+                check(channel.queued!=null&&channel.heldReply==null,"packet decoded but still pending owner");
+            }
+        }
+        long last=cycles(core);
+        int lastGuestFrames=stat(core,5);
+        check(witness(fresh.control,role,6,sender?0:(observe?2:1),nonce,nativeEpoch,boundary)==
+              (sender?(observe?2:1):0),"bound cut at exact receipt point");
+        if(!sender)channel.close();
+        else{
+            long began=System.nanoTime();
+            while(!channel.isClosed()&&since(began)<2500)Thread.sleep(5);
+            check(channel.isClosed(),"first sender observes real peer EOF");
+        }
+        check(owner.render(core,0,pixels,now)==DirectLinkOwner.SOLO&&!owner.running()&&!owner.start(core,role,channel),
+              "cut detaches and closed channel cannot rebind");
+        check(cycles(core)==last&&stat(core,5)==lastGuestFrames&&stat(core,2)==4&&stat(core,6)==15&&stat(core,1)==1&&
+              stat(core,4)==0&&read(core,0x0e000008,1)==(role==0?0x62:0xae)&&
+              channel.transmitted==(sender?1:0)&&channel.decoded==(sender?0:1)&&
+              channel.ownerReceipts==(!sender&&observe?1:0)&&channel.queued==null&&channel.heldReply==null,
+              "preserve actual local progress and four original IRQs, discard transient MODE/reply");
+        check(admission.fresh(now,2,boundary,session,peer,true,true,true,true)==SafeRecoveryWindow.Result.REFUSED,
+              "the old seal no longer authorizes replay after first traffic");
+        check(witness(fresh.control,role,7,0,nonce,nativeEpoch,boundary)==0,"both retired the raced session");
+    }
     private static void run(String[] args)throws Exception{
         final int role=Integer.parseInt(args[3]);
         final String scenario=args[4],session="independent-native-seal",peer="fixture-pair";
         check(role==0||role==1,"valid role");
         int revokeRole=scenario.equals("first-cut-host")?0:scenario.equals("first-cut-guest")?1:-1;
-        check(scenario.equals("quiet")||scenario.equals("expire")||scenario.equals("leave")||revokeRole>=0,"valid scenario");
+        boolean modeCut=scenario.equals("mode-cut-queued")||scenario.equals("mode-cut-observed");
+        check(scenario.equals("quiet")||scenario.equals("expire")||scenario.equals("leave")||revokeRole>=0||modeCut,"valid scenario");
         boolean host=role==0;
         long chosenNonce=host?new SecureRandom().nextLong():0;
         Path rendezvous=Paths.get(args[5]);
@@ -147,7 +239,7 @@ public final class RecoveryProcessHoldout {
                                    old.nonce,nativeEpoch,boundary);
                 check(other==0||other==2,"valid final vote");
                 boolean both=actual==SafeRecoveryWindow.Result.NEW_CLEAN_EPOCH&&other==2;
-                check(both==(scenario.equals("quiet")||revokeRole>=0),"no unilateral start after one negative decision");
+                check(both==(scenario.equals("quiet")||revokeRole>=0||modeCut),"no unilateral start after one negative decision");
                 check(admission.fresh(now,2,boundary,session,peer,true,true,true,true)==SafeRecoveryWindow.Result.REFUSED,
                       "retired lease never reopens");
                 if(!both){
@@ -161,6 +253,12 @@ public final class RecoveryProcessHoldout {
                     cutBeforeFirstPacket(fresh,owner,core,role,pixels,revokeRole,revokeRole==0?60:160,
                         old.nonce,nativeEpoch,boundary,frozen,admission,now,session,peer);
                     System.out.println("INDEPENDENT_LINK_OK "+scenario+" role="+role+" revoked before first packet");
+                    return;
+                }
+                if(modeCut){
+                    cutAtFirstMode(fresh,owner,core,role,pixels,scenario.equals("mode-cut-observed"),
+                        old.nonce,nativeEpoch,boundary,frozen,admission,now,session,peer);
+                    System.out.println("INDEPENDENT_LINK_OK "+scenario+" role="+role+" retires with four original IRQs");
                     return;
                 }
                 check(owner.start(core,role,new DirectLanChannel(fresh.serial)),"start new empty independent cable");

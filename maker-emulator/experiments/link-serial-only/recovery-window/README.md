@@ -183,3 +183,16 @@ TLS EOF on the serial channel and retires without calling send or poll.
 A separate test sidecar synchronizes the injection and records both
 refusals, not a production feature. Neither core advances from the four
 old IRQs, neither reuses the spent lease, and both keep local SRAM.
+
+A later independent-process cut transmits an actual initial `MODE off`
+packet over the fresh TLS serial wire. One cut is after TLS decode but
+before the receiving owner polls it; the other is after that owner
+polls it. The test holds its response off the wire so the original
+sender does not see it. The owner that ran a video frame may already
+have advanced locally; teardown preserves that post-attempt position
+instead of restoring the old point, while both original four IRQs and
+SRAM remain intact. Neither transfer words nor a new IRQ are credited.
+The pending MODE or held reply is discarded, the closed channel cannot
+bind, and the spent recovery grant cannot replay. No general resumption
+after early traffic is claimed. The test sidecar sets the cut points;
+this is not a new production handshake or behavior for arbitrary loss.
