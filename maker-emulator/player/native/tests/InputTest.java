@@ -21,6 +21,17 @@ public final class InputTest {
         p.key(2,51,B);p.cancelTouch();expect(p.frame(),B);
         p.disconnect(2);expect(p.frame(),0);
         p.touch(1,A);p.clear();expect(p.frame(),0);
+        // A transient tap may already be released when an unrelated source is retired.
+        p.key(101,1,A);p.key(101,1,0);p.disconnect(102);expect(p.frame(),A);expect(p.frame(),0);
+        p.key(103,2,B);p.key(103,2,0);p.cancelTouch();expect(p.frame(),B);expect(p.frame(),0);
+        p.touch(3,START);p.touch(3,0);p.disconnect(105);expect(p.frame(),START);expect(p.frame(),0);
+        p.key(101,1,A);p.key(101,1,0);p.key(105,2,B);p.key(105,2,0);
+        p.disconnect(101);expect(p.frame(),B);expect(p.frame(),0);
+        p.key(101,1,A);p.key(101,1,0);p.disconnect(101);expect(p.frame(),0);
+        p.touch(1,A);p.touch(1,0);p.cancelTouch();expect(p.frame(),0);
+        p.motion(105,1,0,0,0);p.motion(105,0,0,0,0);p.disconnect(101);expect(p.frame(),RIGHT);
+        p.key(101,1,LEFT);p.motion(105,1,0,0,0);p.motion(105,0,0,0,0);
+        expect(p.frame(),LEFT);p.clear();
         System.out.println("PASS independent sources, short press, neutral opposites, axis hysteresis, touch batch, disconnect and focus clear");
     }
 }

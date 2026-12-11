@@ -9,23 +9,41 @@ public final class InputState {
     private final Map<Integer,Integer> touch=new HashMap<>();
     private final Map<Long,Integer> key=new HashMap<>();
     private final Map<Integer,Integer> axis=new HashMap<>(),hat=new HashMap<>();
-    private int held,pending;
+    // A latched edge survives a short release, but only its source should
+    // be retired by a controller disconnect or an Android touch cancel.
+    private final Map<Integer,Integer> pendingDevices=new HashMap<>();
+    private int held,pendingTouch;
     private static int normalize(int k){
         if((k&H)==H) k&=~H;
         if((k&V)==V) k&=~V;
         return k&ALL;
     }
     private void changed(){
-        int next=0;
-        for(int k:touch.values())next|=k;
+        int touchBits=0;
+        for(int k:touch.values())touchBits|=k;
+        int next=touchBits;
         for(int k:key.values())next|=k;
         for(int k:axis.values())next|=k;
         for(int k:hat.values())next|=k;
-        if((next&H)==H)pending&=~H;
-        if((next&V)==V)pending&=~V;
+        int conflicted=((next&H)==H?H:0)|((next&V)==V?V:0);
+        if(conflicted!=0){
+            pendingTouch&=~conflicted;
+            pendingDevices.replaceAll((device,bits)->bits&~conflicted);
+            pendingDevices.values().removeIf(bits->bits==0);
+        }
         next=normalize(next);
-        pending|=next&~held;
+        int edges=next&~held;
+        if(edges!=0){
+            pendingTouch|=edges&touchBits;
+            for(Map.Entry<Long,Integer> entry:key.entrySet())
+                latch((int)(entry.getKey()>>32),edges&entry.getValue());
+            for(Map.Entry<Integer,Integer> entry:axis.entrySet())latch(entry.getKey(),edges&entry.getValue());
+            for(Map.Entry<Integer,Integer> entry:hat.entrySet())latch(entry.getKey(),edges&entry.getValue());
+        }
         held=next;
+    }
+    private void latch(int device,int bits){
+        if(bits!=0)pendingDevices.merge(device,bits,(a,b)->a|b);
     }
     private static <K> void set(Map<K,Integer> m,K id,int k){
         k&=ALL;
@@ -59,17 +77,20 @@ public final class InputState {
     }
     public synchronized void disconnect(int device) {
         key.entrySet().removeIf(e->(int)(e.getKey()>>32)==device);
-        axis.remove(device);hat.remove(device);changed();
-        // Never replay taps belonging only to a removed input device.
-        pending&=held;
+        axis.remove(device);hat.remove(device);pendingDevices.remove(device);changed();
     }
     public synchronized void cancelTouch(){
-        touch.clear(); changed(); pending&=held;
+        touch.clear();pendingTouch=0;changed();
     }
-    public synchronized void clear() {touch.clear();key.clear();axis.clear();hat.clear();held=pending=0;}
+    public synchronized void clear(){
+        touch.clear();key.clear();axis.clear();hat.clear();pendingDevices.clear();held=pendingTouch=0;
+    }
     public synchronized int frame(){
         // Presses shorter than a render clock tick still affect one guest frame.
-        int k=normalize(held | pending);pending=0;return k;
+        int bits=held|pendingTouch;
+        for(int pending:pendingDevices.values())bits|=pending;
+        pendingDevices.clear();pendingTouch=0;
+        return normalize(bits);
     }
     public synchronized int held(){return held;}
 }
