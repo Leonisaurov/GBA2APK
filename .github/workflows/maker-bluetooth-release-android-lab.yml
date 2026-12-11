@@ -1,0 +1,97 @@
+name: Maker 0.1.32 Bluetooth consent and regeneration lab
+'on':
+  workflow_dispatch:
+  push:
+    branches: [maker-classic-release-android-lab]
+permissions:
+  contents: read
+concurrency:
+  group: maker-classic-release-android-lab
+  cancel-in-progress: false
+jobs:
+  real-maker-android:
+    if: github.repository == 'Leonisaurov/GBA2APK' && github.ref == 'refs/heads/maker-classic-release-android-lab' && (github.event_name == 'workflow_dispatch' || contains(github.event.head_commit.message, '[run maker032 android]'))
+    runs-on: ubuntu-24.04
+    timeout-minutes: 45
+    defaults:
+      run:
+        shell: bash
+        working-directory: maker-emulator
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - name: Rebuild both exact Makers with the same ephemeral QA certificate
+        run: |
+          set -euo pipefail
+          umask 077
+          test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
+          old=93cd4261fa5e83d396064971a6c5988f015e578a
+          git merge-base --is-ancestor "$old" HEAD
+          for source in HEAD "$old"; do
+            if git ls-tree -r --name-only "$source" -- . | grep -Ei '\.(gba|agb|gb|gbc|sav|srm|ss[0-9]|state|bios|p12|pfx|jks|keystore|pem|key|pk8)$'; then
+              echo 'Refusing tracked cartridge, save, or signing material.' >&2
+              exit 1
+            fi
+          done
+          export JAVA_HOME="${JAVA_HOME_21_X64:?}"
+          export PATH="$JAVA_HOME/bin:$PATH"
+          test -c /dev/kvm
+          sudo chmod a+rw /dev/kvm
+          test -r /dev/kvm && test -w /dev/kvm
+          runner_sdk="${ANDROID_SDK_ROOT:-${ANDROID_HOME:?}}"
+          tmp="$RUNNER_TEMP/maker-classic-release-exact"
+          mkdir "$tmp"
+          export ANDROID_SDK_ROOT="$tmp/sdk" ANDROID_HOME="$tmp/sdk"
+          mkdir -p "$ANDROID_SDK_ROOT/cmdline-tools"
+          cp -aL --reflink=auto "$runner_sdk/cmdline-tools/latest" "$ANDROID_SDK_ROOT/cmdline-tools/latest"
+          test -s "$runner_sdk/licenses/android-sdk-license"
+          cp -a "$runner_sdk/licenses" "$ANDROID_SDK_ROOT/licenses"
+          "$ANDROID_SDK_ROOT/cmdline-tools/latest/bin/sdkmanager" --sdk_root="$ANDROID_SDK_ROOT" \
+            'platform-tools' 'emulator' 'platforms;android-35' 'build-tools;35.0.0' \
+            'ndk;28.1.13356709' 'cmake;3.22.1' 'system-images;android-35;default;x86_64'
+          export NATIVE_OUT="$tmp/native" MGBA_BUILD_BASE="$tmp/native" NATIVE_JOBS=2
+          export MGBA_ANDROID_SRC="$tmp/native/upstream" PLAYER_LIBRARIES="$tmp/libs"
+          bash scripts/build-native.sh arm64-v8a x86_64
+          bash scripts/build-direct-native.sh arm64-v8a x86_64
+          bash scripts/prepare-release-tools.sh "$tmp/tools"
+          export APKC_BIN="$tmp/tools/apkc" APKSIG_LIBRARY="$tmp/tools/apksig.jar"
+          git worktree add --detach "$tmp/baseline" "$old"
+          export MAKER_KEYSTORE="$tmp/ephemeral.p12" MAKER_KEY_ALIAS=maker MAKER_KEY_PASS
+          MAKER_KEY_PASS="$(python3 -c 'import secrets; print(secrets.token_urlsafe(24))')"
+          trap 'rm -f -- "$MAKER_KEYSTORE"' EXIT
+          keytool -genkeypair -keyalg RSA -keysize 2048 -alias maker -dname CN=Maker032UpgradeQA \
+            -validity 2 -storetype PKCS12 -keystore "$MAKER_KEYSTORE" \
+            -storepass:env MAKER_KEY_PASS >/dev/null 2>&1
+          APKC_BUILD_DIR="$tmp/old" bash "$tmp/baseline/maker-emulator/scripts/build-apkc.sh" >"$tmp/old.log" 2>&1
+          APKC_BUILD_DIR="$tmp/new" bash scripts/build-apkc.sh >"$tmp/new.log" 2>&1
+          printf 'ANDROID_HOME=%s\nANDROID_SDK_ROOT=%s\n' "$ANDROID_SDK_ROOT" "$ANDROID_SDK_ROOT" >> "$GITHUB_ENV"
+      - name: Exercise exact Maker generation, consent, upgrade and save on Android 35
+        run: |
+          set -euo pipefail
+          umask 077
+          export JAVA_HOME="${JAVA_HOME_21_X64:?}"
+          export PATH="$JAVA_HOME/bin:$ANDROID_SDK_ROOT/platform-tools:$ANDROID_SDK_ROOT/build-tools/35.0.0:$PATH"
+          tmp="$RUNNER_TEMP/maker-classic-release-exact"
+          export ANDROID_USER_HOME="$tmp/android" ANDROID_AVD_HOME="$tmp/android/avd"
+          mkdir -p "$ANDROID_AVD_HOME"
+          if adb devices | grep -Eq '^emulator-[0-9]+[[:space:]]'; then
+            echo 'Refusing a runner with an existing emulator'; exit 1
+          fi
+          trap 'timeout 6 adb -s emulator-5558 emu kill >/dev/null 2>&1 || true; git worktree remove --force "$tmp/baseline" || true; rm -rf -- "$tmp"' EXIT
+          printf 'no\n' | "$ANDROID_SDK_ROOT/cmdline-tools/latest/bin/avdmanager" create avd \
+            --name maker-classic-exact --package 'system-images;android-35;default;x86_64' --device pixel_2
+          "$ANDROID_SDK_ROOT/emulator/emulator" -avd maker-classic-exact -port 5558 -accel on \
+            -gpu swiftshader_indirect -no-window -noaudio -no-snapshot -no-boot-anim -no-metrics \
+            -cores 2 -memory 2048 >"$tmp/emulator.log" 2>&1 &
+          pid=$!
+          for i in {1..90}; do
+            if [[ "$(timeout 3 adb -s emulator-5558 shell getprop sys.boot_completed 2>/dev/null | tr -d '\r' || true)" == 1 ]]; then break; fi
+            kill -0 "$pid" 2>/dev/null || { tail -30 "$tmp/emulator.log"; exit 1; }
+            sleep 2
+          done
+          [[ "$(timeout 8 adb -s emulator-5558 shell getprop sys.boot_completed | tr -d '\r')" == 1 ]]
+          adb -s emulator-5558 shell wm dismiss-keyguard
+          timeout 600 python3 -B scripts/smoke-maker-bluetooth-upgrade-kvm.py --disposable-avd \
+            --serial emulator-5558 --old "$tmp/old/GBA2APK-Maker.apk" --new "$tmp/new/GBA2APK-Maker.apk"
