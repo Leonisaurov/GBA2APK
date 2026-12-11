@@ -145,6 +145,78 @@ public final class RecoveryNativeHoldout {
             throw new AssertionError("missing actual native withheld answer");
         }finally{owner.stop();close(core);}
     }
+    private static void jointUnsealed(String rom,int role,Pair old,CyclicBarrier both,
+                                      CountDownLatch cut)throws Exception{
+        DirectLinkOwner owner=new DirectLinkOwner();
+        long core=open(rom);
+        check(core!=0,"joint cutoff core open");
+        try{
+            check(owner.start(core,role,new DirectLanChannel(role==0?old.host:old.guest)),"joint cutoff owner starts");
+            int[] pixels=new int[LEN];
+            long start=System.nanoTime();
+            while(System.nanoTime()-start<TimeUnit.SECONDS.toNanos(8)){
+                int frame=owner.render(core,0,pixels,TimeUnit.NANOSECONDS.toMillis(System.nanoTime()-start));
+                check(frame!=DirectLinkOwner.SOLO&&stat(core,4)==0,"joint cutoff fixture errors before first IRQ");
+                if(stat(core,2)!=0){
+                    check(stat(core,2)==1&&stat(core,6)==1,"one exact IRQ and data observation on this owner");
+                    long paused=cycles(core);
+                    both.await(5,TimeUnit.SECONDS);
+                    check(cut.await(5,TimeUnit.SECONDS),"cut before any bilateral seal");
+                    check(owner.render(core,0,pixels,10)==DirectLinkOwner.SOLO&&stat(core,2)==1&&cycles(core)==paused,
+                          "observed native IRQ retained exactly once without more game progress");
+                    return;
+                }
+                Thread.sleep(frame>=0?15:1);
+            }
+            throw new AssertionError("both sides must commit prior to cutoff");
+        }finally{owner.stop();close(core);}
+    }
+    private static void jointCutoff(String[] args,KeyManagerFactory km,X509Certificate cert,ExecutorService jobs)throws Exception{
+        CyclicBarrier both=new CyclicBarrier(3);
+        CountDownLatch cut=new CountDownLatch(1);
+        try(Pair old=new Pair(km,cert,jobs)){
+            Future<?> a=jobs.submit(()->{jointUnsealed(args[4],0,old,both,cut);return null;});
+            Future<?> b=jobs.submit(()->{jointUnsealed(args[5],1,old,both,cut);return null;});
+            both.await(8,TimeUnit.SECONDS);
+            old.host.close();old.guest.close();
+            cut.countDown();
+            a.get(6,TimeUnit.SECONDS);b.get(6,TimeUnit.SECONDS);
+        }finally{cut.countDown();}
+        try(DirectLanTls.Host wrong=new DirectLanTls.Host(InetAddress.getLoopbackAddress(),km.getKeyManagers(),cert,true)){
+            AtomicInteger prompted=new AtomicInteger();
+            Future<DirectLanTls.AuthorizedStream> rejected=jobs.submit(()->wrong.acceptChannel(()->{
+                prompted.incrementAndGet();return true;
+            }));
+            String[] parts=wrong.invite.encode().split(":",-1);
+            parts[3]=(parts[3].charAt(0)=='A'?"B":"A")+parts[3].substring(1);
+            try(DirectLanTls.AuthorizedStream unexpected=DirectLanTls.joinChannel(DirectLanTls.parse(String.join(":",parts),true))){
+                throw new AssertionError("different certificate pin accepted");
+            }catch(javax.net.ssl.SSLHandshakeException expected){/* leaf pin mismatch before consent */}
+            try{rejected.get(5,TimeUnit.SECONDS);throw new AssertionError("wrong pin reached handoff");}
+            catch(ExecutionException expected){check(expected.getCause() instanceof java.io.IOException,"TLS refusal");}
+            check(prompted.get()==0,"different pin never prompts an owner");
+        }
+        // Run under a distinct pinned TLS session. These two separate
+        // fixture values are deliberately confirmation of the observations,
+        // not wire-format fields or declarations of an old bilateral seal.
+        try(DirectLanTls.Host retry=new DirectLanTls.Host(InetAddress.getLoopbackAddress(),km.getKeyManagers(),cert,true)){
+            Future<DirectLanTls.AuthorizedStream> accepted=jobs.submit(()->retry.acceptChannel(()->true));
+            try(DirectLanTls.AuthorizedStream g=DirectLanTls.joinChannel(DirectLanTls.parse(retry.invite.encode(),true));
+                DirectLanTls.AuthorizedStream h=accepted.get(5,TimeUnit.SECONDS)){
+                g.output().write(0x61);g.output().flush();
+                check(h.input().read()==0x61,"first freshly authenticated observation");
+                check(SafeRecoveryWindow.open(1,1,10,500,SESSION,PEER,false,false,false,false)==null,
+                      "a single witness never creates a lost old seal");
+                h.output().write(0x62);h.output().flush();
+                check(g.input().read()==0x62,"second freshly authenticated observation");
+                check(SafeRecoveryWindow.open(1,1,10,500,SESSION,PEER,false,false,false,false)==null,
+                      "both witnesses of old results are still not a bilateral idle seal");
+                check(SafeRecoveryWindow.open(1,1,10,500,SESSION,PEER,true,false,true,false)==null,
+                      "even a retained seal cannot authorize retained work");
+            }
+        }
+        System.out.println("PASS both native IRQs survive cut; fresh TLS witnesses do not replace lost idle seal or clear pending work");
+    }
     public static void main(String[] args)throws Exception{
         System.load(args[0]);
         KeyStore store=KeyStore.getInstance("PKCS12");
@@ -154,6 +226,7 @@ public final class RecoveryNativeHoldout {
         km.init(store,pass);
         X509Certificate certificate=(X509Certificate)store.getCertificate("test");
         ExecutorService jobs=Executors.newFixedThreadPool(4);
+        jointCutoff(args,km,certificate,jobs);
         Cut c=new Cut();
         try(Pair old=new Pair(km,certificate,jobs)){
             Future<?> a=jobs.submit(()->{player(args[2],0,old,c);return null;});

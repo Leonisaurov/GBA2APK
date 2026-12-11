@@ -107,3 +107,13 @@ The synthetic firmware can also be compiled using the project ARM
 `agbcc_arm` (`GBA_AGBCC_ARM`) and GNU ARM binutils (set `GBA_BINUTILS`
 to the full executable prefix, e.g. `/usr/bin/arm-none-eabi-`) when the
 Android NDK's LLVM is unavailable. The default LLVM path is unchanged.
+
+A distinct cutoff pauses both authentic owners just after observing the
+first native IRQ and expected serial data, and severs that pinned TLS
+carrier without recording a bilateral idle fence. Both local observations
+survive exactly once and neither core is stepped by teardown. A newly
+pinned channel with one and then two fresh synthetic witnesses does not
+supply the missing earlier seal, and the policy also refuses when pending
+work is independently declared. A wrong pin is rejected before the approval
+callback. The witnesses are test values, not a negotiated or shipped
+commit protocol; both results being visible is insufficient for game resume.
