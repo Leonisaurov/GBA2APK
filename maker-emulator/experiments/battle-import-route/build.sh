@@ -18,7 +18,13 @@ prod="$root/maker/src/main/java/app/gbamaker/maker"
 mkdir "$work"/{tmp,inputs,player-c,player-d,maker-c,maker-d}
 export TMPDIR="$work/tmp" JAVA_TOOL_OPTIONS="-XX:-UsePerfData -Djava.io.tmpdir=$work/tmp" PYTHONDONTWRITEBYTECODE=1
 python3 fixtures.py "$work/inputs"
-"$jc" -source 8 -target 8 -cp "$jar" -d "$work/player-c" FixturePlayer.java "$prod"/{PrivateBattleImport,PrivateBattleBps}.java
+# Optional, local, pinned stock-release x86_64 only. The normal hosted UI
+# control does not set this mode and never loads a native library.
+if [[ -n "${BATTLE_NATIVE_MAKER_APK:-}" ]]; then
+    python3 native-startup/payload.py "$BATTLE_NATIVE_MAKER_APK" "$work/stock-libmain.so"
+fi
+
+"$jc" -source 8 -target 8 -cp "$jar" -d "$work/player-c" FixturePlayer.java native-startup/DirectActivity.java "$prod"/{PrivateBattleImport,PrivateBattleBps}.java
 find "$root"/{shared,maker}/src/main/java -name '*.java' -print > "$work/sources"
 "$jc" -source 8 -target 8 -cp "$jar:$sig" -d "$work/maker-c" @"$work/sources"
 python3 - "$work" "$sig" <<'PY'
@@ -56,6 +62,10 @@ i=w/'inputs'; tpl=w/'template.apk'
 with ZipFile(tpl,'a',ZIP_DEFLATED) as out:
     for dex in sorted((w/'player-d').glob('classes*.dex')):out.write(dex,dex.name)
     out.write(i/'runtime.pub','assets/lab-runtime.spki')
+    if (w/'stock-libmain.so').is_file():
+        out.write(w/'stock-libmain.so','lib/x86_64/libmain.so',ZIP_STORED)
+        out.writestr('assets/lab-native-mode',bytes([1]))
+
 finish_policy(i,tpl)
 with ZipFile(w/'maker-unsigned.apk','a',ZIP_DEFLATED) as out:
     for dex in sorted((w/'maker-d').glob('classes*.dex')):out.write(dex,dex.name)

@@ -118,3 +118,36 @@ visible accessibility label for the expected decision. The failure summary
 separates these outcomes without printing raw system logs, keys, profiles or
 cart bytes. No claim of runtime denial follows from a missing accessibility
 label by itself.
+
+### Local stock JNI startup checkpoint
+
+The default lab above remains a Java verifier with no shipped JNI. For an
+additional experimental, local test, point the fixture recipe at a copy
+of the **public** Maker 0.1.32 release APK. It will use only its stock
+x86_64 `libmain.so` after checking the exact release checksum and exported
+JNI descriptors. It does not obtain, copy or provision a battle-enabled
+native library or any cartridge-dependent layout. No network is needed
+once the public APK is available.
+
+```bash
+bash native-startup/check-host.sh /path/to/public/GBA2APK-Maker.apk
+w=$(mktemp -d)
+trap 'rm -rf -- "$w"' EXIT
+BATTLE_NATIVE_MAKER_APK=/path/to/public/GBA2APK-Maker.apk bash build.sh "$w"
+python3 smoke.py --disposable-avd --serial emulator-5558 --sdk "$ANDROID_HOME" \
+  --staging "$w" --native-stock-maker /path/to/public/GBA2APK-Maker.apk
+```
+
+The host check compiles the exact three JNI declarations using javac,
+confirms their exported names and architecture in the pinned release,
+then tests that Maker's real materializer keeps the native bytes unchanged
+and embeds the correct authored capability. It does not execute mGBA.
+The Android variant uses the same signed, invented input fixtures.
+Only after Java verifies the capability against the measured bytes staged
+in app-private space does the fixture load stock JNI and try native
+open, two successive frame counters and close. The corrupted-capability
+control must never call System.loadLibrary. The visible acceptance/
+rejection marker is still required in addition to the native witnesses.
+This is a stock core startup smoke, not native authorization, Link,
+hardware validation, or a genuine battle. There is no CI hook or
+publication for the optional native variant.

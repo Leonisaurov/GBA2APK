@@ -36,11 +36,17 @@ def mutate_player(valid,out):
                 data=data[:-1]+bytes([data[-1]^1])
             dst.writestr(ent,data)
 
-def check_export(path,inputs):
+def check_export(path,inputs,native=None):
     with zipfile.ZipFile(path) as z:
         names=z.namelist()
         assert names.count(CAP)==names.count("assets/game.gba")==1
-        assert "assets/coop-profile.v1" not in names and not any(n.startswith("lib/") for n in names)
+        assert "assets/coop-profile.v1" not in names
+        libs=[n for n in names if n.startswith("lib/")]
+        if native is None:
+            assert not libs and "assets/lab-native-mode" not in names
+        else:
+            assert libs==["lib/x86_64/libmain.so"] and z.read(libs[0])==native
+            assert z.read("assets/lab-native-mode")==b"\1"
         assert z.read(CAP)==(inputs/"expected.profile").read_bytes()
         assert hashlib.sha256(z.read("assets/game.gba")).hexdigest()==(inputs/"expected.sha256").read_text().strip()
 
@@ -71,7 +77,14 @@ def check_staging(w):
         tpl=maker.read(templates[0]); policy=maker.read("assets/battle-import-lab/v1.policy")
         assert len(policy)==221 and policy[-32:]==hashlib.sha256(tpl).digest()
         with zipfile.ZipFile(io.BytesIO(tpl)) as player:
-            assert [n for n in player.namelist() if n.startswith(("assets/","lib/"))]==["assets/lab-runtime.spki"]
+            names=[n for n in player.namelist() if n.startswith(("assets/","lib/"))]
+            native=w/"stock-libmain.so"
+            if native.is_file():
+                assert sorted(names)==sorted(["assets/lab-runtime.spki","assets/lab-native-mode","lib/x86_64/libmain.so"])
+                assert player.read("lib/x86_64/libmain.so")==native.read_bytes()
+                assert player.read("assets/lab-native-mode")==b"\1"
+            else:
+                assert names==["assets/lab-runtime.spki"]
             assert b"FixturePlayer;" in player.read("classes.dex")
 
 def expected_media(inputs):
@@ -118,7 +131,7 @@ def player_start_state(text,component):
 
 def verifier_events(raw,nonce):
     values=re.findall(r"(?m)^.*?\bMakerBattleFixture:\s+LAB "+re.escape(nonce)+
-                      r" (CREATE|FOCUS|VERIFY_ACCEPT|VERIFY_REJECT)\s*$",raw)
+                      r" (CREATE|FOCUS|VERIFY_ACCEPT|VERIFY_REJECT|NATIVE_[A-Z]+)\s*$",raw)
     decisions=[v for v in values if v.startswith("VERIFY_")]
     valid=len(decisions)==1 and values.count("CREATE")==1 and values.index("CREATE")<values.index(decisions[0])
     return set(values),decisions[0] if valid else "VERIFY_UNCONFIRMED"
@@ -140,7 +153,13 @@ def returned_to_maker(d,maker):
         time.sleep(.25)
     raise AssertionError("PackageManager installed fixture, but Maker did not resume after installer")
 
-def launch_verifier(d,player,accepted):
+def native_events_ok(events,accepted,wants_native):
+    native={e for e in events if e.startswith("NATIVE_")}
+    if not wants_native:return not native
+    if not accepted:return native=={"NATIVE_BLOCKED"}
+    return native=={"NATIVE_LOAD","NATIVE_OPEN","NATIVE_FRAME","NATIVE_CLOSED"}
+
+def launch_verifier(d,player,accepted,wants_native=False):
     component=player+"/"+PLAYER_ACTIVITY
     resolved=d.run("shell","cmd","package","resolve-activity","--brief","-n",component,timeout=12)
     if sum(component_kind(line,component) is True for line in resolved.splitlines())!=1:
@@ -162,7 +181,7 @@ def launch_verifier(d,player,accepted):
             logs=d.run("shell","logcat","-d","-s","MakerBattleFixture:I","*:S",timeout=5)
             events,verdict=verifier_events(logs,nonce)
             if verdict not in ("VERIFY_UNCONFIRMED",want):
-                raise AssertionError("synthetic verifier made unexpected decision: "+verdict)
+                break
             if verdict==want and "FOCUS" in events:
                 visible=any(d.exact(target,player)(n) and n.get("bounds","[0,0][0,0]")!="[0,0][0,0]"
                             for n in d.dump())
@@ -171,10 +190,14 @@ def launch_verifier(d,player,accepted):
             pass
         time.sleep(.3)
     stage="CREATE" in events; focus="FOCUS" in events
-    print("Fixture Android nonce witness: create=%s focus=%s result=%s ui-visible=%s" %
-          (stage,focus,verdict,visible),flush=True)
-    if verdict!=want or not focus or not visible:
-        raise AssertionError("fixture verifier evidence incomplete; app result and visible UI are separate")
+    native=",".join(sorted(x for x in events if x.startswith("NATIVE_"))) or "none"
+    print("Fixture Android nonce witness: create=%s focus=%s result=%s ui-visible=%s native=%s" %
+          (stage,focus,verdict,visible,native),flush=True)
+    if verdict!=want or not focus or not visible or not native_events_ok(events,accepted,wants_native):
+        raise AssertionError("fixture evidence incomplete; signature, startup, and UI are separate")
+    if wants_native:
+        print("PASS stock x86_64 JNI startup: two authored frames and close" if accepted else
+              "PASS corrupted capability blocked before stock JNI load",flush=True)
 
 def run(args):
     if not args.disposable_avd or not re.fullmatch(r"emulator-\d+",args.serial):
@@ -184,6 +207,13 @@ def run(args):
     tools=sdk/"build-tools/35.0.0"; signer=str(tools/"apksigner")
     maker=w/"maker.apk"; inputs=w/"inputs"
     check_staging(w)
+    native=None
+    if args.native_stock_maker:
+        payload=module("battle_native_payload",Path(__file__).with_name("native-startup")/"payload.py")
+        native=payload.extract(args.native_stock_maker)
+        assert native==(w/"stock-libmain.so").read_bytes()
+    else:
+        assert not (w/"stock-libmain.so").exists()
     subject=signer_verify(signer,maker)
     d=retail.Device(str(sdk/"platform-tools/adb"),args.serial)
     assert d.run("shell","getprop","ro.kernel.qemu")=="1"
@@ -217,7 +247,7 @@ def run(args):
     with tempfile.TemporaryDirectory(prefix="battle-ui.",dir=w) as temp:
         path=Path(temp); exported=path/"android-keystore.apk"
         d.exported(exported)
-        check_export(exported,inputs)
+        check_export(exported,inputs,native)
         # Production build() uses AndroidKeyStore; prove the device export,
         # generated on this path, has v2 signing and differs from the bootstrap signature.
         assert signer_verify(signer,exported)!=subject
@@ -239,20 +269,20 @@ def run(args):
         else:raise AssertionError("installer never installed generated Player")
         # PackageManager visibility precedes completion of ACTION_INSTALL_PACKAGE.
         returned_to_maker(d,retail.MAKER)
-        launch_verifier(d,player,True)
+        launch_verifier(d,player,True,native is not None)
         print("PASS Maker provider installation and Android synthetic Player admission",flush=True)
         # Independently exercise runtime bad-cap rejection; it cannot be made
         # by the real Maker, which correctly refuses malformed capabilities.
         patched=path/"corrupted.zip";aligned=path/"corrupted-aligned.apk";neg=path/"corrupted.apk"
         mutate_player(exported,patched)
-        subprocess.run([str(tools/"zipalign"),"-f","4",str(patched),str(aligned)],check=True)
+        subprocess.run([str(tools/"zipalign"),"-f","-P","16","4",str(patched),str(aligned)],check=True)
         subprocess.run([signer,"sign","--ks",str(w/"test-signer.p12"),"--ks-key-alias","lab",
                         "--ks-pass","pass:synthetic-lab-only","--v1-signing-enabled","false",
                         "--out",str(neg),str(aligned)],check=True)
         assert signer_verify(signer,neg)==subject
         d.run("uninstall",player)
         d.run("install","--no-streaming",str(neg),timeout=90)
-        launch_verifier(d,player,False)
+        launch_verifier(d,player,False,native is not None)
         print("PASS synthetic Player rejects corrupted capability even with valid APK signature; no ROM execution/Link",flush=True)
         stage_media(d,w,tools,"verify")
 
@@ -264,6 +294,11 @@ def self_test():
     assert player_start_state(good.replace("FixturePlayer","Other"),fixture)=="am-other-activity"
     assert player_start_state("Starting: Intent {}",fixture)=="am-unconfirmed"
     maker="app.gbamaker.maker/app.gbamaker.maker.MakerActivity"
+    assert native_events_ok({"NATIVE_LOAD","NATIVE_OPEN","NATIVE_FRAME","NATIVE_CLOSED"},True,True)
+    assert not native_events_ok({"NATIVE_LOAD","NATIVE_FRAME"},True,True)
+    assert native_events_ok({"NATIVE_BLOCKED"},False,True)
+    assert not native_events_ok({"NATIVE_BLOCKED","NATIVE_LOAD"},False,True)
+    assert not native_events_ok({"NATIVE_FRAME"},True,False)
     assert resumed_is("topResumedActivity=ActivityRecord{a u0 app.gbamaker.maker/.MakerActivity t3}",maker)
     assert not resumed_is("topResumedActivity=ActivityRecord{a u0 com.android.packageinstaller/.Install t3}",maker)
     assert not resumed_is("mResumedActivity: null",maker)
@@ -302,6 +337,7 @@ if __name__=="__main__":
     p.add_argument("--serial",default="")
     p.add_argument("--staging",type=Path)
     p.add_argument("--sdk",type=Path)
+    p.add_argument("--native-stock-maker",type=Path)
     args=p.parse_args()
     if args.self_test:self_test()
     elif not args.staging or not args.sdk:p.error("--staging and --sdk are required")

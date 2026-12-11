@@ -23,20 +23,46 @@ public final class FixturePlayer extends Activity {
             return out.toByteArray();
         }
     }
+    private boolean hasNativeFixture(){
+        try(InputStream fixture=getAssets().open("lab-native-mode")){
+            return fixture.read()==1 && fixture.read()==-1;
+        }catch(IOException ignored){return false;}
+    }
     private boolean admit(){
+        final boolean nativeMode=hasNativeFixture();
+        File scratch=null;
+        boolean authenticated=false;
         try {
+            if(nativeMode)scratch=java.nio.file.Files.createTempDirectory(getCacheDir().toPath(),"authored-boot-").toFile();
+            File staged=scratch==null?null:new File(scratch,"authored.gba");
             MessageDigest sha=MessageDigest.getInstance("SHA-256");
             long size=0;
-            try(InputStream in=getAssets().open("game.gba")){
+            try(InputStream in=getAssets().open("game.gba");
+                OutputStream copy=staged==null?null:new FileOutputStream(staged)){
                 byte[] tmp=new byte[65536];
                 for(int n;(n=in.read(tmp))!=-1;){
-                    if((size+=n)>16L*1024*1024)return false;
+                    if(n==0||(size+=n)>16L*1024*1024)return false;
                     sha.update(tmp,0,n);
+                    if(copy!=null)copy.write(tmp,0,n);
                 }
             }
             PublicKey pinned=KeyFactory.getInstance("EC").generatePublic(new X509EncodedKeySpec(exact("lab-runtime.spki",91)));
-            return PrivateBattleImport.verify(exact("private-battle.cap",136),pinned,sha.digest(),size)!=null;
+            authenticated=PrivateBattleImport.verify(exact("private-battle.cap",136),pinned,sha.digest(),size)!=null;
+            if(!authenticated)return false;
+            if(nativeMode&&!com.gitsnup.mgbaandroid.DirectActivity.boot(staged,this::stage)){
+                stage("NATIVE_FAILED");
+                return false;
+            }
+            return true;
         }catch(IOException|GeneralSecurityException e){return false;}
+        finally{
+            if(nativeMode&&!authenticated)stage("NATIVE_BLOCKED");
+            if(scratch!=null){
+                File[] files=scratch.listFiles();
+                if(files!=null)for(File f:files)f.delete();
+                scratch.delete();
+            }
+        }
     }
     private String runId;
     private boolean focusReported;
