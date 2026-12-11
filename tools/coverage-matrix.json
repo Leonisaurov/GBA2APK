@@ -220,6 +220,7 @@
         "detached-bios-affine-store-lock",
         "detached-bios-affine-source",
         "detached-video-dma-immediate",
+        "detached-dma-vram-mode-alias",
         "detached-video-dma-blanking",
         "bios-graphics",
         "bios-visual-branches",
@@ -293,6 +294,7 @@
         "detached-postflg-byte",
         "detached-soundcnt-readback",
         "detached-soundbias-byte-lanes",
+        "detached-psg-mixer-lanes",
         "detached-square-frequency-readback",
         "detached-psg-control-readback",
         "timed-dma",
@@ -527,6 +529,9 @@
     "detached-display-control-masks": {
       "node": "tools/tests/detached-display-control-masks.js"
     },
+    "detached-psg-mixer-lanes": {
+      "node": "tools/tests/detached-psg-mixer-lanes.js"
+    },
     "detached-soundbias-byte-lanes": {
       "node": "tools/tests/detached-soundbias-byte-lanes.js"
     },
@@ -557,6 +562,9 @@
     },
     "generated-arm-edge-harness": {
       "node": "tools/tests/generated-arm-edge-frames.js"
+    },
+    "detached-dma-vram-mode-alias": {
+      "node": "tools/tests/detached-dma-vram-mode-alias.js"
     },
     "detached-video-dma-immediate": {
       "node": "tools/tests/detached-immediate-video-dma.js"

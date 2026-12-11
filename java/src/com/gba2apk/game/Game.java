@@ -1550,6 +1550,7 @@ public final class Game {
                 if(off==0x65||off==0x6d||off==0x75)return io[off]&0x40;
                 // Sound mixer reset strobes and reserved bits never read back,
                 // even if a checkpoint predates the backing-register mask.
+                if(off==0x80)return io[off]&0x77;
                 if(off==0x82)return io[off]&0x0f;
                 if(off==0x83)return io[off]&0x77;
                 // SOUNDBIAS bit 0 is unused, even if an old checkpoint retained it.
@@ -2278,6 +2279,12 @@ public final class Game {
             put16(io,off,val);return;
         }
 
+        if(off==0x80){
+            // PSG volume/routing is writable only while sound is enabled.
+            // Direct Sound control at 0x82 is independent.
+            if((io[0x84]&0x80)!=0)put16(io,off,val&0xff77);
+            return;
+        }
         if(off==0x84){
             int before=raw16(io,0x84)&0x80;
             if((val&0x80)==0){
