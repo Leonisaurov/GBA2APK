@@ -1358,7 +1358,8 @@ function lowerThumbLiteralField(off, ins) {
   const value=readRomUnsignedScalar(pos,size,companion);
   if(value===null)return null;
   translatedLiterals++;
-  return `if (R[${rn}] == 0x${ptr.toString(16)}u) { R[${rd}] = 0x${value.toString(16)}u; } else { R[${rd}] = gba_${size===4?"rw":size===2?"ldrh":"rb"}(R[${rn}]+${delta}); }`;
+  return {ptr,effective,literal,size,rn,rd,value,
+    code:`if (R[${rn}] == 0x${ptr.toString(16)}u) { R[${rd}] = 0x${value.toString(16)}u; } else { R[${rd}] = gba_${size===4?"rw":size===2?"ldrh":"rb"}(R[${rn}]+${delta}); }`};
 }
 // Tabla pequeña de divisores: el índice viene del guardado y debe
 // validarse; no se materializan los bytes vecinos ni un índice inválido.
@@ -1799,7 +1800,7 @@ function buildBlockTop(addr, thumb, queue, auditRoot, rootedSwitchRoot=false,poi
       auditSpsrStackReturn=null,auditArmCopiedAdr=null,exactArmTail=0;
   const auditShiftedPc=[];
   let previousArmWordLiteral=null,exactThumbTail=0;
-  let thumbKnownLiteralWords=null;
+  let thumbKnownLiteralWords=null,previousThumbWordLoad=null,previousThumbWordField=null;
   // A genuine reset B and an uninterrupted immediate-ALU prefix are a small,
   // independent proof. In particular this is not available to profile
   // seeds, pointer guesses, or relocated/copied blocks.
@@ -1836,7 +1837,7 @@ function buildBlockTop(addr, thumb, queue, auditRoot, rootedSwitchRoot=false,poi
       const asm = disasmThumb(half, a, next);
       const original=translateThumb(half,a,next), field=scalarProof?.thumb(off,half);
       const biosTransfer=javaBiosTransfer(half,true);
-      let c=biosTransfer?javaBiosTransferCode(biosTransfer,a):original;
+      let c=biosTransfer?javaBiosTransferCode(biosTransfer,a):original,thumbWordLoad=null,thumbWordField=null;
       let thumbCaseCall=false;
       if(localThumbModule){
         if(half===0x5609||half===0x5c09||half===0x5a09||half===0x5e09||half===0x5808){
@@ -1863,11 +1864,20 @@ function buildBlockTop(addr, thumb, queue, auditRoot, rootedSwitchRoot=false,poi
         const address=((a+4)&~3)+((half&255)*4),lowered=lowerWordLiteral(address,(half>>>8)&7,14);
         if(lowered){
           c=lowered.code;
+          thumbWordLoad={rd:(half>>>8)&7,site:a,...lowered};
           (thumbKnownLiteralWords??=new Set()).add(lowered.aligned);
           if(auditPath)auditLiteralReads.push(lowered.aligned);
         }
       }
-      if(noCartridge&&n>0&&prevAddr===a-2)c=lowerThumbLiteralField(off,half)||lowerThumbDivisorField(off,half)||c;
+      if(noCartridge&&n>0&&prevAddr===a-2){
+        const loadedField=lowerThumbLiteralField(off,half);
+        if(loadedField){
+          c=loadedField.code;
+          if(loadedField.size===4&&previousThumbWordLoad?.site===a-2&&
+              previousThumbWordLoad.rd===loadedField.rn&&previousThumbWordLoad.value===loadedField.ptr)
+            thumbWordField={site:a,...loadedField};
+        }else c=lowerThumbDivisorField(off,half)||c;
+      }
       if(half===0xdf0b&&cpuSetSites.has(a)){
         const guard=cpuSetSites.get(a).map(i=>`NativeCpuSetBank.copy${i}(g)`).join("||");
         c=`if(!(${guard})){ ${c} }`;
@@ -2285,6 +2295,32 @@ function buildBlockTop(addr, thumb, queue, auditRoot, rootedSwitchRoot=false,poi
       }
       const isBx = (half & 0xFF87) === 0x4700;
       const isMovPc = (half & 0xFF87) === 0x4687;
+      // Two adjacent immutable loads can prove an entry-specific target
+      // without treating the field as a table or rewriting either load.
+      if(javaDir&&noCartridge&&hostEmptyProfile&&relocKey==="[]"&&!pointerGuess&&
+          c===original&&(isBx||isMovPc)&&previousThumbWordField?.site===a-2&&
+          previousThumbWordField.rd===((half>>>3)&15)){
+        const {literal,effective,ptr,value}=previousThumbWordField;
+        const producer=a-4,end=a+2,pool=ROM_BASE+literal,
+          targetThumb=isMovPc||!!(value&1),width=targetThumb?2:4,target=(value&-width)>>>0;
+        const bounded=(p,w)=>p>=ROM_BASE+0xc0&&p-ROM_BASE+w<=erasedTail;
+        const separate=(p,w,q,v)=>p+w<=q||q+v<=p;
+        const code=(p,w)=>bounded(p,w)&&!closedDataFence?.intersects(p,w)&&
+          !overlapsTypedName(p,w)&&!overlapsVerifiedBattleDescriptor(p,w);
+        let dominated=!succs.some(e=>e.addr>=producer&&e.addr<end&&(e.addr!==producer||!e.thumb));
+        for(let p=producer;p<end&&dominated;p+=2)
+          dominated=(p===producer||!branchTargets.has(keyAt(p,true)))&&!branchTargets.has(keyAt(p&~3,false));
+        if(dominated&&(targetThumb||!(value&3))&&!(ptr&3)&&!(effective&3)&&
+            bounded(ptr,4)&&bounded(pool,4)&&bounded(effective,4)&&
+            code(producer,end-producer)&&code(target,width)&&
+            separate(pool,4,effective,4)&&separate(pool,4,producer,6)&&separate(effective,4,producer,6)&&
+            separate(target,width,producer,6)&&separate(target,width,pool,4)&&separate(target,width,effective,4)&&
+            !thumbKnownLiteralWords?.has(target&~3)){
+          succs.push(directEdge(target,targetThumb,a,false,"thumb-rom-word-field"));
+          if(auditExit?.site===a)auditExit=null;
+          if(rootedArmSwitchArg&&!targetThumb)noteRootedSwitchAdverse(a|1,target);
+        }
+      }
       // Constant-link veneers emitted as LDR literal + BX/MOV, or as
       // LDR literal; PUSH {rX}; POP {pc}. POP/MOV preserve Thumb on ARMv4T;
       // BX selects ISA by bit zero. Only use same-block adjacent definitions.
@@ -2478,6 +2514,8 @@ function buildBlockTop(addr, thumb, queue, auditRoot, rootedSwitchRoot=false,poi
           adjacent&&seenLocal.has(a-4)?romU16(off-4):null);
         if(context)auditExit.targetContext=context;
       }
+      previousThumbWordLoad=thumbWordLoad?.code===c?thumbWordLoad:null;
+      previousThumbWordField=thumbWordField?.code===c?thumbWordField:null;
       exactThumbTail=!fl.pair&&c===original&&original!==null?exactThumbTail+1:0;
       prevAddr = a;
       const adv = fl.pair ? 4 : 2;

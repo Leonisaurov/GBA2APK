@@ -27,6 +27,7 @@
         "detached-arm-rotated-pc-literal",
         "detached-arm-literal-mov-pc",
         "detached-thumb-add-pc-immediate",
+        "detached-thumb-rom-word-field",
         "arm-literal-tagged-thumb",
         "thumb-link-halves",
         "sequential-rom-boundary",
@@ -624,6 +625,9 @@
     },
     "detached-thumb-add-pc-immediate": {
       "node": "tools/tests/detached-thumb-add-pc-immediate.js"
+    },
+    "detached-thumb-rom-word-field": {
+      "node": "tools/tests/detached-thumb-rom-word-field.js"
     },
     "arm-predicated-adr-tail": {
       "bash": "java/check-arm-predicated-adr-tail.sh",
