@@ -6,6 +6,7 @@ import java.io.DataOutputStream;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.*;
 import java.security.SecureRandom;
+import java.util.ArrayDeque;
 import java.util.Arrays;
 import java.util.List;
 import java.util.concurrent.TimeUnit;
@@ -364,7 +365,8 @@ public final class RecoveryProcessHoldout {
         public void close(){actual.close();}
     }
     private static void sealThenThirdCable(Side fresh,DirectLinkOwner owner,long core,int role,int[] pixels,
-            boolean lost,long nonce,long nativeEpoch,long oldBoundary,long frozen,SafeRecoveryWindow admission,
+            boolean lost,boolean activityGate,boolean revokeAfterChoice,
+            long nonce,long nativeEpoch,long oldBoundary,long frozen,SafeRecoveryWindow admission,
             long now,String session,String peer,Path retryInvite,String key)throws Exception{
         FirstDataChannel second=new FirstDataChannel(fresh.serial,role,false);
         check(owner.start(core,role,second)&&cycles(core)==frozen,"both bind second cable");
@@ -408,9 +410,47 @@ public final class RecoveryProcessHoldout {
         try(Side third=role==0?Side.host(retryInvite,key,nonce):Side.guest(retryInvite)){
             check(third.nonce==nonce&&witness(third.control,role,7,3,nonce,nativeEpoch,5)==3,
                   "fresh third cable presents only the proposed successor");
-            boolean local=next!=null&&next.fresh(since(began),3,5,session,peer,true,true,
+            ThirdCableChannel newest=new ThirdCableChannel(third.serial,role);
+            boolean local;
+            if(activityGate){
+                check(next!=null&&!lost,"actual second seal required for owner ingress fixture");
+                Object activity=new Object();
+                long[] permissionRev={1};
+                ArrayDeque<Runnable> ownerQueue=new ArrayDeque<>();
+                DirectCableAttempt attempt=new DirectCableAttempt();
+                DirectCableAttempt.Transport wifi=DirectCableAttempt.Transport.WIFI;
+                java.util.function.Supplier<PlayerRecoveryIngress.Scope> scope=()->new PlayerRecoveryIngress.Scope(
+                    activity,owner,core,1,1,1,permissionRev[0],wifi,true,true,
+                    permissionRev[0]==1,cycles(core)==last);
+                PlayerRecoveryIngress gate=new PlayerRecoveryIngress(scope.get(),next,session,peer,role,3,5,
+                    attempt,scope,()->since(began),ownerQueue::add);
+                PlayerRecoveryIngress.Prompt prompt=gate.offer(new PlayerRecoveryIngress.Candidate(
+                    session,peer,3,5,wifi,role,true,true,newest));
+                check(prompt!=null&&ownerQueue.isEmpty()&&!owner.running()&&cycles(core)==last,
+                      "authenticated peer cannot enqueue, attach or tick before the local gesture");
+                check(gate.decide(prompt,true)&&ownerQueue.size()==1&&!owner.running(),"local confirmation queues only");
+                if(revokeAfterChoice){
+                    if(role==0)ownerQueue.remove().run();
+                    check(witness(third.control,role,71,owner.running()?3:0,nonce,nativeEpoch,5)==(role==0?0:3),
+                          "one provisional bind established before remote gate revocation");
+                    if(role==1){permissionRev[0]++;ownerQueue.remove().run();}
+                }else ownerQueue.remove().run();
+                local=owner.running();
+                check(!attempt.starting()&&local==(!revokeAfterChoice||role==0)&&cycles(core)==last&&
+                      newest.egress==0&&newest.ingress==0,"native bind follows the freshly rechecked local decision");
+            }else{
+                local=next!=null&&next.fresh(since(began),3,5,session,peer,true,true,
                        cycles(core)==last&&stat(core,2)==5,true)==SafeRecoveryWindow.Result.NEW_CLEAN_EPOCH;
+            }
             long other=witness(third.control,role,8,local?3:0,nonce,nativeEpoch,5);
+            if(revokeAfterChoice){
+                check(other==(role==0?0:3),"lifecycle gate observes exactly the revoked opposite side");
+                if(owner.running())owner.stop();
+                check(!owner.running()&&cycles(core)==last&&stat(core,2)==5&&newest.egress==0&&newest.ingress==0&&
+                      read(core,0x0e00000c,1)==0x10&&read(core,0x0e000008,1)==(role==0?0x62:0xae),
+                      "revocation between local confirmation and owner start never transmits, advances or rolls back");
+                return;
+            }
             check(other==(lost?0:3)&&local==!lost,"absent pre-cut reciprocal receipt cannot be recreated");
             if(lost){
                 check(!owner.running()&&third.serial.poll()==null&&cycles(core)==last&&stat(core,2)==5&&
@@ -418,8 +458,7 @@ public final class RecoveryProcessHoldout {
                       "both refuse third attach, no rollback after the asymmetric receipt");
                 return;
             }
-            ThirdCableChannel newest=new ThirdCableChannel(third.serial,role);
-            check(owner.start(core,role,newest),"third empty cable begins only with surviving authentic seal");
+            if(!activityGate)check(owner.start(core,role,newest),"third empty cable begins only with surviving authentic seal");
             long thirdStarted=System.nanoTime();
             while(since(thirdStarted)<8000){
                 int frame=owner.render(core,0,pixels,since(thirdStarted));
@@ -446,7 +485,9 @@ public final class RecoveryProcessHoldout {
         boolean modeCut=scenario.equals("mode-cut-queued")||scenario.equals("mode-cut-observed");
         boolean jointCut=scenario.equals("data-cut-joint-unsealed");
         boolean lostReceipt=scenario.equals("data-cut-joint-lost-receipt");
-        boolean thirdCable=lostReceipt||scenario.equals("data-cut-joint-sealed");
+        boolean revokeAfterChoice=scenario.equals("activity-revoked");
+        boolean activityGate=revokeAfterChoice||scenario.equals("activity-consent");
+        boolean thirdCable=lostReceipt||scenario.equals("data-cut-joint-sealed")||activityGate;
         boolean dataCut=scenario.equals("data-cut-answer")||jointCut||thirdCable;
         check(scenario.equals("quiet")||scenario.equals("expire")||scenario.equals("leave")||revokeRole>=0||modeCut||dataCut,
               "valid scenario");
@@ -525,7 +566,7 @@ public final class RecoveryProcessHoldout {
                 }
                 if(dataCut){
                     if(thirdCable)
-                        sealThenThirdCable(fresh,owner,core,role,pixels,lostReceipt,old.nonce,nativeEpoch,boundary,frozen,
+                        sealThenThirdCable(fresh,owner,core,role,pixels,lostReceipt,activityGate,revokeAfterChoice,old.nonce,nativeEpoch,boundary,frozen,
                                            admission,now,session,peer,rendezvous.resolve("retry"),args[2]);
                     else if(jointCut)
                         cutAfterJointFirstData(fresh,owner,core,role,pixels,old.nonce,nativeEpoch,boundary,frozen,admission,
@@ -533,7 +574,7 @@ public final class RecoveryProcessHoldout {
                     else
                         cutAfterFirstData(fresh,owner,core,role,pixels,old.nonce,nativeEpoch,boundary,frozen,admission,now,session,peer);
                     System.out.println("INDEPENDENT_LINK_OK "+scenario+" role="+role+
-                        (thirdCable&&!lostReceipt?" finished third cable at IRQs=":" retired after cut at IRQs=")+stat(core,2));
+                        (thirdCable&&!lostReceipt&&!revokeAfterChoice?" finished third cable at IRQs=":" retired after cut at IRQs=")+stat(core,2));
                     return;
                 }
                 check(owner.start(core,role,new DirectLanChannel(fresh.serial)),"start new empty independent cable");

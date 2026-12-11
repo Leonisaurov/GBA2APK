@@ -257,3 +257,25 @@ activation. No send/poll/frame happens on this path. The test uses
 synthetic identity and lifecycle observations: it does not assert
 races inside Android, hardware transport, effective native permission
 listeners, or a currently shipped recovery flow.
+
+`check-activity-sdk35.sh` builds no APK. It stages the exact Player
+activity in a throwaway SDK 35 source tree, then inserts a laboratory
+handoff entry on its real Handler owner. Only an already-sealed, paused
+Wi-Fi fixture may call it; a stale owner execution generation also
+refuses. It adds a local dialog (authentication alone is insufficient),
+holds frame/slot operations only during the pending decision, and
+retires it from the existing pause, destroy, stop, consent disable,
+and permission callbacks. No ordinary panel or Android intent calls the
+entry, and neither the normal Player source nor the prior SDK lab runner
+is modified. This proves compile-time integration, not Android execution.
+
+`MAKER_RECOVERY_ACTIVITY_ONLY=1 bash check-native.sh` executes only the
+new handoff cases, using the same ingress gate and actual
+`DirectCableAttempt`, TLS wires, JNI, and two mGBA owners. Explicit local
+decisions produce three new native IRQs on the third socket. An injected
+permission revision change between the guest's local action and its
+owner callback denies its attach. The other owner may provisionally
+attach but retires before either sees a new packet or frame; both
+retain the five completed transfers and private SRAM. Peer final votes,
+permission observations and UI inputs are fixtures here; no production
+handoff or Android runtime/physical transport is verified.

@@ -89,6 +89,9 @@ final class PlayerRecoveryIngress {
         return pending;
     }
     /** UI action, not a value in a peer packet or the fact that Link was enabled previously. */
+    synchronized void cancel(){
+        if(!retired&&seal!=null)retire();
+    }
     synchronized boolean decide(Prompt prompt,boolean allow){
         if(prompt==null||prompt!=pending||prompt.chosen||retired)return false;
         if(!allow||!local()||!exact(prompt.peer)||attempt.starting()){

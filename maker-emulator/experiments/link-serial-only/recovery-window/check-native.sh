@@ -57,32 +57,40 @@ check_argv_redaction() {
   fi
 }
 sources=("$src"/DirectLink{Owner,Native}.java "$src"/DirectLan{Tls,Wire,Channel}.java
-  "$native/tests/DirectLinkHostTest.java" SafeRecoveryWindow.java RecoveryNativeHoldout.java RecoveryProcessHoldout.java)
+  "$native/tests/DirectLinkHostTest.java" "$src/DirectCableAttempt.java" SafeRecoveryWindow.java PlayerRecoveryIngress.java
+  RecoveryNativeHoldout.java RecoveryProcessHoldout.java)
 if command -v "${j}javac" >/dev/null; then
   "${j}javac" --release 8 -d "$temp" "${sources[@]}"
 else
   "${j}java" -m jdk.compiler/com.sun.tools.javac.Main -source 8 -target 8 -d "$temp" "${sources[@]}"
 fi
-if ! timeout 40 "${j}java" -ea -cp "$temp" com.gitsnup.mgbaandroid.RecoveryNativeHoldout \
-    "$temp/link.so" "$temp/key.p12" "$temp/role0.gba" "$temp/role1.gba" "$temp/unsafe0.gba" "$temp/unsafe1.gba" >"$temp/result" 2>&1; then
+if [[ ${MAKER_RECOVERY_ACTIVITY_ONLY:-0} != 1 ]]; then
+  if ! timeout 40 "${j}java" -ea -cp "$temp" com.gitsnup.mgbaandroid.RecoveryNativeHoldout \
+      "$temp/link.so" "$temp/key.p12" "$temp/role0.gba" "$temp/role1.gba" "$temp/unsafe0.gba" "$temp/unsafe1.gba" >"$temp/result" 2>&1; then
+    check_log_redaction "$temp/result"
+    tail -60 "$temp/result" >&2;exit 1
+  fi
   check_log_redaction "$temp/result"
-  tail -60 "$temp/result" >&2;exit 1
+  # Native logging may interleave a prefix with a complete Java status marker.
+  for marker in 'PASS sealed four old native IRQs' 'PASS late solo frame from role 0' 'PASS late solo frame from role 1'; do
+    if ! grep -Fq "$marker" "$temp/result"; then tail -60 "$temp/result" >&2;exit 1;fi
+  done
+  sed -n 's/^.*\(PASS .*\)$/\1/p' "$temp/result"
+
+
 fi
-check_log_redaction "$temp/result"
-# Native logging may interleave a prefix with a complete Java status marker.
-for marker in 'PASS sealed four old native IRQs' 'PASS late solo frame from role 0' 'PASS late solo frame from role 1'; do
-  if ! grep -Fq "$marker" "$temp/result"; then tail -60 "$temp/result" >&2;exit 1;fi
-done
-sed -n 's/^.*\(PASS .*\)$/\1/p' "$temp/result"
-
-
+scenarios=(quiet expire leave first-cut-host first-cut-guest mode-cut-queued mode-cut-observed
+           data-cut-answer data-cut-joint-unsealed data-cut-joint-sealed data-cut-joint-lost-receipt)
+if [[ ${MAKER_RECOVERY_ACTIVITY_ONLY:-0} == 1 ]]; then
+  scenarios=(activity-consent activity-revoked)
+fi
 # Each worker is a distinct JVM/native core; only loopback invitations travel via the temp directory.
-for scenario in quiet expire leave first-cut-host first-cut-guest mode-cut-queued mode-cut-observed data-cut-answer data-cut-joint-unsealed data-cut-joint-sealed data-cut-joint-lost-receipt; do
+for scenario in "${scenarios[@]}"; do
   mkdir "$temp/$scenario"
   for role in 0 1; do
     mkdir "$temp/$scenario/owner$role"
     cart="role$role"
-    if [[ $scenario == data-cut-joint-sealed || $scenario == data-cut-joint-lost-receipt ]]; then cart="triple$role"; fi
+    if [[ $scenario == data-cut-joint-sealed || $scenario == data-cut-joint-lost-receipt || $scenario == activity-* ]]; then cart="triple$role"; fi
     cp "$temp/$cart.gba" "$temp/$scenario/owner$role/fixture.gba"
     timeout 22 "${j}java" -ea -cp "$temp" com.gitsnup.mgbaandroid.RecoveryProcessHoldout \
       "$temp/link.so" "$temp/$scenario/owner$role/fixture.gba" "$temp/key.p12" "$role" "$scenario" "$temp/$scenario" \
@@ -96,7 +104,7 @@ for scenario in quiet expire leave first-cut-host first-cut-guest mode-cut-queue
   check_log_redaction "$temp/$scenario/"result{0,1}
   if ((fail)); then
     # Never print rendezvous contents (the files contain ephemeral invite tokens).
-    tail -25 "$temp/$scenario/result0" "$temp/$scenario/result1" >&2;exit 1
+    tail -n 25 "$temp/$scenario/result0" "$temp/$scenario/result1" >&2;exit 1
   fi
   for role in 0 1; do
     grep -Fq "INDEPENDENT_LINK_OK $scenario role=$role" "$temp/$scenario/result$role"
