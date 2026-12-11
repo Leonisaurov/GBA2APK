@@ -39,23 +39,28 @@ final class ClassicInviteClipboard {
             return valid(code)?code:null;
         }catch(RuntimeException blocked){return null;}
     }
-    void clearOwned(){
-        if(lease==null)return;
+    /** False means clipboard access is inconclusive and the owner may retry. */
+    boolean clearOwned(){
+        if(lease==null)return true;
         ClipboardManager manager=manager();
-        if(manager==null)return;
-        try{
-            ClipDescription current=manager.getPrimaryClipDescription();
-            // Null may also mean Android denied background clipboard access.
-            // Retain only the non-secret marker so foreground can retry.
-            if(current==null)return;
-            if(lease.matchingTag(current.getLabel())){
-                ClipData clip=manager.getPrimaryClip();
-                if(clip==null)return;
-                if(clip.getItemCount()==1 && lease.matchingCode(clip.getItemAt(0).getText()))
-                    manager.clearPrimaryClip();
+        if(manager==null)return false;
+        boolean resolved=lease.clearOwned(new ClassicInvitationRetention.Clipboard(){
+            @Override public ClassicInvitationRetention.Snapshot read(){
+                ClipData current=manager.getPrimaryClip();
+                if(current==null)return null; // empty or not currently readable
+                CharSequence text=current.getItemCount()==1&&current.getDescription().hasMimeType("text/plain")
+                    ?current.getItemAt(0).getText():null;
+                return new ClassicInvitationRetention.Snapshot(current.getDescription().getLabel(),text);
             }
-            lease=null;
-        }catch(RuntimeException blocked){/* Retry once foreground again. */}
+            @Override public CharSequence currentLabel(){
+                // Recheck at the last available Android API boundary.
+                ClipDescription latest=manager.getPrimaryClipDescription();
+                return latest==null?null:latest.getLabel();
+            }
+            @Override public void clear(){manager.clearPrimaryClip();}
+        });
+        if(resolved)lease=null;
+        return resolved;
     }
     private static boolean valid(String code){
         try{byte[][] parts=ClassicPeerTls.decode(code);Arrays.fill(parts[1],(byte)0);return true;}

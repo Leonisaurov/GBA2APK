@@ -57,23 +57,21 @@ public final class DirectActivity extends Activity implements InputManager.Input
     private DirectLanOptIn lanOptIn;
     private DirectLanPanel lanPanel;
     private ClassicLinkPanel bluetoothPanel;
-    private volatile boolean cableStarting;
-    private volatile int cableAttempt;
+    private final DirectCableAttempt cableAttempt=new DirectCableAttempt();
     // The LAN invitation controller calls this after authenticating and
     // obtaining confirmation for the exact peer. These hooks do not open
     // sockets or expose a menu. UI-thread entry, core-owner execution.
-    void startAuthenticatedLink(int role,DirectLinkOwner.Channel channel){
+    private void startAuthenticatedLink(int role,DirectLinkOwner.Channel channel,DirectCableAttempt.Transport transport){
         if(channel==null)return;
-        if(!active || closed || cableStarting || cable.running() || coopOwner!=null){
+        if(!active || closed || cableAttempt.starting() || cable.running() || coopOwner!=null){
             channel.close(); return;
         }
-        cableStarting=true;
-        final int attempt=++cableAttempt;
+        final long attempt=cableAttempt.reserve(transport);
         activeSpeed=FramePacer.NORMAL;
         setSoundActive(active);
         queue.post(()->{
             try {
-                if(core==0 || !active || closed || coopOwner!=null || attempt!=cableAttempt){channel.close();return;}
+                if(core==0 || !active || closed || coopOwner!=null || !cableAttempt.current(attempt)){channel.close();return;}
                 if(!cable.start(core,role,channel)){
                     runOnUiThread(()->{if(active && !closed)Toast.makeText(DirectActivity.this,cable.status(),Toast.LENGTH_SHORT).show();});
                     return;
@@ -83,15 +81,15 @@ public final class DirectActivity extends Activity implements InputManager.Input
                 pacer.reset(SystemClock.uptimeMillis(),FramePacer.NORMAL);
                 queue.post(tick);
             } finally {
-                if(attempt==cableAttempt)cableStarting=false;
+                cableAttempt.complete(attempt);
             }
         });
     }
-    void stopLink(){
-        ++cableAttempt;
-        cableStarting=false;
-        if(queue!=null)queue.post(()->cable.stop());
+    void stopLink(){stopLink(null);}
+    private void stopLink(DirectCableAttempt.Transport transport){
+        if(cableAttempt.revoke(transport)&&queue!=null)queue.post(()->cable.stop());
     }
+    private void stopLanLink(){stopLink(DirectCableAttempt.Transport.WIFI);}
     private volatile DirectCoopOwner coopOwner;
     private volatile VerifiedCoopProfile coopProfile;
     private DirectCoopPanel coopPanel;
@@ -184,7 +182,7 @@ public final class DirectActivity extends Activity implements InputManager.Input
         },coopProfile,this::chatProfileEligible,()->chatEnabled,this::setChatEnabled);
         coopPanel.showMenu();
     }
-    boolean linkControlsLocked(){return cableStarting || cable.running() || coopOwner!=null;}
+    boolean linkControlsLocked(){return cableAttempt.starting() || cable.running() || coopOwner!=null;}
     /** Called only for this Activity’s authenticated, profile-bound co-op panel. */
     private void attachCoop(DirectCoopSession admitted){
         final VerifiedCoopProfile profile=coopProfile;
@@ -1196,10 +1194,10 @@ public final class DirectActivity extends Activity implements InputManager.Input
         if(lanOptIn.isEnabled()){
             if(lanPanel==null)lanPanel=new DirectLanPanel(this,new DirectLanPanel.Peer(){
                 @Override public void paired(int role,DirectLanWire wire){
-                    if(mayUseLanLink())startAuthenticatedLink(role,new DirectLanChannel(wire));
+                    if(mayUseLanLink())startAuthenticatedLink(role,new DirectLanChannel(wire),DirectCableAttempt.Transport.WIFI);
                     else wire.close();
                 }
-                @Override public void stopped(){stopLink();}
+                @Override public void stopped(){stopLanLink();}
             },this::mayUseLanLink,this::disableLanLink);
             lanPanel.showMenu();
             return;
@@ -1221,18 +1219,19 @@ public final class DirectActivity extends Activity implements InputManager.Input
         if(lanPanel!=null){lanPanel.destroy();lanPanel=null;}
         if(coopPanel!=null){coopPanel.destroy();coopPanel=null;}
         if(queue!=null)queue.post(this::stopCoop);
-        stopLink();
+        stopLanLink();
         Toast.makeText(this,"Link Wi‑Fi desactivado",Toast.LENGTH_SHORT).show();
     }
     private void showBluetoothLink(){
         if(!active||closed||!ClassicLinkPanel.available(this))return;
-        if(coopOwner!=null || (cable.running()||cableStarting) &&
+        if(coopOwner!=null || (cable.running()||cableAttempt.starting()) &&
            (bluetoothPanel==null||!bluetoothPanel.ownsCable())){
             Toast.makeText(this,"Cierra el otro enlace antes de usar Bluetooth.",Toast.LENGTH_SHORT).show();
             return;
         }
         if(bluetoothPanel==null)bluetoothPanel=new ClassicLinkPanel(this,
-            ()->active&&!closed&&!isFinishing(),this::startAuthenticatedLink);
+            ()->active&&!closed&&!isFinishing(),(role,channel)->
+                startAuthenticatedLink(role,channel,DirectCableAttempt.Transport.BLUETOOTH));
         bluetoothPanel.show();
     }
     @Override public void onRequestPermissionsResult(int code,String[] names,int[] grants){

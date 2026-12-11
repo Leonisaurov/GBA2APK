@@ -33,6 +33,7 @@ final class ClassicLinkPanel {
     private final Peer peer;
     private final ClassicInviteClipboard clipboard;
     private boolean copiedHost, deferredClipboardClear;
+    private int clipboardRetryEpoch;
     private Attempt pending;
     private ClassicAsyncChannel current;
     private AlertDialog dialog;
@@ -178,7 +179,7 @@ final class ClassicLinkPanel {
             secureDialog(popup);
             popup.getButton(AlertDialog.BUTTON_POSITIVE).setOnClickListener(v->{
                 if(pending!=a||!usable()||!clipboard.copy(code))return;
-                copiedHost=true;
+                ++clipboardRetryEpoch;deferredClipboardClear=false;copiedHost=true;
                 Toast.makeText(activity,"Código copiado. Regresa al juego antes de que tu amigo se conecte.",Toast.LENGTH_LONG).show();
             });
         });
@@ -213,14 +214,19 @@ final class ClassicLinkPanel {
     private void hideDialog(){if(dialog!=null){dialog.dismiss();dialog=null;}}
     private void clearInvitationCopy(){
         copiedHost=false;
-        clipboard.clearOwned();
-        deferredClipboardClear=!usable();
+        deferredClipboardClear=!clipboard.clearOwned();
+        if(deferredClipboardClear)retryClipboardClear(++clipboardRetryEpoch,5);
+    }
+    private void retryClipboardClear(int epoch,int retries){
+        if(epoch!=clipboardRetryEpoch||!deferredClipboardClear||!usable()||!activity.hasWindowFocus())return;
+        deferredClipboardClear=!clipboard.clearOwned();
+        if(deferredClipboardClear&&retries>0)ui.timeout(()->retryClipboardClear(epoch,retries-1),250);
     }
     boolean mayPauseForCopy(){
         return copiedHost && pending!=null && !ownsCable() && !retired;
     }
     void resume(){
-        if(deferredClipboardClear && activity.hasWindowFocus()){clipboard.clearOwned();deferredClipboardClear=false;}
+        if(deferredClipboardClear)retryClipboardClear(++clipboardRetryEpoch,5);
     }
     private void cancel(){
         Attempt a=pending;pending=null;hideDialog();
