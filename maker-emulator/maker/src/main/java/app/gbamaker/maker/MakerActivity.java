@@ -918,12 +918,7 @@ public final class MakerActivity extends Activity {
                 }
             }
             boolean searching=pendingSources>0||waiting>0;
-            String message=ready>0?(ready==1?"1 portada":"Portadas: "+ready):
-                pendingSources>0?"Buscando portadas…":
-                waiting>0?"Cargando miniaturas…":
-                unavailable>0?"No se pudieron cargar las miniaturas":
-                !groups.isEmpty()?"Sin portadas en línea":"";
-            setStatus(message,searching);
+            setStatus(stage.coverComparison.status(ready,waiting,unavailable,pendingSources),searching);
         }
         private void renderBatch(CoverComparison.Batch<CoverCatalog.Cover> batch){
             String hint=batch.state==CoverComparison.State.FAILED?(batch.items.isEmpty()?" · Sin conexión":" · Sin conexión, resultados anteriores"):
