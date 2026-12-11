@@ -55,3 +55,20 @@ left intact, no new IRQ is invented on the host, and old READY cannot
 enter a fresh native generation. This is real host mGBA with diagnostic
 RECEIPT/READY, not a released v1 wire feature, authenticated READY
 transport, phone test or radio proof.
+
+### Reauthorization on the current pinned TLS carrier
+
+`bash check-reauthorization.sh` uses real loopback sockets and the current
+`DirectLanTls` (not a mocked success). It authenticates an old invitation,
+then addresses a new listener with the same exact test certificate but the
+retired token. TLS pin alone is not sufficient, the obsolete token cannot
+reach the host prompt, and that listener cannot be used again even with its
+correct code. Recovery must not repeatedly reuse the spent invitation.
+A wholly fresh listener/token and explicit approval can open one empty
+epoch in the policy fixture. A proper fresh token with visible refusal
+still cannot authorize it; the test owner makes rejection terminal.
+
+Authenticity of the new transport is real here; the past/next logical
+owner fence, current session identity, and approval decision source are
+fixtures (there is no Android UI in this test). It adds no wire format,
+recovery attempts, Android or radio validation to the released Player.
