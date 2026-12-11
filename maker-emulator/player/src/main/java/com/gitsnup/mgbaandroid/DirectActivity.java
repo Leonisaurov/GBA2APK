@@ -650,7 +650,7 @@ public final class DirectActivity extends Activity implements InputManager.Input
         final CheatProviders.Provider provider;
         final CheatIndex.Cart cart;
         final boolean sourced;
-        String title,reasons,catalogEmpty;
+        String title,reasons,catalogEmpty,catalogStamp="";
         int unsupportedFormat;
         boolean cached,refreshing,refreshFailed;
         long checkedAtMillis;
@@ -658,19 +658,16 @@ public final class DirectActivity extends Activity implements InputManager.Input
         Runnable onRefresh;
         void changed(){if(onRefresh!=null)onRefresh.run();}
         static boolean sameRows(CheatResults a,CheatResults b){
-            if(!java.util.Objects.equals(a.title,b.title)||!java.util.Objects.equals(a.reasons,b.reasons)
-                    ||!java.util.Objects.equals(a.catalogEmpty,b.catalogEmpty)||a.unsupportedFormat!=b.unsupportedFormat
-                    ||a.draft.entries.size()!=b.draft.entries.size())return false;
-            for(int i=0;i<a.draft.entries.size();i++){
-                CheatCatalog.Entry x=a.draft.entries.get(i),y=b.draft.entries.get(i);
-                if(!CheatBatch.key(x).equals(CheatBatch.key(y))||!x.name.equals(y.name)||!x.source.equals(y.source))
-                    return false;
-            }
-            return true;
+            return CheatBatch.sameCatalogContent(a.title,a.reasons,a.catalogEmpty,a.unsupportedFormat,a.draft.entries,
+                b.title,b.reasons,b.catalogEmpty,b.unsupportedFormat,b.draft.entries);
+        }
+        void confirmedUnchanged(CheatResults next){
+            checkedAtMillis=next.checkedAtMillis;catalogStamp=next.catalogStamp;
+            cached=false;pending=null;
         }
         int adopt(CheatResults next){
             int withdrawn=draft.replace(next.draft.entries);
-            title=next.title;reasons=next.reasons;checkedAtMillis=next.checkedAtMillis;
+            title=next.title;reasons=next.reasons;catalogStamp=next.catalogStamp;checkedAtMillis=next.checkedAtMillis;
             cached=next.cached;catalogEmpty=next.catalogEmpty;unsupportedFormat=next.unsupportedFormat;
             pending=null;refreshFailed=false;
             return withdrawn;
@@ -751,11 +748,10 @@ public final class DirectActivity extends Activity implements InputManager.Input
                     }
                     String empty=CheatDiagnostics.catalogEmpty(provider.label,result.edition,result.artifact,
                         result.report,admitted.size());
-                    String reasons=(result.artifact==null?empty:
-                        CheatDiagnostics.explanation(result.report,admitted.size(),refusals))
-                        +"\n\nFuente: "+provider.owner
-                        +(result.revision==null?"":" · "+result.revision.substring(0,Math.min(12,result.revision.length())));
+                    String reasons=result.artifact==null?empty:CheatDiagnostics.explanation(result.report,admitted.size(),refusals);
                     final CheatResults fresh=new CheatResults(admitted,result.heading(),false,reasons,provider,cart);
+                    fresh.catalogStamp="\n\nFuente: "+provider.owner
+                        +(result.revision==null?"":" · "+result.revision.substring(0,Math.min(12,result.revision.length())));
                     fresh.checkedAtMillis=result.checkedAtMillis;fresh.cached=offline;fresh.catalogEmpty=empty;
                     fresh.unsupportedFormat=result.report.badSyntax+
                         refusals.getOrDefault(CheatDiagnostics.Reason.NATIVE_SYNTAX,0);
@@ -763,7 +759,7 @@ public final class DirectActivity extends Activity implements InputManager.Input
                         // Keep the open draft untouched until the user explicitly
                         // switches to a different validated result.
                         if(CheatResults.sameRows(previous,fresh)){
-                            previous.checkedAtMillis=fresh.checkedAtMillis;previous.cached=false;previous.pending=null;
+                            previous.confirmedUnchanged(fresh);
                         }else previous.pending=fresh;
                         previous.changed();return;
                     }
@@ -957,7 +953,7 @@ public final class DirectActivity extends Activity implements InputManager.Input
         if(result.reasons!=null||result.sourced){
             Button info=sheet.button("ⓘ",()->{
                 if(result.reasons==null){showCheatAttribution();return;}
-                new AlertDialog.Builder(this).setTitle("Compatibilidad de códigos").setMessage(result.reasons)
+                new AlertDialog.Builder(this).setTitle("Compatibilidad de códigos").setMessage(result.reasons+result.catalogStamp)
                     .setNegativeButton(result.sourced?"Fuente":null,(d,w)->showCheatAttribution())
                     .setPositiveButton("Cerrar",null).show();
             });

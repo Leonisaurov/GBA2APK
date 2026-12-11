@@ -9,6 +9,19 @@ final class CheatBatch {
     static String key(CheatCatalog.Entry entry){return key(entry.format,entry.codes);}
     static String key(int format,String codes){return format+":"+codes;}
 
+    // Revision/date are transport metadata, not a change to selectable rows.
+    // Keep order and provenance: two providers may implement the same trick differently.
+    static boolean sameCatalogContent(String heading,String diagnosis,String empty,int unsupported,List<CheatCatalog.Entry> rows,
+            String otherHeading,String otherDiagnosis,String otherEmpty,int otherUnsupported,List<CheatCatalog.Entry> other){
+        if(!Objects.equals(heading,otherHeading)||!Objects.equals(diagnosis,otherDiagnosis)||
+           !Objects.equals(empty,otherEmpty)||unsupported!=otherUnsupported||rows.size()!=other.size())return false;
+        for(int i=0;i<rows.size();i++){
+            CheatCatalog.Entry a=rows.get(i),b=other.get(i);
+            if(!key(a).equals(key(b))||!a.name.equals(b.name)||!a.source.equals(b.source))return false;
+        }
+        return true;
+    }
+
     static boolean matches(CheatCatalog.Entry entry,String query,int format){
         if(format>=0&&entry.format!=format)return false;
         return matchesText(entry.name+" "+entry.source,query);
