@@ -21,14 +21,18 @@ jobs:
       - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
         with:
           persist-credentials: false
+          fetch-depth: 3
       - name: Verify source, KVM, and synthetic cartridge fixture
         run: |
           set -euo pipefail
           test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
           source=8620d56634dd96f5ac88977cc243e3f0dcffc2cd
-          test "$(git rev-parse HEAD^)" = "$source"
-          test "$(git diff --name-only "$source" HEAD -- .github/workflows/maker-combined-upgrade-sdk-lab.yml maker-emulator/scripts/smoke-maker-combined-upgrade-kvm.py | wc -l)" -eq 2
-          test "$(git diff --name-only "$source" HEAD | wc -l)" -eq 2
+          previous_lab=c6828cc3759bc864f6e2491127f4869c6f17a463
+          test "$(git rev-parse HEAD^)" = "$previous_lab"
+          test "$(git rev-parse HEAD^^)" = "$source"
+          expected=$(printf '%s\n' .github/workflows/maker-combined-upgrade-sdk-lab.yml maker-emulator/scripts/smoke-maker-combined-upgrade-kvm.py)
+          test "$(git -C "$GITHUB_WORKSPACE" diff --name-only "$source" HEAD)" = "$expected"
+          test "$(git -C "$GITHUB_WORKSPACE" diff --name-only "$previous_lab" HEAD)" = '.github/workflows/maker-combined-upgrade-sdk-lab.yml'
           echo "Verified isolated lab on exact Maker production source $source."
           if git ls-tree -r --name-only HEAD -- . | grep -Ei '\.(gba|agb|gb|gbc|sav|srm|ss[0-9]|state|bios|p12|pfx|jks|keystore|pem|key|pk8)$'; then
             echo 'Refusing tracked cartridge, save, or signing material under maker-emulator.' >&2
