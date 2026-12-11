@@ -124,23 +124,67 @@ def options_saves(d,app):
     gen.tap(d,app,"Partidas","Player save options unavailable")
 
 
+def save_row(nodes,app,label):
+    """Use CompactPlayerDialog's title line, never require its detail to be absent."""
+    row=dual.state_control(nodes,app,label,True)
+    panes=[n for n in nodes if n.get("package")==app and n.get("class")=="android.widget.ScrollView" and
+           n.get("scrollable")=="true"]
+    if len(panes)>1:
+        return None,None
+    pane=lab.BOUNDS.fullmatch(panes[0].get("bounds","")) if panes else None
+    viewport=tuple(map(int,pane.groups())) if pane else None
+    if row is not None:
+        actual=lab.BOUNDS.fullmatch(row.get("bounds",""))
+        if actual is None:
+            return None,viewport
+        x1,y1,x2,y2=map(int,actual.groups())
+        if x2-x1<20 or y2-y1<28:
+            return None,viewport
+        if viewport and not (viewport[0]<=x1<x2<=viewport[2] and
+                             viewport[1]+1<y1<y2<viewport[3]-1):
+            return None,viewport
+    return row,viewport
+
+
+def find_save_row(d,app,label,stage,down=True):
+    count=0
+    def probe():
+        nonlocal count
+        nodes=d.dump()
+        row,rect=save_row(nodes,app,label)
+        if row is not None:
+            return row
+        if (rect is not None and count<4 and lab.find_node(nodes,app,"Cerrar Partidas",actionable=True) is not None):
+            x1,y1,x2,y2=rect
+            if x2-x1>20 and y2-y1>=60:
+                x=(x1+x2)//2
+                start,end=(y1+4*y2)//5,(4*y1+y2)//5
+                if not down:start,end=end,start
+                d.run("shell","input","swipe",str(x),str(start),str(x),str(end),"250")
+                count+=1
+        return None
+    return lab.wait(stage,probe,25)
+
+
 def upgrade(d,app,component,apk2):
     options_saves(d,app)
-    gen.tap(d,app,"Guardar rápido","Could not save the completed synthetic game before update")
+    d.tap(*lab.center(find_save_row(d,app,"Guardar rápido","Pre-update quick save control missing")))
+    print("Pre-update real quick save selected",flush=True)
     options_saves(d,app)
-    gen.tap(d,app,"Desactivar reanudación","Could not set persistent user preference")
+    d.tap(*lab.center(find_save_row(d,app,"Desactivar reanudación","Pre-update resume setting missing")))
+    find_save_row(d,app,"Activar reanudación","Pre-update resume setting did not change")
+    print("Pre-update resume preference visibly changed",flush=True)
     gen.tap(d,app,"Cerrar Partidas","Cannot leave saved preferences")
     out=d.run("install","-r","--no-streaming",str(apk2),seconds=70)
     if not out or b"Success" not in out:
         raise lab.Fail("Android rejected the same-signer update")
+    print("Android accepted same-signer update without uninstall",flush=True)
     d.run("shell","am","start","-W","-n",component,seconds=24)
     fixture_phase(d,"blue")
     options_saves(d,app)
-    # If the save toggle were silently reset, the Player should auto-open
-    # the green quick state; nevertheless check the exact visible setting.
-    lab.wait("Resume preference was lost across update",
-             lambda:gen.unique(gen.pick(d.dump(),app,"Activar reanudación")),18)
-    gen.tap(d,app,"Cargar rápido","Old quick save cannot be loaded by the updated Player")
+    find_save_row(d,app,"Activar reanudación","Resume preference was lost across update")
+    print("Post-update resume preference verified",flush=True)
+    d.tap(*lab.center(find_save_row(d,app,"Cargar rápido","Post-update quick load control missing",down=False)))
     fixture_phase(d,"green")
     print("PASS normal Player: accepted same-signer update; preference persisted and old quick save restored green",flush=True)
 
@@ -194,7 +238,28 @@ def main():
         print("PASS normal Player Bluetooth clipboard, both decisions, scoped cleanup and signed upgrade",flush=True)
 
 
+def selftest():
+    import xml.etree.ElementTree as ET
+    app="app.gbamaker.game.g1234567890123456"
+    xml=f"""<root><node package="{app}" class="android.widget.Button" enabled="true" clickable="true"
+        content-desc="Cerrar Partidas" bounds="[240,1][280,42]"/>
+        <node package="{app}" class="android.widget.ScrollView" scrollable="true" bounds="[10,50][280,250]">
+          <node package="{app}" class="android.widget.Button" enabled="true" clickable="true" bounds="[20,151][270,218]"
+            text="Desactivar reanudación&#10;Reanuda el último estado al abrir"/>
+        </node></root>"""
+    nodes=lambda text:list(ET.fromstring(text).iter("node"))
+    row,pane=save_row(nodes(xml),app,"Desactivar reanudación")
+    assert row is not None and pane==(10,50,280,250)
+    assert gen.unique(gen.pick(nodes(xml),app,"Desactivar reanudación")) is None # old failure
+    assert save_row(nodes(xml.replace("[20,151][270,218]","[20,228][270,250]")),app,"Desactivar reanudación")[0] is None
+    assert save_row(nodes(xml.replace("Cerrar Partidas","Cerrar otro diálogo")),app,"Desactivar reanudación")[0] is None
+    assert save_row(nodes(xml.replace('text="Desactivar','text="Activar')),app,"Desactivar reanudación")[0] is None
+    print("PASS same-signer gate: multiline preference labels and clipped rows")
+
+
 if __name__=="__main__":
+    if sys.argv[1:]==["--self-test"]:
+        selftest();sys.exit(0)
     try:
         main()
     except lab.Fail as failure:
@@ -203,7 +268,10 @@ if __name__=="__main__":
         trusted|={"Normal Player did not render "+v for v in ("blue","amber","green")}
         trusted|={"Clipboard relay did not attest its fixed stage",
                   "Copied and pasted code did not reach the actual host consent dialog",
-                  "Android rejected the same-signer update","Resume preference was lost across update"}
+                  "Android rejected the same-signer update","Resume preference was lost across update",
+                  "Pre-update quick save control missing","Pre-update resume setting missing",
+                  "Pre-update resume setting did not change","Cannot leave saved preferences",
+                  "Post-update quick load control missing"}
         sys.exit("INCONCLUSIVE normal Player: "+(detail if detail in trusted else "see preceding fixed stage"))
     except (subprocess.SubprocessError,OSError,ValueError):
         sys.exit("INCONCLUSIVE normal Player: ADB/host operation failed")
