@@ -974,8 +974,10 @@ public final class DirectActivity extends Activity implements InputManager.Input
             String freshness=result.checkedAtMillis>0?(result.cached?"\nCaché: ":"\nConsultada: ")+
                 java.text.DateFormat.getDateTimeInstance(java.text.DateFormat.SHORT,java.text.DateFormat.SHORT)
                 .format(new java.util.Date(result.checkedAtMillis)):"";
-            String unsupported=result.unsupportedFormat>0?"\nFormato no admitido: "+result.unsupportedFormat:"";
-            summary.setText(selection.size()+" elegidos · "+visible.size()+" resultados"+unsupported+freshness);
+            summary.setAccessibilityLiveRegion(result.refreshFailed?View.ACCESSIBILITY_LIVE_REGION_POLITE:
+                View.ACCESSIBILITY_LIVE_REGION_NONE);
+            summary.setText(CheatDiagnostics.pickerSummary(selection.size(),visible.size(),
+                result.unsupportedFormat,freshness,result.refreshFailed));
             checkForUpdates.setText(result.refreshing?"Consultando…":result.pending!=null?"Ver nuevos":
                 result.refreshFailed?"Reintentar":"Actualizar");
             checkForUpdates.setEnabled(!result.refreshing);
