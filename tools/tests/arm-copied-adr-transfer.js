@@ -131,13 +131,13 @@ finally:
 
 
 const excluded=["predicated-producer","shifted-copy","predicated-copy","unknown-source","overwritten-address",
-    "alternate-entry","copy-of-pc","longer-chain","predicated-transfer","extra-profile","immediate-copy"];
+    "alternate-entry","copy-of-pc","longer-chain","extra-profile","immediate-copy"];
 try{
     const probe=path.join(tmp,"CopiedTransferProbe.java"),tree=d=>Object.fromEntries(fs.readdirSync(d).sort()
         .map(n=>[n,fs.readFileSync(path.join(d,n))]));
     fs.writeFileSync(probe,javaProbe);
     for(const layout of layouts)for(const kind of ["bx-arm","bx-thumb","mov-arm"])for(const v of ["valid","direct",
-        ...excluded,...(kind==="bx-thumb"?[]:["misaligned"])]){
+        ...excluded,...(kind==="mov-arm"?["predicated-transfer"]:[]),...(kind==="bx-thumb"?[]:["misaligned"])]){
         const f=fixture(layout,kind,v),label=layout.entry.toString(16)+"-"+kind+"/"+v,d=path.join(tmp,label.replace("/","-"));
         fs.mkdirSync(d);
         const cart=path.join(d,"fixture.gba"),report=path.join(d,"audit.json"),gen=path.join(d,"gen"),
@@ -181,6 +181,6 @@ try{
             hex(f.key),hex(f.status),String(f.reg),hex(f.address)]).trim();
         console.log(label+": "+result);
     }
-    console.log("ARM copied ADR: six detached transfers, six direct controls, 70 declined proofs"+
+    console.log("ARM copied ADR: six detached transfers, six direct controls, 66 declined proofs"+
         (oracle?"; mGBA matches marker and NZCV/mode on 12 cases.":"."));
 }finally{fs.rmSync(tmp,{recursive:true,force:true});}

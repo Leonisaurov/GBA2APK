@@ -28,6 +28,7 @@
         "detached-arm-literal-mov-pc",
         "detached-thumb-add-pc-immediate",
         "detached-thumb-rom-word-field",
+        "detached-arm-predicated-copied-bx",
         "arm-literal-tagged-thumb",
         "thumb-link-halves",
         "sequential-rom-boundary",
@@ -305,6 +306,7 @@
         "visible-affine-cpu-model",
         "cpu-checkpoint-core",
         "generated-cpu-checkpoints",
+        "checkpoint-dma-visibility",
         "bios-reset",
         "bios-sound-reset",
         "bios-serial-reset",
@@ -628,6 +630,9 @@
     },
     "detached-thumb-rom-word-field": {
       "node": "tools/tests/detached-thumb-rom-word-field.js"
+    },
+    "detached-arm-predicated-copied-bx": {
+      "node": "tools/tests/detached-arm-predicated-copied-bx.js"
     },
     "arm-predicated-adr-tail": {
       "bash": "java/check-arm-predicated-adr-tail.sh",
@@ -1123,6 +1128,9 @@
     "timer-registers": {
       "bash": "java/check-timer-registers.sh",
       "quick": true
+    },
+    "checkpoint-dma-visibility": {
+      "bash": "java/check-checkpoint-dma-visibility.sh"
     },
     "generated-cpu-checkpoints": {
       "bash": "java/check-generated-cpu-checkpoints.sh",

@@ -158,6 +158,18 @@ public final class GeneratedCpuCheckpointProbe {
         eq(1,g.rw(RAM+0x20),"unaligned Thumb word store aligned by bus");
         eq(2,g.rw(RAM+0x24),"unaligned Thumb word store with decoded offset aligned by bus");
     }
+    private static void armWordOtherBaseAndAlignment(){
+        Game g=new Game(new byte[0]);setup(g);
+        int site=0x08000128;
+        g.R[15]=site;g.R[4]=0x12345678;g.R[5]=RAM+0x13;
+        g.R[2]=ARM+2;  // an even address in ARM mode aligns down to a word
+        CpuCheckpoint cpu=new CpuCheckpoint(Cursor.dispatch(site,false));
+        Window clock=new Window(g);
+        eq(Result.BLOCK_DONE,Program.runCheckpoint(g,cpu,clock),"ARM STR r4,[r5] with BX");
+        eq(0x12345678,g.rw(RAM+0x10),"ARM store uses decoded base and source");
+        eq(ARM,cpu.next().key(),"ARM BX rounds raw bit 1 down");
+        eq(2,clock.now,"store and branch retire once");
+    }
     private static void missingCheckpointNeverFallsBack(){
         Game g=new Game(new byte[0]);setup(g);g.R[15]=UNPROVEN;
         g.enableExperimentalCpuCheckpoints(Program::runCheckpoint);
@@ -217,7 +229,7 @@ public final class GeneratedCpuCheckpointProbe {
         eq(0,fallbackClock.now,"miss does not charge");
         if(Program.run(miss,UNPROVEN)<=0)throw new AssertionError("legacy dispatch should remain available");
         eq(42,miss.rw(RAM+8),"explicit legacy dispatch stays independent");
-        frameClock();rejectedWordIsAtomic();mmioWindowAndDividers();rejectedSioDoesNotSend();thumbWordPreflight();missingCheckpointNeverFallsBack();
+        frameClock();rejectedWordIsAtomic();mmioWindowAndDividers();rejectedSioDoesNotSend();thumbWordPreflight();armWordOtherBaseAndAlignment();missingCheckpointNeverFallsBack();
         System.out.println("PASS generated ARM/Thumb checkpoint deferral and resume, BX, PC, isolated fallback, shared DMA clock, frame-boundary resume, atomic MMIO refusal, and timer dividers");
     }
 }

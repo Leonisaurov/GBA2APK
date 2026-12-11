@@ -1799,7 +1799,7 @@ function buildBlockTop(addr, thumb, queue, auditRoot, rootedSwitchRoot=false,poi
   let auditExit=null,auditUnsupported=null,auditUndefinedTaken=null,auditSpsrAdrReturn=null,
       auditSpsrStackReturn=null,auditArmCopiedAdr=null,exactArmTail=0;
   const auditShiftedPc=[];
-  let previousArmWordLiteral=null,exactThumbTail=0;
+  let previousArmWordLiteral=null,exactThumbTail=0,armKnownLiteralWords=null;
   let thumbKnownLiteralWords=null,previousThumbWordLoad=null,previousThumbWordField=null;
   // A genuine reset B and an uninterrupted immediate-ALU prefix are a small,
   // independent proof. In particular this is not available to profile
@@ -2575,6 +2575,7 @@ function buildBlockTop(addr, thumb, queue, auditRoot, rootedSwitchRoot=false,poi
         const lowered=lowerWordLiteral(address,rd,instr>>>28);
         if(lowered){
           c=lowered.code;
+          (armKnownLiteralWords??=new Set()).add(lowered.aligned);
           if(auditPath)auditLiteralReads.push(lowered.aligned);
           if(rd<13&&(instr>>>28)===14&&address===lowered.aligned)armWordLiteral={rd,...lowered};
           if(rd===15){
@@ -2742,7 +2743,32 @@ function buildBlockTop(addr, thumb, queue, auditRoot, rootedSwitchRoot=false,poi
           }
         }
       }
-      if(fl.predicatedIndirect&&(instr&0x0ffffff0)===0x012fff10&&(instr&15)<14&&
+      // An original ADR copied through ordinary ARM MOV/MOVS can feed
+      // BX{cc}. Preserve live flags and prove only this source-block edge,
+      // not other entries that may be discovered later at the BX.
+      if(fl.predicatedIndirect&&(instr&0x0ffffff0)===0x012fff10&&(instr&15)<13&&
+          javaDir&&noCartridge&&hostEmptyProfile&&relocKey==="[]"&&!pointerGuess&&
+          !closedPredicatedVeneer&&exactArmTail>=2&&prevAddr===a-4&&c===original){
+        const proof=armCopiedAdrValue(instr&15,a,exactArmTail,p=>romU32(p-ROM_BASE));
+        if(proof){
+          const thumb=!!(proof.raw&1),target=(proof.raw&(thumb?~1:~3))>>>0,width=thumb?2:4,
+            begin=proof.producer,end=a+4,condition=instr>>>28;
+          let alternate=succs.some(e=>e.addr>=begin&&e.addr<end&&(e.addr!==begin||e.thumb));
+          for(let p=begin;p<end&&!alternate;p+=2)
+            alternate=branchTargets.has(keyAt(p,true))||(p!==begin&&!(p&3)&&branchTargets.has(keyAt(p,false)));
+          const code=(p,w)=>p>=ROM_BASE+0xc0&&p-ROM_BASE+w<=erasedTail&&
+            !closedDataFence?.intersects(p,w)&&!overlapsTypedName(p,w)&&!overlapsVerifiedBattleDescriptor(p,w);
+          if(!alternate&&(thumb||!(proof.raw&3))&&code(begin,end-begin)&&code(target,width)&&code(end,4)&&
+              !armKnownLiteralWords?.has(target&~3)&&!armKnownLiteralWords?.has(end)&&
+              (target+width<=begin||target>=end)){
+            succs.push(directEdge(target,thumb,a,false,"arm-predicated-copied-adr-bx",condition),
+              directEdge(end,false,a,false,"predicated-fallthrough",condition^1));
+            closedPredicatedVeneer=true;
+            if(rootedArmSwitchArg&&!thumb)noteRootedSwitchAdverse(a,target);
+          }
+        }
+      }
+      if(!closedPredicatedVeneer&&fl.predicatedIndirect&&(instr&0x0ffffff0)===0x012fff10&&(instr&15)<14&&
           n>=1&&prevAddr===a-4&&off+8<=erasedTail){
         // A taken BX sees an unconditional adjacent producer in this
         // block, or the same producer followed by a write to LR alone.
