@@ -212,6 +212,7 @@
         "detached-bios-dynamic-copy-lock",
         "detached-bios-dynamic-copy-source",
         "detached-bios-affine-store-lock",
+        "detached-bios-affine-source",
         "detached-video-dma-immediate",
         "detached-video-dma-blanking",
         "bios-graphics",
@@ -460,6 +461,9 @@
     },
     "detached-bios-dynamic-copy-lock": {
       "node": "tools/tests/detached-bios-dynamic-copy-lock.js"
+    },
+    "detached-bios-affine-source": {
+      "node": "tools/tests/detached-bios-affine-source.js"
     },
     "detached-bios-affine-store-lock": {
       "node": "tools/tests/detached-bios-affine-store-lock.js"

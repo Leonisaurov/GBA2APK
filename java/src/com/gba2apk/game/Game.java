@@ -981,6 +981,8 @@ public final class Game {
         int from=R[0],to=R[1],count=R[2],stride=object?R[3]:2;
         if(count<0||count>65536)unsupported("cantidad afín BIOS fuera de rango");
         if(lockedCrtBank!=null&&count!=0)requireUnlockedAffineOutput(object,to,count,stride);
+        if(Program.NO_CARTRIDGE&&count!=0&&(missingIwram!=null||virtualCrtCode!=null))
+            requireReadableAffineSource(object,from,to,count,stride);
         for(int i=0;i<count;i++){
             int params=from+(object?0:12);
             int sx=(short)rh(params),sy=(short)rh(params+2),theta=rh(params+4)>>>8;
@@ -993,6 +995,40 @@ public final class Game {
                 ww(to+8,rw(from)-a*cx-b*cy);
                 ww(to+12,rw(from+4)-c*cx-d*cy);
                 from+=20;to+=16;
+            }
+        }
+    }
+
+    private void requireReadableAffineSource(boolean object,int from,int to,int count,int stride){
+        int sr=(from>>>24)&15;
+        if((from&3)!=0||(sr!=2&&sr!=3))return;
+        int sourceMask=sr==2?0x3ffff:0x7fff;
+        int record=object?8:20,span=record*count-2,off=from&sourceMask;
+        if(span>sourceMask+1-off)return;
+        // In this domain no output can materialize a later input. Keep
+        // ordinary bus order for every unresolved case, especially mirrors
+        // of the same RAM bank and steps which cross a region boundary.
+        long first=Integer.toUnsignedLong(to);
+        long last=object?first+(4L*count-1)*stride:first+16L*(count-1);
+        if(last<0||last>0xffffffffL)return;
+        long lo=Math.min(first,last)&~1L;
+        long end=object?(Math.max(first,last)&~1L)+2:(last&~3L)+16;
+        int dr=(int)((lo>>>24)&15);
+        if((dr!=2&&dr!=3)||dr==sr||(lo>>>24)!=((end-1)>>>24))return;
+        int destMask=dr==2?0x3ffff:0x7fff;
+        if(end-lo>destMask+1-(lo&destMask))return;
+        boolean internal=sr==3;
+        int index=off+(internal?0:0x8000);
+        if(!intersectsDmaRange(missingIwram,index,index+span)&&
+            (!internal||!intersectsDmaRange(virtualCrtCode,index,index+span)))return;
+        for(int n=0;n<count;n++,from+=record,index+=record){
+            if(object)requireReadableBiosLanes(from,index,6,internal);
+            else{
+                // Coefficients first, then the screen centers, then words.
+                // The last two padding bytes in either record are not read.
+                requireReadableBiosLanes(from+12,index+12,6,internal);
+                requireReadableBiosLanes(from+8,index+8,4,internal);
+                requireReadableBiosLanes(from,index,8,internal);
             }
         }
     }
@@ -1367,13 +1403,15 @@ public final class Game {
         // Only physically disjoint, non-wrapping WRAM is preflighted.
         // With overlap a previous write can materialize a later source
         // lane, so preserve real bus order and the ordinary read guard.
-        int index=s+(sr==2?0x8000:0);
+        requireReadableBiosLanes(source,s+(sr==2?0x8000:0),sourceBytes,sr==3);
+    }
+    private void requireReadableBiosLanes(int address,int index,int bytes,boolean internal){
         int first=missingIwram==null?-1:missingIwram.nextSetBit(index);
-        if(sr==3&&virtualCrtCode!=null){
+        if(internal&&virtualCrtCode!=null){
             int op=virtualCrtCode.nextSetBit(index);
             if(op>=0&&(first<0||op<first))first=op;
         }
-        if(first>=index&&first-index<sourceBytes)rb(source+first-index);
+        if(first>=index&&first-index<bytes)rb(address+first-index);
     }
     // Inspect the physical lanes that store() would reach, without ever
     // staging the data or changing the read/write ordering of a legal copy.
