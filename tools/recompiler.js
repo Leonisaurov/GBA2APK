@@ -1439,7 +1439,7 @@ console.error(`[recomp] Game code: ${rom.slice(0xAC, 0xB0).toString("ascii")}`);
 const ROM_BASE = 0x08000000;
 const romU32 = (off) => rom.length >= off + 4 ? rom.readUInt32LE(off) : 0xFFFFFFFF;
 const romU16 = (off) => rom.length >= off + 2 ? rom.readUInt16LE(off) : 0xFFFF;
-const inRom = (off) => off >= 0 && off + 2 <= rom.length;
+const inRom = (off,width=2) => off >= 0 && off + width <= rom.length;
 
 // ---------------------------------------------------------------------------
 // 2. ENTRY POINT (branch inicial del header)
@@ -1661,6 +1661,9 @@ function thumbFlow(half, next) {
   if ((h & 0xF800) === 0xE000) {                      // B
     return { term: "uncond", target: (t) => (t + 4 + (sext(h & 0x7ff, 11) << 1)) >>> 0 };
   }
+  // Exact ARMv4T BX PC takes Thumb PC+4, clears T and word-aligns.
+  // Do not promote BX Rm or non-canonical encodings to direct edges.
+  if(h===0x4778)return {term:"uncond",target:t=>((t+4)&~3)>>>0,targetThumb:false,targetKind:"pc-derived"};
   if ((h & 0xFC00) === 0x4400 && ((h >> 8) & 3) === 3 && ((h >> 7) & 1) === 0)
     return { term: "dyn" };                            // BX (AL siempre)
   // High-register MOV pc,pc reads the halfword's PC (+4), not the
@@ -1694,7 +1697,7 @@ function provedLongThumbEnd(at){
     const flow=thumbFlow(h,next);
     if(flow.term){
       if(!meaningful)return false;
-      if(flow.term==="uncond"){const to=flow.target(p)-ROM_BASE;return to>=0xc0&&to+2<=erasedTail;}
+      if(flow.term==="uncond"){const to=flow.target(p)-ROM_BASE;return to>=0xc0&&to+(flow.targetThumb===false?4:2)<=erasedTail;}
       return h===0x4770||(h&0xff00)===0xbd00; // direct framed return, not unexplained transfer
     }
     if(hi===0xf000||(h&0xfe00)===0xde00)return false; // dangling BL/SWI
@@ -2211,11 +2214,12 @@ function buildBlockTop(addr, thumb, queue, auditRoot, rootedSwitchRoot=false,poi
       }
       if (fl && typeof fl.target === "function") {
         const t = fl.target(a) >>> 0;
-        if (t >= ROM_BASE && inRom(t - ROM_BASE)) {
+        const targetThumb=fl.targetThumb!==false;
+        if (t >= ROM_BASE && inRom(t - ROM_BASE,targetThumb?2:4)) {
           const conditional=!fl.term&&(half&0xf000)===0xd000;
-          succs.push(directEdge(t&~1,true,a,conditional,fl.targetKind??"encoded-target",conditional?half>>>8&15:null));
+          succs.push(directEdge(t&~1,targetThumb,a,conditional,fl.targetKind??"encoded-target",conditional?half>>>8&15:null));
         }
-        else if(auditPath)auditExternal.push({site:a,target:t|1,kind:"direct-outside-rom"});
+        else if(auditPath)auditExternal.push({site:a,target:t|Number(targetThumb),kind:"direct-outside-rom"});
       }
       if(fl.pair&&prevAddr===a-2){
         let start=off-2;
@@ -2243,7 +2247,6 @@ function buildBlockTop(addr, thumb, queue, auditRoot, rootedSwitchRoot=false,poi
         }
       }
       const isBx = (half & 0xFF87) === 0x4700;
-      if(isBx&&((half>>>3)&15)===15&&seedTarget(((a+4)&~3)>>>0))auditExit=null;
       const isMovPc = (half & 0xFF87) === 0x4687;
       // Constant-link veneers emitted as LDR literal + BX/MOV, or as
       // LDR literal; PUSH {rX}; POP {pc}. POP/MOV preserve Thumb on ARMv4T;
@@ -3422,7 +3425,7 @@ if (javaDir) {
     }
     const flow=ins.thumb?thumbFlow(word,next):armFlow(word,address);
     if(auditPath){
-      const targets=ins.thumb?(flow.target?[flow.target(address)|1]:[]):(flow.succ??[]);
+      const targets=ins.thumb?(flow.target?[flow.target(address)|Number(flow.targetThumb!==false)]:[]):(flow.succ??[]);
       const guard=bank.guardedCalls?.find(c=>c.offset===ins.offset);
       const kind=targets.length?"static-candidate":flow.term==="dyn"||flow.predicatedIndirect?
         (guard?"guarded-indirect":"indirect"):"no-explicit-transfer";

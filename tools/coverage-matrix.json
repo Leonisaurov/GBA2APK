@@ -55,6 +55,7 @@
         "arm-spsr-adr-return",
         "arm-spsr-ldm-stack-return",
         "architectural-pc-dispatch",
+        "detached-bx-interworking",
         "thumb-mov-pc-provenance",
         "banked-register-transfers",
         "psr-modes"
@@ -380,6 +381,9 @@
     },
     "thumb-mov-pc-provenance": {
       "node": "tools/tests/thumb-mov-pc-provenance.js"
+    },
+    "detached-bx-interworking": {
+      "node": "tools/tests/detached-bx-interworking.js"
     },
     "architectural-pc-dispatch": {
       "node": "tools/tests/pc-self-flow.js"

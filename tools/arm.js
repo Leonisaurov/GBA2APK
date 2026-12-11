@@ -112,12 +112,11 @@ function armSequentialImmediateAlu(instr) {
 // centralizada en gba_ops.h (gba_dp) y las pruebas ejercitan ese mismo núcleo.
 function translateARM(instr, addr) {
   // BX Rm — cambio de estado ARM/Thumb: el bit 0 de Rm pasa al flag T del
-  // CPSR. Antes solo se enmasca ~1 (el estado Thumb se perdía); todavía es un
-  // placeholder (no hay traducción Thumb), pero el flag queda registrado.
+  // CPSR. Thumb alinea a media palabra; ARM alinea a palabra completa.
   if ((instr & 0x0ffffff0) === 0x012fff10) {
     const rm = instr & 0xf;
     return withCond(instr,
-      `{ CPSR = (CPSR & ~CPSR_T) | ((R[${rm}] & 1u) ? CPSR_T : 0u); R[15] = R[${rm}] & ~1u; goto gba_dispatch; }`);
+      `{ CPSR = (CPSR & ~CPSR_T) | ((R[${rm}] & 1u) ? CPSR_T : 0u); R[15] = R[${rm}] & ((CPSR & CPSR_T) != 0 ? ~1u : ~3u); goto gba_dispatch; }`);
   }
 
   // MRS / MSR (transferencia de estado PSR) — con bancos de modo implementados.
@@ -435,7 +434,7 @@ function translateThumb(half, addr, nextHalf) {
       if (rm === 15)
         return `CPSR = CPSR & ~CPSR_T; R[15] = 0x${hex32(tpc(addr)&~3)}u; goto gba_dispatch;`;
       const t = `_bx${rm}`;
-      return `{ uint32_t ${t}=R[${rm}] & 1u; CPSR = (CPSR & ~CPSR_T) | (${t} ? CPSR_T : 0u); R[15] = R[${rm}] & ~1u; goto gba_dispatch; }`;
+      return `{ uint32_t ${t}=R[${rm}] & 1u; CPSR = (CPSR & ~CPSR_T) | (${t} ? CPSR_T : 0u); R[15] = R[${rm}] & (${t} != 0 ? ~1u : ~3u); goto gba_dispatch; }`;
     }
     return null;                                                   // BLX reg: no es v4T
   }
