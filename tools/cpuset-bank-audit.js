@@ -378,6 +378,17 @@ function classify(rom,bank,details=false){
                 // Thumb entry. Another incoming edge invalidates this.
                 links.set(key,prev);
                 edge(p+4+(h(prev)&0xfe),true);next=false;
+            }else if((instr&0xffc7)===0x4487&&prev===p-2&&p-4>=start&&
+                (h(prev)&0xf807)===((instr>>>3)&7)&&((h(prev)>>>6)&31)<8&&
+                (h(p-4)&0xff00)===(0x2000|((h(prev)>>>3)&7)<<8)&&
+                origins.get(prev*2+1)?.size===1&&origins.get(prev*2+1).has(p-4)){
+                // MOVS; LSLS immediate; ADD PC. Require both predecessors:
+                // discovering an additional entry later must reject the bank.
+                // ADD reads the translated instruction's live PC+4; no ROM
+                // data or flags are substituted for the real instructions.
+                const delta=(h(p-4)&255)<<((h(prev)>>>6)&31);
+                links.set(prev*2+1,p-4);links.set(key,prev);
+                edge(p+4+(delta&~1),true);next=false;
             }else if((instr&0xffc7)===0x4687){
                 const rm=(instr>>>3)&7,local=thumbLocalLiteralTarget(p,rm,prev,true);
                 if(local){
