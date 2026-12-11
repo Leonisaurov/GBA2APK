@@ -74,7 +74,7 @@ function classify(rom,bank,details=false){
     const start=bank.source-ROM,end=start+bank.bytes,h=p=>rom.readUInt16LE(p),w=p=>rom.readUInt32LE(p);
     const roots=bank.entryPoints||[bank.dest|Number(thumbEntry)],queue=[],seen=new Map(),code=new Set(),literal=new Set(),
         entries=new Set(),stateChanges=new Set(),findings=new Set(),links=new Map(),unresolved=new Set(),
-        instructions=[],literals=new Set(),stackReturns=new Set(),incoming=new Map(),origins=new Map(),externalTargets=new Set(),guardedCalls=[],
+        instructions=[],literals=new Set(),stackReturns=new Set(),incoming=new Map(),origins=new Map(),externalTargets=new Set(),guardedCalls=[],displacements=new Set(),
         incomingKeys=new Map(),framedReturns=new Map(),exceptionReturns=[];
     let originKey=null;
     function mayReturnAfterCall(pc,target,thumb){
@@ -160,6 +160,17 @@ function classify(rom,bank,details=false){
             target<at+4&&target+width>at||
             (rm>=8&&(at<p+2&&at+4>producer||target<p+2&&target+width>producer)))return null;
         return {value,target,thumb,producer};
+    }
+    function thumbLocalLiteralDisplacement(p,rm,prev){
+        if(rm>=8||prev!==p-2||((start^bank.dest)&3)!==0||
+            (h(prev)&0xff00)!==(0x4800|(rm<<8)))return null;
+        const at=((prev+4)&~3)+4*(h(prev)&255);
+        if(at<start||at+4>end||at<p+2&&at+4>prev)return null;
+        const value=w(at),pc=bank.dest+p-start+4,
+            address=((pc+value)&~1)>>>0,target=start+address-bank.dest;
+        if(target<start||target+2>end||target<at+4&&target+2>at||
+            target<p+2&&target+2>prev)return null;
+        return {value,target,at};
     }
     function armLocalLiteralTarget(p,rm,producer){
         if(rm>=13||((producer&0xff7ff000)>>>0)!==((0xe51f0000|(rm<<12))>>>0))return null;
@@ -416,6 +427,17 @@ function classify(rom,bank,details=false){
                 const delta=(h(p-4)&255)<<((h(prev)>>>6)&31);
                 links.set(prev*2+1,p-4);links.set(key,prev);
                 edge(p+4+(delta&~1),true);next=false;
+            }else if((instr&0xffc7)===0x4487){
+                const rm=(instr>>>3)&7,local=thumbLocalLiteralDisplacement(p,rm,prev);
+                if(local){
+                    // The RAM load stays live; only the two displacements
+                    // that produce the same Thumb halfword are admissible.
+                    const delta=(local.value&~1)>>>0;
+                    displacements.add(local.at-start);
+                    links.set(key,prev);edge(local.target,true);
+                    guardedCalls.push({offset:p-start,reg:rm,targets:[delta,(delta|1)>>>0]});
+                }else findings.add("control Thumb indirecto");
+                next=false;
             }else if((instr&0xff87)===0x4687&&instr!==0x46ff){
                 const rm=(instr>>>3)&15,local=thumbLocalLiteralTarget(p,rm,prev,true);
                 if(local){
@@ -674,7 +696,7 @@ function classify(rom,bank,details=false){
     return {reachableCodeBytes:code.size,literalBytes:literal.size,unclassifiedBytes:bank.bytes-classified,
         entries:Array.from(entries),stateChanges:Array.from(stateChanges),findings:Array.from(findings),unresolved:Array.from(unresolved),exceptionReturns,
         nonReturningCalls,
-        ...(details?{instructions,literals:Array.from(literals),stackReturns:Array.from(stackReturns),externalTargets:Array.from(externalTargets),guardedCalls,
+        ...(details?{instructions,literals:Array.from(literals),displacements:Array.from(displacements),stackReturns:Array.from(stackReturns),externalTargets:Array.from(externalTargets),guardedCalls,
             callOnlyArm:instructions.filter(i=>!i.thumb&&incoming.get((start+i.offset)*2).size===1&&
                 incoming.get((start+i.offset)*2).has("call")).map(i=>i.offset)}:{}),
         scope:"solo diagnóstico; no instala código ni datos"};
@@ -704,7 +726,9 @@ module.exports.installable=function(rom){
             for(let k=0;k<32;k+=8){const c=(v>>>k)&255;if(c<32||c>126)return false;}
             return true;
         }
-        if(values.some(v=>!typed(v)))continue;
+        // A signed displacement is typed by its exact pool offset and proved
+        // in-bank successor, not by widening the value whitelist for other literals.
+        if(values.some((v,i)=>!typed(v)&&!d.displacements.includes(d.literals[i])))continue;
         const spans=[];
         for(const ins of d.instructions.slice().sort((a,b)=>a.offset-b.offset)){
             if(spans.length&&spans[spans.length-1]===ins.offset)spans[spans.length-1]+=ins.width;

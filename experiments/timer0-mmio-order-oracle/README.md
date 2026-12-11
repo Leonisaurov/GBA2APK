@@ -32,3 +32,31 @@ the nominal dispatch cost alone is insufficient: a future bounded implementation
 must charge elapsed guest work before device-visible MMIO and not charge again
 after a write stops the device. This probe does not verify other timers, DMA,
 IRQ service, absolute silicon timing or a production correction.
+
+## Bounded clock-prefix accounting replay (no production change)
+
+The no-branch ARM fixture has one generated block covering start, active read
+and stop, and its nominal dispatch total is 130. The corresponding Thumb
+block's nominal total is 109. Those totals are printed by the runner on the
+baseline. The stock device already saw 345/183 enabled ticks by stop,
+respectively. Thus an insertion using measured elapsed cycles cannot subtract
+the prefix from the existing nominal dispatch total: even before including the
+tail, the remainder would be negative. In ARM, even the first active read at
+157 has exceeded the whole old nominal budget.
+
+Using the stock zero-reload observations as *input* prefixes, a separate
+test-only replay feeds the existing Java device scheduler in `prefix - prior`
+increments. It checks the counter before/after stopping, sticky Timer0 IF,
+write-one-to-clear preserving a real independent keypad IF request, and the
+exact fff0 overflow edge between 15 and 16 supplied cycles. Independent
+free-running Timer1 counts a 1,024-cycle span. Two deliberately wrong schedules
+serve as controls: charging only after stop loses the overflow, while also
+charging the whole span after the prefix overcounts on Timer1 despite an
+apparently correct frozen Timer0 value. Results in the table above still
+describe the unmodified generated Java.
+
+This is an ordering and accounting replay, not a fetch-cycle estimator or a
+cycle-equivalent translation. The stock overflow lane's observed counter
+values are not inferred from the zero-reload captures. The test does not run
+with enabled CPU IRQ delivery, and does not establish that generated code can
+cross a DMA, IRQ, or frame deadline without yielding.
