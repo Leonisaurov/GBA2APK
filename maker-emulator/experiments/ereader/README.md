@@ -71,7 +71,8 @@ revoked, or truncated document cannot reach the native queue. No manifest,
 camera/storage permissions, persisted URI grant, or private disk copy is
 required. A blocking provider retains the one reader slot until it returns;
 cancellation discards bytes rather than assuming every provider can be
-interrupted.
+interrupted. An exception during open, reading, or closing retires the ticket;
+retry needs a fresh selection and an old cancelled provider cannot enqueue a card.
 
 Create one hand-off per core session; call `close()` before retiring that
 session. The owner alone drains at a safe emulation boundary. Import reads

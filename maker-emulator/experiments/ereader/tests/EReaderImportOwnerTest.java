@@ -2,9 +2,12 @@ package com.gitsnup.mgbaandroid;
 
 import java.io.ByteArrayInputStream;
 import java.io.FileNotFoundException;
+import java.io.UncheckedIOException;
+import java.io.IOException;
 import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.Executor;
 import java.util.concurrent.RejectedExecutionException;
+import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicReference;
 
 final class EReaderImportOwnerTest {
@@ -37,6 +40,17 @@ final class EReaderImportOwnerTest {
         for (EReaderImportOwner.Open bad : new EReaderImportOwner.Open[] {
                 () -> { throw new FileNotFoundException("moved"); },
                 () -> { throw new SecurityException("grant revoked"); },
+                () -> { throw new IllegalArgumentException("provider no longer serves URI"); },
+                () -> new ByteArrayInputStream(raw) {
+                    @Override public synchronized int read(byte[] b, int off, int length) {
+                        throw new IllegalStateException("provider died mid-read");
+                    }
+                },
+                () -> new ByteArrayInputStream(raw) {
+                    @Override public void close() {
+                        throw new UncheckedIOException(new IOException("provider pipe closed"));
+                    }
+                },
                 () -> new ByteArrayInputStream(new byte[1871]),
                 () -> new ByteArrayInputStream(new byte[12288]),
                 () -> null }) {
@@ -62,6 +76,31 @@ final class EReaderImportOwnerTest {
         check(h.state() == EReaderImportOwner.State.CANCELLED_READING && h.beginPicker() == 0);
         release.countDown(); io.join();
         check(h.drain(b -> false) == EReaderImportOwner.Result.NONE);
+
+        // The cancelled read keeps one slot until the provider exits. An
+        // exception from it is never posted to a newer picker or queued card.
+        CountDownLatch failingOpen = new CountDownLatch(1), failNow = new CountDownLatch(1);
+        long cancelled = h.beginPicker();
+        check(cancelled > 0);
+        h.selected(cancelled, ui, () -> {
+            failingOpen.countDown();
+            try { check(failNow.await(5, TimeUnit.SECONDS)); }
+            catch (InterruptedException e) { throw new AssertionError(e); }
+            throw new IllegalStateException("provider lost");
+        }, stage);
+        io = new Thread(task.getAndSet(null)); io.start();
+        check(failingOpen.await(5, TimeUnit.SECONDS));
+        h.cancel(cancelled);
+        check(h.state() == EReaderImportOwner.State.CANCELLED_READING && h.beginPicker() == 0);
+        failNow.countDown(); io.join(5000);
+        check(!io.isAlive() && h.state() == EReaderImportOwner.State.IDLE);
+        check(h.drain(b -> { throw new AssertionError(); }) == EReaderImportOwner.Result.NONE);
+        id = h.beginPicker(); check(id > cancelled);
+        h.selected(cancelled, ui, valid, stage);
+        check(task.get() == null);
+        h.selected(id, ui, valid, stage);
+        io = new Thread(task.getAndSet(null)); io.start(); io.join();
+        check(h.drain(b -> b[21] == 6) == EReaderImportOwner.Result.QUEUED);
 
         id = h.beginPicker(); h.selected(id, ui, valid, stage);
         io = new Thread(task.getAndSet(null)); io.start(); io.join();

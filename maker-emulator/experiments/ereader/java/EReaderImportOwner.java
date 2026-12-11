@@ -66,7 +66,10 @@ final class EReaderImportOwner {
         byte[] bytes;
         try (InputStream in = source.open()) {
             bytes = EReaderRaw.read(in);
-        } catch (IOException | SecurityException e) {
+        } catch (IOException | RuntimeException e) {
+            // A remote documents provider can fail on open, read, or
+            // close with unchecked exceptions. Retire this ticket the
+            // same way as an I/O failure, without publishing any bytes.
             bytes = null;
         }
         complete(id, bytes);
