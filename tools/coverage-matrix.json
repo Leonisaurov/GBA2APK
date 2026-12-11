@@ -280,6 +280,7 @@
         "detached-waitcnt-reserved-lanes",
         "detached-postflg-byte",
         "detached-soundcnt-readback",
+        "detached-square-frequency-readback",
         "timed-dma",
         "timed-dma-core",
         "affine-dma-resource-audit",
@@ -490,6 +491,9 @@
     },
     "detached-soundcnt-readback": {
       "node": "tools/tests/detached-soundcnt-readback.js"
+    },
+    "detached-square-frequency-readback": {
+      "node": "tools/tests/detached-square-frequency-readback.js"
     },
     "detached-waitcnt-reserved-lanes": {
       "node": "tools/tests/detached-waitcnt-reserved-lanes.js"

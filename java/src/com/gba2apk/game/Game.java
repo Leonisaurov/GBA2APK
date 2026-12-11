@@ -1460,6 +1460,10 @@ public final class Game {
                     if(lane==2)return io[off]&0xe0;
                     if(lane==3)return io[off]&(off==0xdf?0xff:0xf7);
                 }
+                // Square frequency and trigger are write-only here; the
+                // oscillator still consumes the full raw frequency latch.
+                if(off==0x64||off==0x6c)return 0;
+                if(off==0x65||off==0x6d)return io[off]&0x40;
                 // Sound mixer reset strobes and reserved bits never read back,
                 // even if a checkpoint predates the backing-register mask.
                 if(off==0x82)return io[off]&0x0f;
