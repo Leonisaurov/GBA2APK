@@ -24,6 +24,8 @@ public final class RelayActivity extends Activity {
         button(root,"Leer copia del Player",()->read(true));
         button(root,"Preparar copia para invitado",this::write);
         button(root,"Verificar copia retirada",()->read(false));
+        button(root,"Poner copia ajena",this::setForeign);
+        button(root,"Verificar copia ajena",this::verifyForeign);
         button(root,"Volver al Player",this::finish);
     }
     private void button(LinearLayout root,String text,Runnable action){
@@ -51,6 +53,20 @@ public final class RelayActivity extends Activity {
             out.write(v.toString().getBytes(StandardCharsets.US_ASCII));
             state.setText("CLIPBOARD_OUT_READY");
         }catch(IOException ignored){state.setText("CLIPBOARD_OUT_FAILED");}
+    }
+    private void setForeign(){
+        ClipboardManager c=getSystemService(ClipboardManager.class);
+        if(c==null||!hasWindowFocus()){state.setText("CLIPBOARD_NOT_FOREGROUND");return;}
+        c.setPrimaryClip(ClipData.newPlainText("Texto ajeno del arnés","texto ajeno sin invitación"));
+        state.setText("CLIPBOARD_FOREIGN_READY");
+    }
+    private void verifyForeign(){
+        ClipboardManager c=getSystemService(ClipboardManager.class);
+        if(c==null||!hasWindowFocus()){state.setText("CLIPBOARD_NOT_FOREGROUND");return;}
+        ClipData clip=c.getPrimaryClip();
+        state.setText(clip!=null&&clip.getItemCount()==1&&"texto ajeno sin invitación".contentEquals(
+            clip.getItemAt(0).getText()==null?"":clip.getItemAt(0).getText())?
+            "CLIPBOARD_FOREIGN_PRESERVED":"CLIPBOARD_FOREIGN_LOST");
     }
     private void write(){
         ClipboardManager c=getSystemService(ClipboardManager.class);

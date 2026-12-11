@@ -14,6 +14,10 @@ name: Maker Bluetooth Classic topology (manual, no artifacts)
         description: Pair disposable AVDs and drive both generated Player menus
         type: boolean
         default: false
+      clipboard_player:
+        description: Non-debug generated Players, visible clipboard and same-signer update
+        type: boolean
+        default: false
 permissions:
   contents: read
 concurrency:
@@ -23,7 +27,7 @@ jobs:
   topology:
     if: github.repository == 'Leonisaurov/GBA2APK' && startsWith(github.ref, 'refs/heads/')
     runs-on: ubuntu-24.04
-    timeout-minutes: 22
+    timeout-minutes: 30
     steps:
       - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
         with:
@@ -60,7 +64,7 @@ jobs:
           cp -a "$runner_sdk/licenses" "$sdk/licenses"
           "$sdk/cmdline-tools/latest/bin/sdkmanager" --sdk_root="$sdk" 'platform-tools' 'emulator' \
             'platforms;android-35' 'build-tools;35.0.0' 'system-images;android-35;default;x86_64'
-          if [[ "${{ inputs.generated_player && '1' || '0' }}" == 1 ]]; then
+          if [[ "${{ (inputs.generated_player || inputs.clipboard_player) && '1' || '0' }}" == 1 ]]; then
             "$sdk/cmdline-tools/latest/bin/sdkmanager" --sdk_root="$sdk" 'ndk;28.1.13356709' 'cmake;3.22.1'
           fi
           test -s "$sdk/system-images/android-35/default/x86_64/system.img"
@@ -89,9 +93,10 @@ jobs:
       - name: Confirm both AVDs in one netsim scene and read Classic adapter capability
         env:
           MAKER_BT_CLASSIC_DISPOSABLE: '1'
-          MAKER_BT_PERMISSION_PAIR: ${{ (inputs.permission_pair || inputs.secure_rfcomm || inputs.generated_player) && '1' || '0' }}
+          MAKER_BT_PERMISSION_PAIR: ${{ (inputs.permission_pair || inputs.secure_rfcomm || inputs.generated_player || inputs.clipboard_player) && '1' || '0' }}
           MAKER_BT_SECURE_RFCOMM: ${{ inputs.secure_rfcomm && '1' || '0' }}
           MAKER_BT_GENERATED_CI: ${{ inputs.generated_player && '1' || '0' }}
+          MAKER_BT_CLIPBOARD_CI: ${{ inputs.clipboard_player && '1' || '0' }}
         run: |
           set -euo pipefail
           export JAVA_HOME="${JAVA_HOME_21_X64:?}"

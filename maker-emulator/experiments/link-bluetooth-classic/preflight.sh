@@ -54,14 +54,40 @@ if grep -Eq '^emulator-[0-9]+[[:space:]]' <<<"$devices"; then
   echo 'Refusing nonempty emulator list before this disposable run' >&2; exit 1
 fi
 bash build.sh "$lab/apk"
-if [[ "${MAKER_BT_GENERATED_CI:-0}" == 1 ]]; then
+if [[ "${MAKER_BT_GENERATED_CI:-0}" == 1 && "${MAKER_BT_CLIPBOARD_CI:-0}" == 1 ]]; then
+  echo 'Dispatch only one generated Player tier per AVD run' >&2
+  exit 64
+fi
+if [[ "${MAKER_BT_GENERATED_CI:-0}" == 1 || "${MAKER_BT_CLIPBOARD_CI:-0}" == 1 ]]; then
   export NATIVE_OUT="$lab/native" MGBA_BUILD_BASE="$lab/native" PLAYER_LIBRARIES="$lab/player-libs"
   export GBA_LLVM="$sdk/ndk/28.1.13356709/toolchains/llvm/prebuilt/linux-x86_64/bin"
   if ! bash ../../scripts/build-native.sh x86_64 >"$lab/native-build.log" 2>&1; then
     tail -45 "$lab/native-build.log" >&2; exit 1
   fi
   bash ../../scripts/build-direct-native.sh x86_64
-  bash ../link-serial-only/build-classic-player-candidate.sh "$lab/generated"
+  if [[ "${MAKER_BT_CLIPBOARD_CI:-0}" == 1 ]]; then
+    export MAKER_LINK_STABLE_QA_KEY="$lab/upgrade-fixture.p12" MAKER_LINK_STABLE_QA_PASSWORD
+    MAKER_LINK_STABLE_QA_PASSWORD="$(python3 -c 'import secrets;print(secrets.token_urlsafe(24))')"
+    keytool -genkeypair -keyalg RSA -keysize 2048 -alias fixture -dname CN=DisposableClassicUpgrade \
+      -validity 2 -storetype PKCS12 -keystore "$MAKER_LINK_STABLE_QA_KEY" \
+      -storepass:env MAKER_LINK_STABLE_QA_PASSWORD >/dev/null 2>&1
+    for rev in 201 202; do
+      MAKER_BT_LAB_REVISION="$rev" bash ../link-serial-only/build-classic-player-candidate.sh "$lab/v$rev"
+    done
+    unset MAKER_LINK_STABLE_QA_PASSWORD MAKER_LINK_STABLE_QA_KEY
+    bash ../link-serial-only/build-classic-clipboard-relay.sh "$lab/relay"
+    for role in 0 1; do
+      for rev in 201 202; do
+        candidate="$lab/v$rev/role$role/link-role$role-qa.apk"
+        tree="$("$sdk/build-tools/35.0.0/aapt2" dump xmltree --file AndroidManifest.xml "$candidate")"
+        if grep -Eq 'LAB_CLASSIC_FIXTURE|android:debuggable.*=true' <<<"$tree"; then
+          echo 'Refusing a debug Player in the normal clipboard gate'; exit 1
+        fi
+      done
+    done
+  else
+    bash ../link-serial-only/build-classic-player-candidate.sh "$lab/generated"
+  fi
 fi
 for name in classic-host classic-guest; do
   printf 'no\n' | timeout 45 "$avdmanager" create avd --name "$name" \
@@ -156,4 +182,12 @@ if [[ "${MAKER_BT_GENERATED_CI:-0}" == 1 ]]; then
   [[ "${MAKER_BT_PERMISSION_PAIR:-0}" == 1 ]] || exit 64
   mkdir "$lab/generated-run"
   python3 ../link-serial-only/sdk-link-classic-generated.py "$adb" "$lab/generated" "$lab/generated-run"
+fi
+
+
+if [[ "${MAKER_BT_CLIPBOARD_CI:-0}" == 1 ]]; then
+  [[ "${MAKER_BT_PERMISSION_PAIR:-0}" == 1 ]] || exit 64
+  mkdir "$lab/clipboard-run"
+  python3 ../link-serial-only/sdk-link-classic-clipboard.py "$adb" \
+    "$lab/v201" "$lab/v202" "$lab/relay/classic-clipboard-relay.apk" "$lab/clipboard-run"
 fi

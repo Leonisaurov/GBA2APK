@@ -1,0 +1,209 @@
+#!/usr/bin/env python3
+"""Non-debug Player clipboard, consent and signed update on two disposable AVDs."""
+import importlib.util
+import os
+from pathlib import Path
+import re
+import subprocess
+import sys
+from concurrent.futures import ThreadPoolExecutor
+
+spec=importlib.util.spec_from_file_location("generated",Path(__file__).with_name("sdk-link-classic-generated.py"))
+gen=importlib.util.module_from_spec(spec)
+spec.loader.exec_module(gen)
+lab,dual=gen.lab,gen.dual
+RELAY="app.gbamaker.classicclipboardlab"
+
+def relay_open(d):
+    d.run("shell","am","start","-W","-n",RELAY+"/.RelayActivity","--es","disposable","true",seconds=18)
+    relay_state(d,"CLIPBOARD_RELAY_READY")
+
+
+def relay_state(d,label):
+    lab.wait("Clipboard relay did not attest its fixed stage",
+        lambda:lab.find_node(d.dump(),RELAY,label),14)
+    print(label,flush=True)
+
+
+def relay_button(d,label):
+    gen.tap(d,RELAY,label,"Clipboard relay control missing")
+
+
+def relay_close(d):
+    relay_button(d,"Volver al Player")
+
+
+def dialog(d,app,action):
+    out=d.run("shell","am","instrument","-w","-e","player",app,"-e","command",action,
+              RELAY+"/.DialogAction",seconds=18)
+    if not out or b"clipboard_dialog_status=CLIPBOARD_DIALOG_CLICKED" not in out:
+        raise lab.Fail("Normal Player protected dialog action unavailable: "+action)
+    print("Normal Player clipboard dialog action: "+action,flush=True)
+
+
+def transfer(h,g):
+    # The input came from OS Clipboard through a separate, foreground, QA-only
+    # messaging stand-in. Neither Player is debugged or opened via run-as.
+    secret=gen.private(h,RELAY,"read","/system/bin/cat","files/copy-out")
+    try:
+        gen.private(h,RELAY,"unlink","/system/bin/rm","files/copy-out")
+        if re.fullmatch(rb"CB1\.[A-Za-z0-9_-]{43}\.[A-Za-z0-9_-]{32}",secret) is None:
+            raise lab.Fail("Clipboard handoff failed validation")
+        gen.private(g,RELAY,"mkdir","/system/bin/mkdir","-p","files")
+        if gen.private(g,RELAY,"write","/system/bin/tee","files/copy-in",data=secret)!=secret:
+            raise lab.Fail("Clipboard relay write failed")
+    finally:
+        del secret
+
+
+def fixture_phase(d,phase):
+    def check():
+        sample=d.color(lab.png.fixture)
+        return sample[:2] if sample is not None and sample[2]==phase else None
+    value=lab.wait("Normal Player did not render "+phase,check,35)
+    print("Observed normal Player "+phase,flush=True)
+    return value
+
+
+def cancel_foreign(h,app):
+    gen.role_menu(h,app,True)
+    dialog(h,app,"copy")
+    relay_open(h)
+    relay_button(h,"Poner copia ajena")
+    relay_state(h,"CLIPBOARD_FOREIGN_READY")
+    relay_close(h)
+    dialog(h,app,"cancel")
+    relay_open(h)
+    relay_button(h,"Verificar copia ajena")
+    relay_state(h,"CLIPBOARD_FOREIGN_PRESERVED")
+    relay_close(h)
+
+
+def accept_control(h,app,allow):
+    dialog(h,app,"accept" if allow else "reject")
+    print("Normal Player host consent: "+("Autorizar" if allow else "Rechazar"),flush=True)
+
+
+def copied_attempt(h,g,happ,gapp,allow):
+    # Put the out-of-band recipient in the foreground first. The host
+    # returns before the guest connects and both Player dialogs are real.
+    relay_open(g)
+    gen.role_menu(h,happ,True)
+    dialog(h,happ,"copy")
+    relay_open(h)
+    relay_button(h,"Leer copia del Player")
+    relay_state(h,"CLIPBOARD_OUT_READY")
+    transfer(h,g)
+    relay_button(g,"Preparar copia para invitado")
+    relay_state(g,"CLIPBOARD_IN_READY")
+    relay_close(h)
+    relay_close(g)
+    gen.role_menu(g,gapp,False)
+    dialog(g,gapp,"paste")
+    dialog(g,gapp,"connect")
+    accept_control(h,happ,allow)
+    if not allow:
+        for d,app in ((h,happ),(g,gapp)):
+            dialog(d,app,"done")
+        relay_open(h)
+        relay_button(h,"Verificar copia retirada")
+        relay_state(h,"CLIPBOARD_OWNED_INVITE_REMOVED")
+        relay_close(h)
+    else:
+        for d,app in ((h,happ),(g,gapp)):
+            gen.player_menu(d,app)
+            # This button exists only for a current authenticated channel;
+            # do not tap it before the game completes both cable epochs.
+            lab.wait("Accepted normal Bluetooth link did not become connected",
+                     lambda:gen.unique(gen.pick(d.dump(),app,"Desconectar")),20)
+            gen.tap(d,app,"Volver","Connected Bluetooth menu could not return to game")
+
+
+def options_saves(d,app):
+    gen.tap(d,app,"Menú del juego","Player toolbar unavailable")
+    gen.tap(d,app,"Partidas","Player save options unavailable")
+
+
+def upgrade(d,app,component,apk2):
+    options_saves(d,app)
+    gen.tap(d,app,"Guardar rápido","Could not save the completed synthetic game before update")
+    options_saves(d,app)
+    gen.tap(d,app,"Desactivar reanudación","Could not set persistent user preference")
+    gen.tap(d,app,"Cerrar Partidas","Cannot leave saved preferences")
+    out=d.run("install","-r","--no-streaming",str(apk2),seconds=70)
+    if not out or b"Success" not in out:
+        raise lab.Fail("Android rejected the same-signer update")
+    d.run("shell","am","start","-W","-n",component,seconds=24)
+    fixture_phase(d,"blue")
+    options_saves(d,app)
+    # If the save toggle were silently reset, the Player should auto-open
+    # the green quick state; nevertheless check the exact visible setting.
+    lab.wait("Resume preference was lost across update",
+             lambda:gen.unique(gen.pick(d.dump(),app,"Activar reanudación")),18)
+    gen.tap(d,app,"Cargar rápido","Old quick save cannot be loaded by the updated Player")
+    fixture_phase(d,"green")
+    print("PASS normal Player: accepted same-signer update; preference persisted and old quick save restored green",flush=True)
+
+
+def main():
+    if os.getenv("RUNNER_ENVIRONMENT")!="github-hosted" or os.getenv("MAKER_BT_CLASSIC_DISPOSABLE")!="1":
+        raise lab.Fail("Refusing outside the exact disposable AVD gate")
+    adb=sys.argv[1]
+    first,second,relay,work=map(Path,sys.argv[2:])
+    devices,apps,comps=[],[],[]
+    for role,serial in enumerate(("emulator-5558","emulator-5560")):
+        home=work/str(role);home.mkdir()
+        d=lab.Device(adb,serial,home)
+        comp=(first/f"role{role}/component.txt").read_text().strip()
+        if re.fullmatch(r"app\.gbamaker\.game\.g[0-9a-f]{16}/com\.gitsnup\.mgbaandroid\.DirectActivity",comp) is None:
+            raise lab.Fail("Unexpected game package")
+        if comp!=(second/f"role{role}/component.txt").read_text().strip():
+            raise lab.Fail("Update package mismatch")
+        d.run("install","-t","--no-streaming",str(relay),seconds=60)
+        d.run("install","--no-streaming",str(first/f"role{role}/link-role{role}-qa.apk"),seconds=70)
+        devices.append(d);apps.append(comp.split("/")[0]);comps.append(comp)
+    if apps[0]==apps[1]:raise lab.Fail("Expected distinct generated roles")
+    errors=[dual.capture_error_events(d,app) for d,app in zip(devices,apps)]
+    with ThreadPoolExecutor(max_workers=2) as pool:
+        def boot(d):
+            i=devices.index(d)
+            d.run("shell","am","start","-W","-n",comps[i],seconds=22)
+            dual.prepare_game_focus(d,apps[i],i,errors[i])
+            fixture_phase(d,"blue")
+            gen.player_menu(d,apps[i]);gen.allow_nearby(d,apps[i])
+        dual.wait_both(pool,devices,boot)
+        h,g=devices;ha,ga=apps
+        cancel_foreign(h,ha)
+        copied_attempt(h,g,ha,ga,False)
+        dual.wait_both(pool,devices,lambda d:fixture_phase(d,"blue"))
+        copied_attempt(h,g,ha,ga,True)
+        for before,after in (("blue","amber"),("amber","green")):
+            dims=dual.wait_both(pool,devices,lambda d:fixture_phase(d,before))
+            dual.wait_both(pool,devices,lambda d:dual.press_a(d,apps[devices.index(d)],dims[devices.index(d)]))
+            dual.wait_both(pool,devices,lambda d:fixture_phase(d,after))
+        gen.player_menu(h,ha)
+        gen.tap(h,ha,"Desconectar","Clipboard-linked Player did not expose disconnect")
+        relay_open(h)
+        relay_button(h,"Verificar copia retirada")
+        relay_state(h,"CLIPBOARD_OWNED_INVITE_REMOVED")
+        relay_close(h)
+        def update(d):
+            i=devices.index(d)
+            upgrade(d,apps[i],comps[i],second/f"role{i}/link-role{i}-qa.apk")
+        dual.wait_both(pool,devices,update)
+        print("PASS normal Player Bluetooth clipboard, both decisions, scoped cleanup and signed upgrade",flush=True)
+
+
+if __name__=="__main__":
+    try:
+        main()
+    except lab.Fail as failure:
+        detail=str(failure)
+        trusted={"Normal Player protected dialog action unavailable: "+v for v in ("copy","cancel","paste","connect","accept","reject","done")}
+        trusted|={"Normal Player did not render "+v for v in ("blue","amber","green")}
+        trusted|={"Clipboard relay did not attest its fixed stage",
+                  "Copied and pasted code did not reach the actual host consent dialog",
+                  "Android rejected the same-signer update","Resume preference was lost across update"}
+        sys.exit("INCONCLUSIVE normal Player: "+(detail if detail in trusted else "see preceding fixed stage"))
+    except (subprocess.SubprocessError,OSError,ValueError):
+        sys.exit("INCONCLUSIVE normal Player: ADB/host operation failed")

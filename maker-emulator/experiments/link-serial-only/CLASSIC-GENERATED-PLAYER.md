@@ -120,3 +120,30 @@ precondition for product sharing or part of any Player.
 Status: local SDK builds and certificate comparison cover the non-debug
 package. Clipboard ownership logic is host-tested. Clipboard copy/paste,
 platform cleanup and signed update delivery on AVDs remain unverified.
+
+### One non-debug Android CI gate
+
+Dispatch the Bluetooth Classic workflow with only `clipboard_player=true`
+on this lab branch. The gate builds revisions 201 and 202 using the same
+throwaway QA signing key, rejects debug/handoff flags in each actual
+Player manifest, and pairs one disposable AVD pair through Android's UI.
+A separately signed, permission-free relay is the only app using private
+ADB app storage to model out-of-band delivery; neither Player uses
+`run-as` or a fixture handoff. A relay instrumentation action clicks
+exact visible buttons through accessibility without exporting secure
+invitation windows. Runner logs include fixed action/stage labels only.
+
+The gate checks an unrelated clipboard entry survives cancel, then a
+normal clipboard-pasted invitation reaches the visible host reject
+button and the Player-owned copy is removed. A fresh normal invite
+must reach the visible accept button and both synthetic games must
+advance through both cable epochs. After disconnect, both Players
+quick-save the final scene and disable automatic resume. The Android
+package manager must accept `install -r` of the same-signed update;
+each updated Player must preserve the setting (starts blue) and
+manually restore its pre-update save to green. No release key is used.
+
+If emulator Android blocks clipboard focus or the protected-dialog
+accessibility action, report the failing phase; do not fall back to
+injecting an invite into the Player, overriding the OS or calling an
+application method directly. The opt-in workflow is not yet executed.
