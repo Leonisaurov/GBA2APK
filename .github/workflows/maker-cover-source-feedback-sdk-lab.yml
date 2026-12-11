@@ -109,8 +109,6 @@ jobs:
           bash scripts/build-apkc.sh
           rm -f -- "$MAKER_KEYSTORE"
           unset MAKER_KEYSTORE MAKER_KEY_PASS
-          rm -f -- "$MAKER_KEYSTORE"
-          unset MAKER_KEY_PASS MAKER_KEYSTORE
           apk="$APKC_BUILD_DIR/GBA2APK-Maker.apk"
           sha="$(sha256sum "$apk" | cut -d' ' -f1)"
           echo "Testing commit $GITHUB_SHA with fixture transport only; lab Maker SHA-256 $sha"
