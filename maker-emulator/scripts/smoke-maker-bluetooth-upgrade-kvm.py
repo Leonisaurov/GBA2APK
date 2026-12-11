@@ -300,11 +300,88 @@ def app_id(args, apk, expected_package, version):
     return package, signer, labels, perms
 
 
+def permission_record(data):
+    values = re.findall(r'(?m)^\s*'+re.escape(BLUETOOTH)+
+                        r': granted=(true|false)\b[^\r\n]*?flags=\[([^\]]*)\]',data)
+    assert len(values)==1, 'No unique Android runtime grant/flags record for Bluetooth'
+    granted, raw_flags = values[0]
+    return granted=='true', set(re.findall(r'[A-Z_]+',raw_flags))
+
+
 def permission_state(dev, application):
-    data = dev.run('shell', 'dumpsys', 'package', application, timeout=10)
-    values = re.findall(r'(?m)^\s*'+re.escape(BLUETOOTH)+r': granted=(true|false)\b', data)
-    assert len(values) == 1, 'No unique installed runtime permission entry'
-    return values[0] == 'true'
+    data = dev.run('shell','dumpsys','package',application,timeout=10)
+    return permission_record(data)
+
+
+def stock_deny_target(tree, windows, activities, screen):
+    root = tree.find('./node')
+    owner = root.get('package') if root is not None else None
+    focused = focused_display_owners(windows)
+    resumed = top_resumed_owners(activities)
+    # Fresh known permission-controller screen and no rival focused window.
+    if owner not in CTRL or (focused and focused!={owner}) or (not focused and resumed!={owner}):
+        return None
+    candidates = [n for n in root.iter('node') if n.get('package')==owner
+                  and n.get('resource-id') in {pkg+':id/permission_deny_button' for pkg in CTRL}
+                  and n.get('class')=='android.widget.Button' and n.get('enabled')=='true'
+                  and n.get('clickable')=='true' and visible_rect(n,screen)]
+    return candidates[0] if len(candidates)==1 else None
+
+
+def deny_native_bluetooth(device):
+    def locate():
+        windows = device.lab_output('shell','dumpsys','window','displays') or ''
+        activity = device.lab_output('shell','dumpsys','activity','activities') or ''
+        try:
+            tree = device.fresh_ui_tree('/data/local/tmp/maker032-permission.xml')
+        except (subprocess.SubprocessError,ET.ParseError):
+            return None
+        return stock_deny_target(tree,windows,activity,device.screen)
+    selected = link.wait('Exact stock Android permission dialog deny not visible',locate,30)
+    confirm = locate()
+    assert confirm is not None and confirm.attrib==selected.attrib,'Stock deny action changed before tap'
+    device.click(confirm)
+
+
+DENIAL_TEXT = 'Permiso de Bluetooth no concedido.'
+
+
+def denial_return(nodes, package, screen):
+    visible = [n for n in nodes if n.get('package')==package and visible_rect(n,screen)]
+    texts = {n.get('text') for n in visible}
+    if {'Link Bluetooth',DENIAL_TEXT} <= texts:
+        matches = [n for n in visible if n.get('resource-id')=='android:id/button1' and
+                   n.get('text')=='Aceptar' and n.get('class')=='android.widget.Button' and
+                   n.get('enabled')=='true' and n.get('clickable')=='true']
+        return ('exact-denial-dialog',matches[0]) if len(matches)==1 else None
+    toolbar = [n for n in visible if (n.get('text')=='Menú del juego' or n.get('content-desc')=='Menú del juego')
+               and n.get('enabled')=='true' and n.get('clickable')=='true']
+    return ('direct-return-to-solo',None) if len(toolbar)==1 else None
+
+
+def verify_denied_return(device, application):
+    def decided():
+        granted,flags = permission_state(device,application)
+        assert not granted,'Stock denial granted Bluetooth unexpectedly'
+        return 'USER_SET' in flags
+    link.wait('Android PackageManager did not record an explicit denied Bluetooth choice',decided,22)
+
+    def inspect():
+        foreground,nodes = device.foreground()
+        if foreground not in ('player-direct','player-owned-other-window'):
+            return None
+        return denial_return(nodes,application,device.screen)
+    state, target = link.wait('Neither solo toolbar nor exact Player Bluetooth denial indication returned',inspect,25)
+    # The request callback may run while the Activity is paused; its
+    # optional informational AlertDialog is never the denial oracle.
+    if state=='exact-denial-dialog':
+        again = inspect()
+        assert again is not None and again[0]==state and again[1].attrib==target.attrib
+        device.click(again[1])
+    device.wait_toolbar()
+    device.expect_phase('blue')
+    assert decided(),'Bluetooth denial was not preserved on return to the game'
+    print(f'PASS stock Android Bluetooth denial (denied + USER_SET), {state}, and authored solo frame preserved',flush=True)
 
 
 def opt_out_quick_resume(device):
@@ -383,7 +460,7 @@ def run(args):
             d.open(app)
             d.screen = d.viewport()
             d.expect_phase('red')
-            assert not permission_state(d,app), 'Bluetooth acquired permission before any action'
+            assert permission_state(d,app)[0] is False, 'Bluetooth acquired permission before any action'
             d.saves()
             d.save_action('Activar reanudación',tap=False)
             d.save_action('Cargar rápido')
@@ -399,18 +476,13 @@ def run(args):
                 return action('Volver')
             d.click(consent())
             d.wait_toolbar()
-            assert not permission_state(d,app), 'Dismissal granted permission'
+            granted,flags = permission_state(d,app)
+            assert not granted and 'USER_SET' not in flags,'App rationale dismissal mutated Android permission decision'
             consent()
             d.click(action('Continuar'))
-            deny = m.finds(lambda n:n.get('package') in CTRL and
-                           n.get('resource-id','').endswith(':id/permission_deny_button') and
-                           n.get('enabled')=='true' and n.get('clickable')=='true',
-                           label='stock Android Nearby devices denial')
-            m.click(deny)
-            d.click(action('Aceptar'))
-            d.expect_phase('blue')
-            assert not permission_state(d,app), 'Stock permission denial did not persist'
-            print('PASS Bluetooth experimental UI is explicit; cancel and genuine Android denial preserve solo state',flush=True)
+            deny_native_bluetooth(d)
+            verify_denied_return(d,app)
+
         finally:
             d.run('shell','rm','-f','--',remote,staged,timeout=10)
 
@@ -515,6 +587,41 @@ def self_test():
     assert probe(history_tree(wrong=True))[0] is None
     assert probe(history_tree(clipped=True))[0] is None
     print('PASS Maker history exact identity with owned foreground, scoped scroll and blocked wrong row/window')
+    untouched = BLUETOOTH+': granted=false, flags=[ USER_SENSITIVE_WHEN_DENIED ]'
+    denied = BLUETOOTH+': granted=false, flags=[ USER_SET|USER_SENSITIVE_WHEN_DENIED ]'
+    assert permission_record(untouched)==(False,{'USER_SENSITIVE_WHEN_DENIED'})
+    assert permission_record(denied)==(False,{'USER_SET','USER_SENSITIVE_WHEN_DENIED'})
+    assert permission_record(denied.replace('false','true'))[0]
+    for raw in ('',denied+'\n'+denied,denied.replace('flags=','unknown=')):
+        try:
+            permission_record(raw)
+        except AssertionError:
+            pass
+        else:
+            raise AssertionError('Missing/ambiguous authoritative grant record was accepted')
+    ctrl = 'com.android.permissioncontroller'
+    system_focus = f'mCurrentFocus=Window{{4422 u0 {ctrl}/.GrantPermissionsActivity}}'
+    system_resumed = f'topResumedActivity=ActivityRecord{{aacc u0 {ctrl}/.GrantPermissionsActivity t5}}'
+    def permission_tree(button='permission_deny_button', owner=ctrl):
+        return tree((f'<node package="{owner}" resource-id="{ctrl}:id/{button}" class="android.widget.Button"'
+                     ' enabled="true" clickable="true" bounds="[24,108][143,166]" />'),owner=owner)
+    screen = (720,400)
+    assert stock_deny_target(permission_tree(),system_focus,'',screen) is not None
+    assert stock_deny_target(permission_tree(),absent,system_resumed,screen) is not None
+    google_ctrl = 'com.google.android.permissioncontroller'
+    assert stock_deny_target(permission_tree(owner=google_ctrl),system_focus.replace(ctrl,google_ctrl),'',screen) is not None
+    assert stock_deny_target(permission_tree(),absent,'',screen) is None
+    assert stock_deny_target(permission_tree(),foreign,system_resumed,screen) is None
+    assert stock_deny_target(permission_tree('permission_allow_button'),system_focus,'',screen) is None
+    assert stock_deny_target(permission_tree(owner=app),system_focus,'',screen) is None
+    def game_node(text,**extras):
+        return ET.Element('node',dict({'package':app,'text':text,'bounds':'[24,108][143,166]'},**extras))
+    accept = game_node('Aceptar',**{'resource-id':'android:id/button1','class':'android.widget.Button',
+                                    'enabled':'true','clickable':'true'})
+    assert denial_return([accept],app,screen) is None
+    assert denial_return([game_node('Link Bluetooth'),game_node(DENIAL_TEXT),accept],app,screen)[0]=='exact-denial-dialog'
+    assert denial_return([game_node('Menú del juego',enabled='true',clickable='true')],app,screen)==('direct-return-to-solo',None)
+    print('PASS stock-only permission deny, explicit USER_SET decision, optional exact notice and solo-return controls')
     print('PASS API35 Player focus, rotated viewport helpers, foreign-window and exact tutorial gating; no Android execution')
 
 
