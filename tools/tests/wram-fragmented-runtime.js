@@ -143,7 +143,7 @@ final class FragmentRuntimeProbe {
         if(got!=expected)throw new AssertionError(what+": "+Integer.toHexString(got)+" / "+Integer.toHexString(expected));
     }
     static final class Returned extends RuntimeException {}
-    static void run(boolean reverse, int corruptLane){
+    static void run(boolean reverse, int corruptLane, int aliasTop, int storeWidth){
         Game g=new Game(new byte[0]);g.keys(reverse?1:0);
         int base=${s.ram},virtual=${v},mirror=${s.mirror};
         int[] expected={${[...contents].join(",")}},keys={${logical.join(",")}},seen={0,0,0};
@@ -168,7 +168,21 @@ final class FragmentRuntimeProbe {
                 if(n==0){
                     for(int i=0;i<expected.length;i++)eq(g.rb(base+i),expected[i],"full physical lane "+i);
                     eq(g.rh(0x040000de)&0x8000,0,"DMA disabled on entry");
-                    if(corruptLane>=0)g.wb(base+mirror*4+corruptLane,expected[corruptLane]); // an equal-byte ordinary write revokes provenance
+                    if(corruptLane>=0){
+                        int where=base+mirror*4+corruptLane+aliasTop, data=0;
+                        for(int i=0;i<storeWidth;i++){
+                            eq(g.rb(where+i),expected[corruptLane+i],"read alias matches physical byte");
+                            data|=expected[corruptLane+i]<<(i*8);
+                        }
+                        // Do not change ROM/guest code bytes: an ordinary
+                        // store to the same physical lane still revokes provenance.
+                        if(storeWidth==1)g.wb(where,data);
+                        else if(storeWidth==2)g.wh(where,data);
+                        else g.ww(where,data);
+                    }else if(aliasTop!=0){
+                        // Adjacent high alias writes must not clear a live image.
+                        g.wb(base+aliasTop-1,0xa5);g.wb(base+aliasTop+expected.length,0xa5);
+                    }
                 }
                 else {
                     eq(g.R[14],${(v+4)|1},"BL virtual tagged return");
@@ -208,7 +222,13 @@ final class FragmentRuntimeProbe {
     public static void main(String[] args){
         if(!Program.NO_CARTRIDGE)throw new AssertionError("no-cart build flag");
         for(boolean reverse:new boolean[]{false,true}){
-            run(reverse,-1);run(reverse,1);run(reverse,3);
+            run(reverse,-1,0,1);
+            for(int top:new int[]{0,0x10000000,0xf0000000}){
+                if(top!=0)run(reverse,-1,top,1);
+                run(reverse,1,top,1);run(reverse,3,top,1);
+                run(reverse,0,top,2);run(reverse,2,top,2);
+                run(reverse,0,top,4);
+            }
         }
     }
 }
@@ -222,6 +242,6 @@ try{
     const driver=production?path.join(root,"tools/recompiler.js"):candidateScript(tmp);
     const cuts=rooted?[2,4,6]:[2],n=layouts.length*cuts.length*2;
     layouts.forEach((s,index)=>cuts.forEach(cut=>launch({s,index,cut},tmp,driver)));
-    console.log("Fragmented WRAM Java: "+n+" completed dual-DMA Thumb BL→ARM routes and "+(n*2)+
-        " equal-byte alias refusals; no ROM at run time"+(rooted?" (single original input)":""));
+    console.log("Fragmented WRAM Java: "+(n*3)+" completed dual-DMA Thumb BL→ARM routes and "+(n*15)+
+        " equal-byte alias refusals over bytes, halfwords and words; no ROM at run time"+(rooted?" (single original input)":""));
 }finally{fs.rmSync(tmp,{recursive:true,force:true});}

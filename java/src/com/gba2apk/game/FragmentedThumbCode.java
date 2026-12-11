@@ -166,9 +166,11 @@ final class FragmentedThumbCode {
             }
         }else active=null;
         if(length<1){clear();return;}
-        int region=address>>>24;
+        // Match Game.store's bus region selection for revocation only.
+        // Signatures and launch keys keep their original exact addresses.
+        int region=(address>>>24)&15;
         if(region!=2&&region!=3)return;
-        int start=physical(address,length,false);
+        int start=physical(address&0x0fffffff,length,false);
         if(start<0){clear();return;} // wrapped/unknown geometry
         int lo=Math.max(start,physicalBase),hi=Math.min(start+length,physicalBase+bytes);
         if(lo<hi)Arrays.fill(installed,lo-physicalBase,hi-physicalBase,false);
