@@ -1,10 +1,11 @@
 # Maker / Player resume-dialog lifecycle control
 
-This repository is a standalone, **host-only synthetic** check. It has no
-sibling checkout dependency, personal assets, production trust, emulator,
-game data, device, transport, signing key, or Android instrumentation runtime.
+This is a standalone **synthetic** check with a host path and an optional
+Android UI path. It needs no sibling checkout, personal assets, production
+trust, game data, real transport, stored signing key, or Android
+instrumentation runtime.
 The only endpoint inputs are invented integer checkpoint IDs and fake
-closeable results. There is no remote configured.
+closeable results.
 
 Set `JAVA_HOME` and `ANDROID_HOME` (SDK platform 35), then run `bash check.sh`. The host step compiles Java 8 and drives the Maker
 dialog adapter using tiny in-memory Android UI API stubs. The real
@@ -45,9 +46,21 @@ an isolated package, with no permissions, native library, game assets, or
 release key. `build-android.sh` compiles only this app and creates its
 ephemeral signing key outside the source tree.
 
-The manually dispatched workflow **Maker synthetic resume dialog (manual
-AVD)** runs only if the input opts in. It uses one clean AOSP API 35 device
-and no upload/publish step. The Python harness reads the accessibility
+The existing manual **Maker Bluetooth Classic topology (manual, no artifacts)**
+workflow keeps its default-branch input contract (no inputs). The opt-in is
+the exact ref `lab-maker-031-resume-dialog-avd`: on that ref the normal
+`topology` job is skipped and only `resume-dialog` runs. On main and other
+branches the preflight keeps its prior behavior, with no synthetic job.
+After separate authorization to push and dispatch, select the exact branch
+in GitHub's **Run workflow** selector, or use:
+
+```sh
+gh workflow run maker-bluetooth-classic-preflight.yml \
+  --repo Leonisaurov/GBA2APK --ref lab-maker-031-resume-dialog-avd
+```
+
+Do not dispatch against main for this test. This uses one clean AOSP API 35
+device and no upload/publish step. The Python harness reads the accessibility
 hierarchy and taps real framework buttons. It does not invoke callbacks
 programmatically via instrumentation. It checks Retomar, Rechazar, Cancelar,
 mismatch, Home/reopen and exit when unavailable, then compares visible
