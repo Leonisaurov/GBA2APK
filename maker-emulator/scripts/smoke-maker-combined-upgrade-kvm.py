@@ -92,9 +92,7 @@ def run(args):
     for prop, value in (("ro.kernel.qemu", "1"), ("ro.debuggable", "1"),
                         ("ro.build.version.sdk", "35"), ("sys.boot_completed", "1")):
         assert ui.run("shell", "getprop", prop) == value
-    ui.run("root", timeout=12)
-    ui.run("wait-for-device", timeout=20)
-    assert ui.run("shell", "id", "-u") == "0"
+    assert ui.run("shell", "id", "-u") == "2000"
     ui.run("shell", "svc", "wifi", "disable")
     ui.run("shell", "svc", "data", "disable")
     ui.run("shell", "wm", "size", "400x820")
@@ -111,6 +109,11 @@ def run(args):
         data = fixture()
         rom.write_bytes(data)
         retail.deliver_rom(ui, rom)
+        # The fixture crosses Downloads as ordinary shell; privileged
+        # synthetic state attestation starts only afterward.
+        ui.run("root", timeout=12)
+        ui.run("wait-for-device", timeout=20)
+        assert ui.run("shell", "id", "-u") == "0"
         ui.run("install", "--no-streaming", str(args.maker), timeout=120)
         ui.open_maker()
         history.cover.import_fixture(ui, rom.name)
