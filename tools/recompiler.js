@@ -1468,9 +1468,26 @@ function javaArmBlock(instr) {
   return `if (gba_cond(0x${cc.toString(16)}, CPSR)) { gba_jblock(${control}, ${rn}, ${mask}); ${load&&((mask&0x8000)||!mask)?"return;":""} }`;
 }
 
+// Most BIOS calls return to the next instruction (possibly after waiting).
+// SoftReset is different: the runtime chooses an ARM cartridge or WRAM
+// entry, so only an untaken ARM predicate has a sequential continuation.
+function javaBiosTransfer(word,thumb){
+  if(!javaDir)return null;
+  if(thumb)return word===0xdf00?{condition:14,immediate:0}:null;
+  const condition=word>>>28;
+  return condition!==15&&(word&0x0fff0000)===0x0f000000?
+    {condition,immediate:word&0xffffff}:null;
+}
+function javaBiosTransferCode(transfer,site){
+  const body=`gba_swi(${transfer.immediate}, ${site}); return;`;
+  return transfer.condition===14?body:`if (gba_cond(0x${transfer.condition.toString(16)}, CPSR)) { ${body} }`;
+}
+
 function armFlow(instr, addr) {
   const cond = (instr >> 28) & 0xf;
   const AL = cond === 0xe;
+  if(javaBiosTransfer(instr,false))
+    return {term:AL?"dyn":null,succ:[],predicatedIndirect:!AL};
   // B / BL
   if ((instr & 0x0e000000) === 0x0a000000) {
     if(cond===15)return {term:null,succ:[]}; // NV on ARMv4T, not ARMv5 BLX
@@ -1624,6 +1641,7 @@ function bits16(x){let n=0;for(;x;x&=x-1)n++;return n;}
 
 function thumbFlow(half, next) {
   const h = half;
+  if(javaBiosTransfer(h,true))return {term:"dyn"};
   if ((h & 0xF800) === 0xF800) return { term:"dyn", link:true };
   if ((h & 0xF800) === 0xF000) {                      // BL (par)
     if (next != null && (next & 0xF800) === 0xF800) {
@@ -1812,7 +1830,8 @@ function buildBlockTop(addr, thumb, queue, auditRoot, rootedSwitchRoot=false,poi
       if ((half & 0xF800) === 0xF000 && inRom(off + 2)) next = romU16(off + 2);
       const asm = disasmThumb(half, a, next);
       const original=translateThumb(half,a,next), field=scalarProof?.thumb(off,half);
-      let c=original;
+      const biosTransfer=javaBiosTransfer(half,true);
+      let c=biosTransfer?javaBiosTransferCode(biosTransfer,a):original;
       let thumbCaseCall=false;
       if(localThumbModule){
         if(half===0x5609||half===0x5c09||half===0x5a09||half===0x5e09||half===0x5808){
@@ -2184,7 +2203,7 @@ function buildBlockTop(addr, thumb, queue, auditRoot, rootedSwitchRoot=false,poi
       if((auditPath||rootedArmSwitchArg)&&fl.term==="dyn"&&!(n>=4&&prevAddr===a-2&&
          (guardedThumbTransfers.has(a)||half===0x46f7&&localThumbHelperLoads.has(a-8))))
         auditExit={site:a,kind:half===0x4770||(half&0xff00)===0xbd00?"return":"dynamic",
-          family:translationAudit?.indirectFamily(true,half)};
+          family:biosTransfer?"bios-soft-reset":translationAudit?.indirectFamily(true,half)};
       if(localThumbModule&&prevAddr===a-2&&(fl.link||(half&0xf800)===0xe000)){
         const proof=localThumbModule.splitThumbLink(rom,off,seenLocal)||
           (fl.link?localThumbModule.literalThumbLink(rom,off,seenLocal):null);
@@ -2450,6 +2469,7 @@ function buildBlockTop(addr, thumb, queue, auditRoot, rootedSwitchRoot=false,poi
         succs.push({ addr: a, thumb: true, local:true, directThumbReturn:!!fl.pair });
       }
       if (javaDir && (half & 0xFF00) === 0xDF00) {
+        if(biosTransfer){term=true;break;}
         continuation={addr:a,returns:false};
         lines.push(`  R[15] = 0x${a.toString(16)}u;`);
         succs.push({ addr: a, thumb: true }); term = true; break;
@@ -2463,7 +2483,8 @@ function buildBlockTop(addr, thumb, queue, auditRoot, rootedSwitchRoot=false,poi
       const armSwi=(instr>>>28)!==15&&(instr&0x0f000000)===0x0f000000;
       const asm = disasmARM(instr, a);
       const original=translateARM(instr,a),field=scalarProof?.arm(off,instr);
-      let c=original,provedPcLiteral=null;
+      const biosTransfer=javaBiosTransfer(instr,false);
+      let c=biosTransfer?javaBiosTransferCode(biosTransfer,a):original,provedPcLiteral=null;
       if(instr===0xef0c0000||(instr>=0xef100000&&instr<=0xef180000&&(instr&0xffff)===0))
         c=lowerBiosVisual(off,false,n)||c;
       if(noCartridge&&(instr===0xef0b0000||instr===0xef0c0000))
@@ -2652,9 +2673,10 @@ function buildBlockTop(addr, thumb, queue, auditRoot, rootedSwitchRoot=false,poi
       if(auditPath&&fl.predicatedIndirect&&!closedPcLiteral&&!closedPredicatedVeneer&&!guardedLocalTransfers.has(a))
         auditPredicatedArms.push({site:a,condition:instr>>>28,
           kind:(instr&0x0fffffff)===0x012fff1e?"return":"dynamic",
-          family:translationAudit.indirectFamily(false,instr)});
+          family:biosTransfer?"bios-soft-reset":translationAudit.indirectFamily(false,instr)});
       if((auditPath||rootedArmSwitchArg)&&fl.term==="dyn"&&!closedPcLiteral&&!closedLocalShiftedPc&&!guardedLocalTransfers.has(a))
-        auditExit={site:a,kind:instr===0xe12fff1e?"return":"dynamic",family:translationAudit?.indirectFamily(false,instr)};
+        auditExit={site:a,kind:instr===0xe12fff1e?"return":"dynamic",
+          family:biosTransfer?"bios-soft-reset":translationAudit?.indirectFamily(false,instr)};
       for(let i=0;i<fl.succ.length;i++){
         const t=fl.succ[i],b=(instr&0x0e000000)===0x0a000000;
         if(t>=ROM_BASE&&inRom(t-ROM_BASE)){
@@ -2842,6 +2864,14 @@ function buildBlockTop(addr, thumb, queue, auditRoot, rootedSwitchRoot=false,poi
       prevAddr = a;
       a = (a + 4) >>> 0;
       if (javaDir && armSwi) {
+        if(biosTransfer){
+          if(biosTransfer.condition!==14){
+            continuation={addr:a,returns:false};
+            lines.push(`  R[15] = 0x${a.toString(16)}u;`);
+            succs.push(directEdge(a,false,prevAddr,true,"predicated-fallthrough",biosTransfer.condition^1));
+          }
+          term=true;break;
+        }
         continuation={addr:a,returns:false};
         lines.push(`  R[15] = 0x${a.toString(16)}u;`);
         succs.push({addr:a,thumb:false,...(reserveCpuSetFrontier&&instr===0x1f0b0000?
@@ -3399,7 +3429,9 @@ if (javaDir) {
       installedFlow.push({key,source:bank.source+ins.offset,bank:bank.dest,kind,targets,
         predicated:ins.thumb?(word&0xf000)===0xd000&&(word>>>8&15)<14:word>>>28<14});
     }
-    let emitted=ins.thumb?translateThumb(word,address,next):(javaArmBlock(word)??translateARM(word,address));
+    const biosTransfer=javaBiosTransfer(word,ins.thumb);
+    let emitted=biosTransfer?javaBiosTransferCode(biosTransfer,address):
+        ins.thumb?translateThumb(word,address,next):(javaArmBlock(word)??translateARM(word,address));
     if(emitted===null)throw Error("Banco IWRAM dejó de ser traducible");
     const packedSample=!ins.thumb&&ramMixerPcm?.sites.get(`${bank.source}:${bank.dest}:${ins.offset}`);
     if(packedSample)emitted=packedSample;

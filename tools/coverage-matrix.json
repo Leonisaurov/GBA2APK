@@ -140,6 +140,7 @@
         "detached-executable-bank-lock",
         "detached-irq-bootstrap-ownership",
         "detached-fragmented-wram-reset",
+        "detached-bios-softreset-flow",
         "thumb-crt-callbacks",
         "constructor-arrays",
         "world-layout",
@@ -462,6 +463,9 @@
     },
     "detached-bios-affine-store-lock": {
       "node": "tools/tests/detached-bios-affine-store-lock.js"
+    },
+    "detached-bios-softreset-flow": {
+      "node": "tools/tests/detached-bios-softreset-flow.js"
     },
     "detached-fragmented-wram-reset": {
       "node": "tools/tests/detached-fragmented-wram-reset.js"
