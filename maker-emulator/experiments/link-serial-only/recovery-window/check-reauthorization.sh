@@ -6,7 +6,7 @@ j="${JAVA_HOME:+$JAVA_HOME/bin/}"
 src=../../../player/src/main/java/com/gitsnup/mgbaandroid
 "${KEYTOOL:-keytool}" -genkeypair -keyalg RSA -keysize 2048 -alias test -dname CN=LinkReauthorizationHostFixture \
     -validity 1 -storetype PKCS12 -keystore "$w/cert.p12" -storepass lab-only-password >/dev/null 2>&1
-sources=("$src/DirectLanTls.java" SafeRecoveryWindow.java ReauthorizationTlsHoldout.java)
+sources=("$src/DirectLanTls.java" "$src/DirectLanWire.java" SafeRecoveryWindow.java ReauthorizationTlsHoldout.java)
 if command -v "${j}javac" >/dev/null; then
     "${j}javac" --release 8 -d "$w" "${sources[@]}"
 else

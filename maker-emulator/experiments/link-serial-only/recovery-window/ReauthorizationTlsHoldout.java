@@ -77,6 +77,61 @@ final class ReauthorizationTlsHoldout {
         System.out.println("PASS interrupted pinned TLS approval: late acceptance denied; replacement bidirectional");
     }
 
+    private static void await(java.util.function.BooleanSupplier ready,String stage)throws Exception {
+        long deadline=System.nanoTime()+TimeUnit.SECONDS.toNanos(3);
+        while(!ready.getAsBoolean()){
+            check(System.nanoTime()-deadline<0,stage);Thread.sleep(1);
+        }
+    }
+    private static DirectLanWire.Event readWire(DirectLanWire wire,String stage)throws Exception {
+        java.util.concurrent.atomic.AtomicReference<DirectLanWire.Event> seen=new java.util.concurrent.atomic.AtomicReference<>();
+        await(()->{seen.set(wire.poll());return seen.get()!=null;},stage);
+        return seen.get();
+    }
+    private static void cutDuringReceive(KeyManagerFactory km,X509Certificate cert)throws Exception {
+        ExecutorService workers=Executors.newSingleThreadExecutor();
+        try{
+            for(int cut=1;cut<16;cut++){
+                try(DirectLanTls.Host old=new DirectLanTls.Host(LOOPBACK,km.getKeyManagers(),cert,true)){
+                    Future<DirectLanTls.AuthorizedStream> pending=workers.submit(()->old.acceptChannel(()->true));
+                    try(DirectLanTls.AuthorizedStream tx=DirectLanTls.joinChannel(DirectLanTls.parse(old.invite.encode(),true));
+                        DirectLanWire rx=new DirectLanWire(pending.get(5,TimeUnit.SECONDS))){
+                        DataOutputStream out=new DataOutputStream(tx.output());
+                        DirectLanWire.writeEvent(out,new DirectLanWire.Event(2,1,1,0x1111,0));
+                        out.flush();
+                        DirectLanWire.Event prior=readWire(rx,"complete old event must reach poll");
+                        check(prior.kind==2&&prior.epoch==1&&prior.round==1&&prior.word==0x1111,
+                              "exact old event received once at wire entry");
+                        ByteArrayOutputStream data=new ByteArrayOutputStream();
+                        DirectLanWire.writeEvent(new DataOutputStream(data),new DirectLanWire.Event(2,1,2,0xdead,0));
+                        check(data.size()==16,"wire event size changed");
+                        out.write(data.toByteArray(),0,cut);out.flush();
+                        tx.close();
+                        await(rx::isClosed,"incomplete authenticated frame must retire current wire");
+                        check(rx.poll()==null,"incomplete legacy event must not reach owner");
+                        // The sender's outstanding event is fixture evidence.
+                        // A local wire observes EOF, not a bilateral idle fence.
+                        check(SafeRecoveryWindow.open(1,1,10,500,SESSION,PEER,true,true,false,false)==null,
+                              "an outstanding serial event denies continuation despite prior complete delivery");
+                    }
+                }
+                // User reauthorizes a clean Link session, not old gameplay.
+                // Intentionally reuse the truncated event's epoch/round.
+                try(DirectLanTls.Host next=new DirectLanTls.Host(LOOPBACK,km.getKeyManagers(),cert,true)){
+                    Future<DirectLanTls.AuthorizedStream> pending=workers.submit(()->next.acceptChannel(()->true));
+                    try(DirectLanWire tx=new DirectLanWire(DirectLanTls.joinChannel(DirectLanTls.parse(next.invite.encode(),true)));
+                        DirectLanWire rx=new DirectLanWire(pending.get(5,TimeUnit.SECONDS))){
+                        check(tx.send(new DirectLanWire.Event(2,1,2,0xbeef,0)),"send on new Link");
+                        DirectLanWire.Event event=readWire(rx,"new Link first event");
+                        check(event.kind==2&&event.epoch==1&&event.round==2&&event.word==0xbeef,"no prefix or word migrated");
+                        check(rx.poll()==null,"no duplicate entry from old connection");
+                    }
+                }
+            }
+        }finally{workers.shutdownNow();}
+        System.out.println("PASS all 15 authenticated receive prefixes: no old partial event; fresh connection delivers only its own exact event");
+    }
+
     public static void main(String[] args)throws Exception {
         KeyStore store=KeyStore.getInstance("PKCS12");
         char[] password="lab-only-password".toCharArray();
@@ -85,6 +140,7 @@ final class ReauthorizationTlsHoldout {
         km.init(store,password);
         X509Certificate cert=(X509Certificate)store.getCertificate("test");
         cutDuringApproval(km,cert);
+        cutDuringReceive(km,cert);
         ExecutorService workers=Executors.newSingleThreadExecutor();
         AtomicInteger prompts=new AtomicInteger();
         String obsolete;

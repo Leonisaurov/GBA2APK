@@ -82,3 +82,13 @@ socket or reauthorize the canceled window; the replacement can still
 exchange bytes both ways. This models local owner cancellation during
 reauthorization, not a silent radio failure, literal Android dialog,
 or resumed GBA gameplay.
+
+The receive-side holdout additionally polls one complete typed event
+through the released `DirectLanWire` on pinned TLS. For the next event it
+flushes each of the 15 nonempty proper prefixes and closes that socket.
+The old wire retires without handing off a partial event. A separately
+approved socket sends the complete event at the same numerical epoch and
+round and gets only its own word. Outstanding old serial work is supplied
+to the experimental admission policy as fixture evidence and declines
+continuation. A received wire event is not a native IRQ or a remote
+commit acknowledgement. No resume or fragment migration is enabled.
