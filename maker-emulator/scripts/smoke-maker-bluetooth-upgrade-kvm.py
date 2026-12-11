@@ -10,6 +10,7 @@ import shlex
 import subprocess
 import tempfile
 import time
+import xml.etree.ElementTree as ET
 import zipfile
 
 ROOT = Path(__file__).resolve().parent
@@ -29,12 +30,91 @@ BLUETOOTH = 'android.permission.BLUETOOTH_CONNECT'
 CTRL = {'com.android.permissioncontroller', 'com.google.android.permissioncontroller'}
 
 
+DOCUMENTS = {'com.android.documentsui', 'com.google.android.documentsui'}
+INSTALLERS = {'com.android.packageinstaller', 'com.google.android.packageinstaller'} | CTRL
+SAF_SAVE_IDS = {'android:id/button1', 'com.android.documentsui:id/button_save',
+                'com.google.android.documentsui:id/button_save'}
+
+
+def focused_display_owners(raw):
+    """API35 may report several focus rows (e.g. inactive secondary display)."""
+    rows = re.findall(r"(?m)^\s*mCurrentFocus\s*=\s*([^\r\n]+)$", raw)
+    owners = set()
+    for line in rows:
+        if line.strip() == 'null':
+            continue
+        component = re.search(r"\bu0 ([A-Za-z][A-Za-z0-9_.]*)/", line)
+        owners.add(component[1] if component else 'unclassified-window')
+    return owners
+
+
+def top_resumed_owners(raw):
+    # Never infer resumed state from activity history or transition records.
+    return set(re.findall(
+        r"(?m)^\s*topResumedActivity\s*[=:]\s*ActivityRecord\{[^{}\r\n]*?"
+        r"\bu0 ([A-Za-z][A-Za-z0-9_.]*)/", raw))
+
+
+def save_target(tree, window_rows, activity_rows, screen):
+    """Select one bounded, owned SAF control only with matching foreground evidence."""
+    root = tree.find('./node')
+    owner = root.get('package') if root is not None else None
+    windows = focused_display_owners(window_rows)
+    resumed = top_resumed_owners(activity_rows)
+    if owner not in DOCUMENTS:
+        if owner in INSTALLERS or windows & INSTALLERS or resumed & INSTALLERS:
+            return None, 'intermediate-installer-or-permissions'
+        return None, 'non-DocumentsUI-view'
+    if windows and windows != {owner}:
+        state = 'intermediate-installer-or-permissions' if windows & INSTALLERS else 'different-or-ambiguous-window'
+        return None, state
+    if resumed != {owner}:
+        state = 'intermediate-installer-or-permissions' if resumed & INSTALLERS else 'different-or-unavailable-resumed-owner'
+        return None, state
+
+    buttons = []
+    for node in root.iter('node'):
+        if (node.get('package') != owner or node.get('resource-id') not in SAF_SAVE_IDS or
+                node.get('class') not in ('android.widget.Button', 'android.widget.TextView') or
+                node.get('enabled') != 'true' or node.get('clickable') != 'true'):
+            continue
+        # A generic android:id/button1 on a confirmation dialog is not enough.
+        if cover.fold(node.get('text')) not in ('save','guardar'):
+            continue
+        match = re.fullmatch(r'\[(\d+),(\d+)\]\[(\d+),(\d+)\]', node.get('bounds',''))
+        if match:
+            x1, y1, x2, y2 = (int(n) for n in match.groups())
+            if 0 <= x1 < x2 <= screen[0] and 0 <= y1 < y2 <= screen[1]:
+                buttons.append(node)
+    return (buttons[0], 'owned-DocumentsUI-save') if len(buttons) == 1 else (None, 'missing-or-ambiguous-save')
+
+
 class Maker(history.Device):
     def submit_android28_save(self):
-        # On API35 use the visible positive DocumentsUI control, not legacy Enter.
-        n = self.finds(self.is_save_button, label='Android 35 DocumentsUI Save')
-        assert self.current_focus() == 'documentsui'
-        self.click(n)
+        # The legacy caller name is inherited, but this runs on API35 only.
+        # Wait through transient windows and re-read before touching coordinates.
+        deadline = time.monotonic()+32
+        last = 'foreground-not-ready'
+        previous = None
+        while time.monotonic() < deadline:
+            try:
+                activities = self.run('shell','dumpsys','activity','activities',timeout=8)
+                windows = self.run('shell','dumpsys','window','displays',timeout=8)
+                tree = self.fresh_ui_tree('/data/local/tmp/maker032-save.xml')
+                target,last = save_target(tree,windows,activities,self.screen)
+                key = (target.get('package'),target.get('resource-id'),target.get('bounds')) if target is not None else None
+                if key is not None and key == previous:
+                    # A null focus from the modern window dump is allowed only
+                    # with two agreeing fresh accessibility/resumed snapshots.
+                    if self.run('shell','am','get-current-user',timeout=5) == '0':
+                        self.click(target)
+                        print('PASS SAF: owned DocumentsUI Save on resumed API35 screen',flush=True)
+                        return
+                previous = key
+            except (subprocess.CalledProcessError,subprocess.TimeoutExpired,ET.ParseError):
+                last,previous = 'fresh-UI-unavailable',None
+            time.sleep(.25)
+        raise AssertionError('Android 35 SAF Save not safely available: '+last)
 
 
 def app_id(args, apk, expected_package, version):
@@ -155,7 +235,32 @@ def self_test():
     assert resume.fixture_rom() and len(resume.fixture_rom()) == 512
     assert history.history_action is not None and dual.lab.find_node is not None
     assert resume.phase(resume.test_image((0,0,255),(0,255,0))) == 'blue'
-    print('PASS linked host helpers; no Android execution')
+    docs = 'com.google.android.documentsui'
+    install = 'com.android.packageinstaller'
+    resumed = 'topResumedActivity=ActivityRecord{aabb u0 '+docs+'/com.android.documentsui.picker.PickActivity t12}'
+    active = 'mCurrentFocus=null\n mCurrentFocus=Window{aabb u0 '+docs+'/.PickActivity}'
+    absent = 'mCurrentFocus=null'
+    foreign = 'mCurrentFocus=Window{ccdd u0 '+install+'/.PackageInstallerActivity}'
+    button = ('<node package="'+docs+'" resource-id="com.google.android.documentsui:id/button_save"'
+              ' class="android.widget.Button" enabled="true" clickable="true" text="Save" bounds="[222,40][390,120]" />')
+    def tree(*children, owner=docs):
+        return ET.fromstring('<hierarchy><node package="'+owner+'">'+''.join(children)+'</node></hierarchy>')
+    def picked(t, w, a):
+        return save_target(t,w,a,(400,720))[0] is not None
+    assert picked(tree(button),active,resumed)
+    assert picked(tree(button),absent,resumed)
+    assert picked(tree(button),'',resumed)
+    assert not picked(tree(button),foreign,resumed)
+    assert not picked(tree(button),active+'\n'+foreign,resumed)
+    assert not picked(tree(button),absent,'mResumedActivity=null')
+    assert not picked(tree(button),absent,resumed.replace('topResumedActivity','LastPausedActivity'))
+    assert not picked(tree(button),absent,resumed.replace(docs,install))
+    assert not picked(tree(button,owner=install),absent,resumed)
+    assert not picked(tree(button,button),active,resumed)
+    assert not picked(tree(button.replace('Save','Replace')),active,resumed)
+    assert not picked(tree(button.replace('[390,120]','[401,120]')),active,resumed)
+    assert not picked(tree(button.replace('enabled="true"','enabled="false"')),active,resumed)
+    print('PASS SAF API35 focus, owned control, installer/intermediate, stale and clipping contrasts; no Android execution')
 
 
 if __name__ == '__main__':
