@@ -1,0 +1,17 @@
+package com.gitsnup.mgbaandroid;
+
+/** Host-testable decision shared by the Android Bluetooth admission boundaries. */
+final class ClassicPermissionFence {
+    static boolean canApprove(boolean foreground, boolean granted, boolean current, boolean closed) {
+        return foreground && granted && current && !closed;
+    }
+    static void handoff(boolean foreground, boolean granted, boolean current, boolean closed,
+                        Runnable admitBluetooth, Runnable closeBluetooth) {
+        if(canApprove(foreground,granted,current,closed))admitBluetooth.run();
+        else closeBluetooth.run();
+    }
+    static boolean mustCancelOnResume(boolean hasBluetoothLease,boolean granted) {
+        return hasBluetoothLease && !granted;
+    }
+    private ClassicPermissionFence(){}
+}
