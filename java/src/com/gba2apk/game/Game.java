@@ -10,7 +10,7 @@ public final class Game {
     static final int LINE=1232,FRAME=228*LINE,IRQ_RETURN=0x00000138;
     private static final int IRQ_MASK=0x3fff;
     private static final int RECTANGULAR_WINDOW=0x80,OBJ_ALPHA=1<<16,OBJ_OPAQUE=1<<17,OBJ_MOSAIC=1<<18;
-    private static final int RASTER_FIELDS=16,GREEN_MAP_SAMPLE=4,AFFINE_SAMPLE=5,WINDOW_SAMPLE=11,BLEND_SAMPLE=12,MOSAIC_CHAR_SAMPLE=14,DISPLAY_SAMPLE=15,BITMAP_PAGE_BIT=1<<26,AFFINE_WRAP_BIT=1<<27,AFFINE_CURSOR=H*RASTER_FIELDS;
+    private static final int RASTER_FIELDS=17,GREEN_MAP_SAMPLE=4,AFFINE_SAMPLE=5,WINDOW_SAMPLE=11,BLEND_SAMPLE=12,MOSAIC_CHAR_SAMPLE=14,DISPLAY_SAMPLE=15,VERTICAL_WINDOW_SAMPLE=16,BITMAP_PAGE_BIT=1<<26,AFFINE_WRAP_BIT=1<<27,AFFINE_CURSOR=H*RASTER_FIELDS;
     // A work buffer of stepFrame only; checkpoints are between calls.
     private static final int VISIBLE_COMPLETE=AFFINE_CURSOR+4;
     private transient int[] activeRaster;
@@ -3085,6 +3085,7 @@ public final class Game {
                     raster[line+DISPLAY_SAMPLE]=bitmapPage|(wrap*AFFINE_WRAP_BIT)|(priorities<<18)|(raw16(palette,0)<<2)|(1+((io[0]>>>7)&1));
                     if(raster==activeRaster)paletteRowsSampled=lineNo+1;
                     raster[line+WINDOW_SAMPLE]=raw16(io,0x40)|(raw16(io,0x42)<<16);
+                    raster[line+VERTICAL_WINDOW_SAMPLE]=raw16(io,0x44)|(raw16(io,0x46)<<16);
                     raster[line+BLEND_SAMPLE]=raw16(io,0x50)|(raw16(io,0x52)<<16);
                     // Low 5 bits remain BLDY. The four 6-bit compositing
                     // masks are independent of rectangle bounds.
@@ -3153,12 +3154,15 @@ public final class Game {
         return raster[line+BLEND_SAMPLE+1]>>>5;
     }
     private void defineWindows(int ctrl,int[] raster){
-        int horizontal=raw16(io,0x40)|(raw16(io,0x42)<<16),y0=raw16(io,0x44),y1=raw16(io,0x46);
+        int horizontal=raw16(io,0x40)|(raw16(io,0x42)<<16),
+            vertical=raw16(io,0x44)|(raw16(io,0x46)<<16);
         int fixedMasks=currentWindowMasks();
         for(int y=0;y<H;y++){
-            int masks=lineWindowMasks(raster,y*RASTER_FIELDS,fixedMasks);
-            int widths=raster==null?horizontal:raster[y*RASTER_FIELDS+WINDOW_SAMPLE];
-            int x0=widths&65535,x1=widths>>>16;
+            int line=y*RASTER_FIELDS,masks=lineWindowMasks(raster,line,fixedMasks);
+            int widths=raster==null?horizontal:raster[line+WINDOW_SAMPLE];
+            int heights=raster==null||(raster[line+DISPLAY_SAMPLE]&3)==0?
+                vertical:raster[line+VERTICAL_WINDOW_SAMPLE];
+            int x0=widths&65535,x1=widths>>>16,y0=heights&65535,y1=heights>>>16;
             boolean v0=(ctrl&0x2000)!=0&&windowRange(y,y0),
                 v1=(ctrl&0x4000)!=0&&windowRange(y,y1);
             for(int x=0;x<W;x++)
