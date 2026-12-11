@@ -125,7 +125,7 @@ exports.prepare=function(rom){
 exports.emit=function(dir,records){
     const p=records[0];
     const java=`package com.gba2apk.game; final class NativeIrqBoot {
-static void arm0(Game g){g.armIrqCodeCopy(${hex(p.source)},${hex(p.dest)},${p.bytes},
+static void arm0(Game g){g.armIrqCodeCopy(${hex(p.source)},${hex(p.dest)},${p.bytes},${p.codeBytes},
 new int[]{${p.offsets.join(",")}},new int[]{${p.values.map(hex).join(",")}});}
 }
 `;

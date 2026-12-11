@@ -1796,10 +1796,17 @@ public final class Game {
         if(preparedIwram==null||preparedIwram.nextClearBit(p)<p+bytes)
             unsupported((ext?"rutina EWRAM":"rutina IWRAM")+" todavía no preparada");
     }
-    void armIrqCodeCopy(int src,int dst,int bytes,int[] offsets,int[] values){
-        if(!Program.NO_CARTRIDGE||bytes<4||dst<0x03000000||dst+bytes>0x03007ffc||
-            offsets.length!=values.length)unsupported("instalación IWRAM inválida");
-        bootIrqSrc=src;bootIrqDst=dst;bootIrqBytes=bytes;
+    void armIrqCodeCopy(int src,int dst,int bytes,int codeBytes,int[] offsets,int[] values){
+        if(!Program.NO_CARTRIDGE||bytes<4||bytes>0x2000||(bytes&3)!=0||
+            dst<0x03000000||dst>0x03007ffc-bytes||(dst&3)!=0||
+            codeBytes<4||codeBytes>bytes||(codeBytes&3)!=0||offsets.length!=values.length)
+            unsupported("instalación IWRAM inválida");
+        for(int off:offsets)if(off<codeBytes||off>bytes-4||(off&3)!=0)
+            unsupported("literal de IRQ fuera de la instalación");
+        bootIrqSrc=src;bootIrqDst=dst;
+        // Keep the checkpoint field layout. A previously armed copy has no
+        // proven bound in the high half, and is refused before materialization.
+        bootIrqBytes=(codeBytes<<16)|bytes;
         bootIrqOffsets=offsets;bootIrqValues=values;
     }
     private void checkTypedCrtCopy(int source,int dest,int control,int bytes){
@@ -2404,18 +2411,13 @@ public final class Game {
                 put16(io,ch+10,c&0x7fff);
                 return;
             }
-            if(i==3&&c==0x8400&&s==bootIrqSrc&&d==bootIrqDst&&count*4==bootIrqBytes){
-                // The sparse IRQ installer owns the whole proved range,
-                // including translated code with no physical opcode bytes.
-                requireUnlockedBiosOutput(d,bootIrqBytes);
-                int pos=d&0x7fff;
-                if(preparedIwram==null)preparedIwram=new java.util.BitSet(0x8000);
-                if(missingIwram==null)missingIwram=new java.util.BitSet(0x8000);
-                preparedIwram.set(pos,pos+bootIrqBytes);missingIwram.set(pos,pos+bootIrqBytes);
-                for(int j=0;j<bootIrqOffsets.length;j++)ww(d+bootIrqOffsets[j],bootIrqValues[j]);
+            if(i==3&&c==0x8400&&s==bootIrqSrc&&d==bootIrqDst&&count*4==(bootIrqBytes&0xffff)){
+                final int bytes=bootIrqBytes&0xffff,codeBytes=bootIrqBytes>>>16;
+                if(codeBytes<4)unsupported("la copia de IRQ no tiene alcance traducido");
+                installTypedIwramBank(d,bytes,new int[]{0,codeBytes},bootIrqOffsets,bootIrqValues);
                 dmaReadLatchKnown&=~(1<<i);
-                dmaSrc[i]=s+bootIrqBytes;dmaDst[i]=d+bootIrqBytes;
-                bootIrqSrc=-1;bootIrqOffsets=bootIrqValues=null;
+                dmaSrc[i]=s+bytes;dmaDst[i]=d+bytes;
+                bootIrqSrc=-1;bootIrqBytes=0;bootIrqOffsets=bootIrqValues=null;
                 put16(io,ch+10,c&0x7fff);
                 return;
             }

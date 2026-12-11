@@ -35,6 +35,8 @@ final class IrqBootOwnership {
         Game g=new Game(new byte[0]);Arrays.fill(g.iwram,(byte)0x76);
         g.ww(0x03007ffc,0);
         g.installTypedIwramBank(dest,4,new int[]{0,4},new int[0],new int[0]);
+        g.installTypedIwramBank(dest+80,4,new int[]{0,4},new int[0],new int[0]);
+        g.requireStartupCode(dest+80,4);
         g.R[0]=0x08000400;g.R[1]=locked;g.R[2]=0x84000004;
         g.installTypedCrtForwarders(g.R[0],g.R[1],g.R[2],new int[]{0x08000341});
         byte[] before=Arrays.copyOfRange(g.iwram,p-16,p+144);
@@ -62,6 +64,13 @@ final class IrqBootOwnership {
             check(g.R[7]==0x47&&g.rw(0x03007ffc)==dest,label+" vector not published");
             check(g.rw(dest+72)==table&&g.rw(dest+76)==state,label+" literal mismatch");
             g.requireStartupCode(dest,72);
+            g.requireStartupCode(dest+68,4);
+            for(int off:new int[]{72,76,80,124}){
+                try{g.requireStartupCode(dest+off,4);throw new AssertionError(label+" opaque or literal code "+off);}
+                catch(IllegalStateException ex){check(ex.getMessage().contains("IWRAM"),label+" wrong authority diagnostic");}
+            }
+            try{g.rw(dest+80);throw new AssertionError(label+" reading opaque tail");}
+            catch(IllegalStateException ex){check(ex.getMessage().contains("IWRAM"),label+" wrong opaque read diagnostic");}
             try{g.rw(dest);throw new AssertionError(label+" reading raw opcode");}
             catch(IllegalStateException ex){check(ex.getMessage().contains("IWRAM"),label+" wrong raw read diagnostic");}
         }
@@ -88,5 +97,5 @@ try{
             "-d",classes,...sources(gen),...sources(path.join(root,"java/src/com/gba2apk/game")),file]);
         run(java,["-Xmx80m","-cp",classes,"com.gba2apk.game.IrqBootOwnership",...expect]);
     }
-    console.log("PASS 4 adjacent IRQ installs and 10 atomic IRQ bank/provenance refusals");
+    console.log("PASS 4 adjacent IRQ installs with code/literal/opaque classification and 10 atomic IRQ bank/provenance refusals");
 }finally{fs.rmSync(tmp,{recursive:true,force:true});}
