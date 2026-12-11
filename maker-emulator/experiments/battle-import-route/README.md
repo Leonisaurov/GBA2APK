@@ -100,3 +100,21 @@ gh workflow run maker-coop-public-sdk-lab.yml \
 ```
 
 Do not choose main for this new check. Hosted AVD execution is pending.
+
+### Launch markers after provider installation
+
+An installed package path is not evidence that the installer relinquished
+the foreground. The driver checks that Maker resumed, verifies that Package
+Manager resolves the exact installed verifier component, and classifies the
+`am start -W` result instead of assuming a shell success means the activity
+opened. Offline AAPT2 badging verifies that the renamed generated manifest
+preserves the intended fixture launcher.
+
+The verifier paints an initial screen before background checking. The
+disposable lab logs only per-launch nonce-bound CREATE, FOCUS and
+VERIFY_ACCEPT / VERIFY_REJECT states. A decision marker alone is not a UI
+pass: the verifier also needs window focus and a fresh package-owned,
+visible accessibility label for the expected decision. The failure summary
+separates these outcomes without printing raw system logs, keys, profiles or
+cart bytes. No claim of runtime denial follows from a missing accessibility
+label by itself.

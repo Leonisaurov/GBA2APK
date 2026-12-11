@@ -67,6 +67,11 @@ PY
 mkdir "$work/host-c"
 "$jc" -source 8 -target 8 -cp "$work/maker-c" -d "$work/host-c" FixtureHost.java
 "$j" -cp "$work/host-c:$work/maker-c" app.gbamaker.maker.FixtureHost "$work"
+"$bt/aapt2" dump badging "$work/host-check.apk" > "$work/host-fixture-badging.txt"
+grep -q "^package: name='app.gbamaker.game.labfixture'" "$work/host-fixture-badging.txt"
+grep -q "^launchable-activity: name='app.gbamaker.maker.FixturePlayer'" "$work/host-fixture-badging.txt"
+rm -f -- "$work/host-check.apk"
+echo 'PASS renamed generated manifest still resolves the exact FixturePlayer launcher'
 # The bootstrap Maker signer is ephemeral. Export uses AndroidKeyStore, not this key.
 # Fixed local password is only for the generated one-day synthetic fixture.
 "$kt" -genkeypair -keyalg RSA -keysize 2048 -alias lab -validity 1 -dname 'CN=Disposable synthetic battle import' \

@@ -28,6 +28,7 @@ public final class FixtureHost {
                 if(TemplateApk.PRIVATE_BATTLE_ENTRY.equals(e.getName()))seen=true;
         }
         if(!seen)throw new AssertionError("expected fixture capability");
+        Files.write(dir.resolve("host-check.apk"),output.toByteArray());
         Files.delete(game.toPath());
         System.out.println("PASS authored one-BPS fixture against exact Maker JVM code: signature refusal, matching template export");
     }

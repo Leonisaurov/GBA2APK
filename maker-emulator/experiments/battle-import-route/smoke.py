@@ -5,6 +5,7 @@ import hashlib
 import importlib.util
 from pathlib import Path
 import re
+import secrets
 import subprocess
 import tempfile
 import time
@@ -100,6 +101,81 @@ def stage_media(d,w,tools,mode):
     assert media_witness(outcome,expected),"MediaStore did not read back all three exact authored fixtures"
     print("PASS MediaStore Downloads: three fixed fixtures, exact size/hash ("+mode+")",flush=True)
 
+PLAYER_ACTIVITY="app.gbamaker.maker.FixturePlayer"
+
+def component_kind(raw,expected):
+    x=raw.strip().split("/")
+    if len(x)!=2:return None
+    return x[0]+"/"+(x[0]+x[1] if x[1].startswith(".") else x[1])==expected
+
+def player_start_state(text,component):
+    if re.search(r"(?im)^\s*(error(?: type)?[ :]|exception|securityexception)",text):
+        return "am-error"
+    statuses=re.findall(r"(?m)^Status: ([^\r\n]+)",text)
+    acts=re.findall(r"(?m)^Activity: ([^\s]+)",text)
+    if statuses!=["ok"]:return "am-unconfirmed"
+    return "am-ok" if len(acts)==1 and component_kind(acts[0],component) else "am-other-activity"
+
+def verifier_events(raw,nonce):
+    values=re.findall(r"(?m)^.*?\bMakerBattleFixture:\s+LAB "+re.escape(nonce)+
+                      r" (CREATE|FOCUS|VERIFY_ACCEPT|VERIFY_REJECT)\s*$",raw)
+    decisions=[v for v in values if v.startswith("VERIFY_")]
+    valid=len(decisions)==1 and values.count("CREATE")==1 and values.index("CREATE")<values.index(decisions[0])
+    return set(values),decisions[0] if valid else "VERIFY_UNCONFIRMED"
+
+def resumed_is(snapshot,component):
+    def tokens(key):
+        return re.findall(r"(?m)^\s*(?:"+key+r")\s*ActivityRecord\{[^\n]*?\bu0\s+(\S+)",snapshot)
+    matches=tokens(r"topResumedActivity\s*=") or tokens(r"mResumedActivity\s*[:=]")
+    return bool(matches) and all(component_kind(m,component) is True for m in matches)
+
+def returned_to_maker(d,maker):
+    expected=maker+"/"+maker+".MakerActivity"
+    end=time.monotonic()+40
+    while time.monotonic()<end:
+        try:
+            if resumed_is(d.run("shell","dumpsys","activity","activities",timeout=8),expected):return
+        except (subprocess.CalledProcessError,subprocess.TimeoutExpired):
+            pass
+        time.sleep(.25)
+    raise AssertionError("PackageManager installed fixture, but Maker did not resume after installer")
+
+def launch_verifier(d,player,accepted):
+    component=player+"/"+PLAYER_ACTIVITY
+    resolved=d.run("shell","cmd","package","resolve-activity","--brief","-n",component,timeout=12)
+    if sum(component_kind(line,component) is True for line in resolved.splitlines())!=1:
+        raise AssertionError("fixture activity absent in installed package")
+    nonce=secrets.token_hex(12)
+    # Wait until the app's fresh launch; avoid accepting an existing activity
+    # or the installer left on top following the PackageManager handoff.
+    start=d.run("shell","am","start","-W","-S","-n",component,"--es","fixture_run_id",nonce,timeout=50)
+    state=player_start_state(start,component)
+    if state!="am-ok":raise AssertionError("fixture launch: "+state)
+    print("PASS Android start resolved exact fixture activity",flush=True)
+    want="VERIFY_ACCEPT" if accepted else "VERIFY_REJECT"
+    target="Perfil sintético admitido" if accepted else "Perfil sintético rechazado"
+    events=set(); verdict="VERIFY_UNCONFIRMED"; visible=False
+    import xml.etree.ElementTree as ET
+    end=time.monotonic()+45
+    while time.monotonic()<end:
+        try:
+            logs=d.run("shell","logcat","-d","-s","MakerBattleFixture:I","*:S",timeout=5)
+            events,verdict=verifier_events(logs,nonce)
+            if verdict not in ("VERIFY_UNCONFIRMED",want):
+                raise AssertionError("synthetic verifier made unexpected decision: "+verdict)
+            if verdict==want and "FOCUS" in events:
+                visible=any(d.exact(target,player)(n) and n.get("bounds","[0,0][0,0]")!="[0,0][0,0]"
+                            for n in d.dump())
+                if visible:break
+        except (subprocess.CalledProcessError,subprocess.TimeoutExpired,ET.ParseError):
+            pass
+        time.sleep(.3)
+    stage="CREATE" in events; focus="FOCUS" in events
+    print("Fixture Android nonce witness: create=%s focus=%s result=%s ui-visible=%s" %
+          (stage,focus,verdict,visible),flush=True)
+    if verdict!=want or not focus or not visible:
+        raise AssertionError("fixture verifier evidence incomplete; app result and visible UI are separate")
+
 def run(args):
     if not args.disposable_avd or not re.fullmatch(r"emulator-\d+",args.serial):
         raise ValueError("explicit disposable local AVD required")
@@ -161,8 +237,9 @@ def run(args):
                 pass
             time.sleep(.5)
         else:raise AssertionError("installer never installed generated Player")
-        d.run("shell","am","start","-W","-n",player+"/app.gbamaker.maker.FixturePlayer")
-        d.finds(d.exact("Perfil sintético admitido",player),label="runtime capability acceptance")
+        # PackageManager visibility precedes completion of ACTION_INSTALL_PACKAGE.
+        returned_to_maker(d,retail.MAKER)
+        launch_verifier(d,player,True)
         print("PASS Maker provider installation and Android synthetic Player admission",flush=True)
         # Independently exercise runtime bad-cap rejection; it cannot be made
         # by the real Maker, which correctly refuses malformed capabilities.
@@ -175,12 +252,28 @@ def run(args):
         assert signer_verify(signer,neg)==subject
         d.run("uninstall",player)
         d.run("install","--no-streaming",str(neg),timeout=90)
-        d.run("shell","am","start","-W","-n",player+"/app.gbamaker.maker.FixturePlayer")
-        d.finds(d.exact("Perfil sintético rechazado",player),label="runtime bad-cap denial")
+        launch_verifier(d,player,False)
         print("PASS synthetic Player rejects corrupted capability even with valid APK signature; no ROM execution/Link",flush=True)
         stage_media(d,w,tools,"verify")
 
 def self_test():
+    fixture="app.gbamaker.game.g0/"+PLAYER_ACTIVITY
+    good="Starting: Intent {}\nStatus: ok\nActivity: "+fixture
+    assert player_start_state(good,fixture)=="am-ok"
+    assert player_start_state("Error type 3\nError: Activity class missing",fixture)=="am-error"
+    assert player_start_state(good.replace("FixturePlayer","Other"),fixture)=="am-other-activity"
+    assert player_start_state("Starting: Intent {}",fixture)=="am-unconfirmed"
+    maker="app.gbamaker.maker/app.gbamaker.maker.MakerActivity"
+    assert resumed_is("topResumedActivity=ActivityRecord{a u0 app.gbamaker.maker/.MakerActivity t3}",maker)
+    assert not resumed_is("topResumedActivity=ActivityRecord{a u0 com.android.packageinstaller/.Install t3}",maker)
+    assert not resumed_is("mResumedActivity: null",maker)
+    nonce="a"*24
+    line=lambda phase: "MakerBattleFixture: LAB "+nonce+" "+phase+"\n"
+    assert verifier_events(line("CREATE")+line("FOCUS")+line("VERIFY_ACCEPT"),nonce)==({"CREATE","FOCUS","VERIFY_ACCEPT"},"VERIFY_ACCEPT")
+    assert verifier_events(line("VERIFY_ACCEPT")+line("CREATE"),nonce)[1]=="VERIFY_UNCONFIRMED"
+    assert verifier_events(line("CREATE")+line("VERIFY_ACCEPT")+line("VERIFY_REJECT"),nonce)[1]=="VERIFY_UNCONFIRMED"
+    assert verifier_events(line("CREATE")+line("VERIFY_ACCEPT"),"b"*24)[1]=="VERIFY_UNCONFIRMED"
+
     test_rows=[(name,str(i+16),"a"*64) for i,name in enumerate(AUTHORED)]
     raw="INSTRUMENTATION_RESULT: stream="+''.join("MAKER_AUTHORED_DOWNLOAD_OK "+" ".join(row)+"\n" for row in test_rows)
     marker="INSTRUMENTATION_CODE: -1"

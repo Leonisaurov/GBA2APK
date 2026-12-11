@@ -2,6 +2,10 @@ package app.gbamaker.maker;
 
 import android.app.Activity;
 import android.os.Bundle;
+import android.graphics.Color;
+import android.util.Log;
+import android.view.Gravity;
+import android.view.View;
 import android.widget.TextView;
 import java.io.*;
 import java.security.*;
@@ -34,10 +38,34 @@ public final class FixturePlayer extends Activity {
             return PrivateBattleImport.verify(exact("private-battle.cap",136),pinned,sha.digest(),size)!=null;
         }catch(IOException|GeneralSecurityException e){return false;}
     }
+    private String runId;
+    private boolean focusReported;
+    private void stage(String value){
+        if(runId!=null)Log.i("MakerBattleFixture","LAB "+runId+" "+value);
+    }
     @Override public void onCreate(Bundle state) {
         super.onCreate(state);
+        String raw=getIntent().getStringExtra("fixture_run_id");
+        if(raw!=null&&raw.matches("[0-9a-f]{24}"))runId=raw;
+        stage("CREATE");
         TextView status=new TextView(this);
-        status.setText(admit()?"Perfil sintético admitido":"Perfil sintético rechazado");
+        status.setTextColor(Color.BLACK);status.setBackgroundColor(Color.WHITE);
+        status.setTextSize(22);status.setGravity(Gravity.CENTER);
+        status.setImportantForAccessibility(View.IMPORTANT_FOR_ACCESSIBILITY_YES);
+        status.setText("Verificando perfil sintético");
         setContentView(status);
+        // Preserve the launcher's first draw even if synthetic asset I/O is slow.
+        new Thread(()->{
+            boolean accepted=admit();
+            runOnUiThread(()->{
+                if(isDestroyed()||isFinishing())return;
+                status.setText(accepted?"Perfil sintético admitido":"Perfil sintético rechazado");
+                stage(accepted?"VERIFY_ACCEPT":"VERIFY_REJECT");
+            });
+        },"fixture-capability").start();
+    }
+    @Override public void onWindowFocusChanged(boolean focused) {
+        super.onWindowFocusChanged(focused);
+        if(focused&&!focusReported){focusReported=true;stage("FOCUS");}
     }
 }
