@@ -1798,6 +1798,7 @@ function buildBlockTop(addr, thumb, queue, auditRoot, rootedSwitchRoot=false,poi
   let auditExit=null,auditUnsupported=null,auditUndefinedTaken=null,auditSpsrAdrReturn=null,
       auditSpsrStackReturn=null,auditArmCopiedAdr=null,exactArmTail=0;
   const auditShiftedPc=[];
+  let previousArmWordLiteral=null;
   // A genuine reset B and an uninterrupted immediate-ALU prefix are a small,
   // independent proof. In particular this is not available to profile
   // seeds, pointer guesses, or relocated/copied blocks.
@@ -2487,7 +2488,7 @@ function buildBlockTop(addr, thumb, queue, auditRoot, rootedSwitchRoot=false,poi
       const asm = disasmARM(instr, a);
       const original=translateARM(instr,a),field=scalarProof?.arm(off,instr);
       const biosTransfer=javaBiosTransfer(instr,false);
-      let c=biosTransfer?javaBiosTransferCode(biosTransfer,a):original,provedPcLiteral=null;
+      let c=biosTransfer?javaBiosTransferCode(biosTransfer,a):original,provedPcLiteral=null,armWordLiteral=null;
       if(instr===0xef0c0000||(instr>=0xef100000&&instr<=0xef180000&&(instr&0xffff)===0))
         c=lowerBiosVisual(off,false,n)||c;
       if(noCartridge&&(instr===0xef0b0000||instr===0xef0c0000))
@@ -2500,6 +2501,7 @@ function buildBlockTop(addr, thumb, queue, auditRoot, rootedSwitchRoot=false,poi
         if(lowered){
           c=lowered.code;
           if(auditPath)auditLiteralReads.push(lowered.aligned);
+          if(rd<13&&(instr>>>28)===14&&address===lowered.aligned)armWordLiteral={rd,...lowered};
           if(rd===15){
             const target=(lowered.value&~3)>>>0;
             if(target>=ROM_BASE&&inRom(target-ROM_BASE))succs.push({addr:target,thumb:false});
@@ -2620,7 +2622,29 @@ function buildBlockTop(addr, thumb, queue, auditRoot, rootedSwitchRoot=false,poi
         edge.auditDirect={from:key,site:a};
         edge.auditRoute={kind:"rom-literal-target",condition:instr>>>28};
       }
-      let closedPredicatedVeneer=false,closedLocalShiftedPc=false;
+      let closedPredicatedVeneer=false,closedLocalShiftedPc=false,closedLiteralMove=false;
+      // A literal value is available to an immediately adjacent MOV PC,Rm
+      // only on this block's entry path. No register is substituted at
+      // runtime, and a separately entered MOV remains an indirect jump.
+      if(javaDir&&noCartridge&&hostEmptyProfile&&relocKey==="[]"&&!pointerGuess&&
+          !closedPcLiteral&&previousArmWordLiteral&&prevAddr===a-4&&c===original&&
+          (instr>>>28)!==15&&((instr&0x0ffffff0)===0x01a0f000)&&
+          previousArmWordLiteral.rd===(instr&15)&&!branchTargets.has(keyAt(a,false))){
+        const {aligned:pool,value:raw}=previousArmWordLiteral,target=(raw&~3)>>>0,condition=instr>>>28;
+        const begin=a-4,end=a+4,
+          inBody=p=>p>=ROM_BASE+0xc0&&p-ROM_BASE+4<=erasedTail,
+          free=(p,w)=>!closedDataFence?.intersects(p,w)&&!overlapsTypedName(p,w)&&
+            !overlapsVerifiedBattleDescriptor(p,w);
+        const otherEntry=succs.some(e=>e.addr>=begin&&e.addr<end&&(e.addr!==begin||e.thumb))||
+          [begin,begin+2,a,a+2].some(p=>branchTargets.has(keyAt(p,true)));
+        if(!otherEntry&&!(raw&2)&&inBody(pool)&&inBody(target)&&pool!==target&&
+            (pool+4<=begin||pool>=end)&&(target+4<=begin||target>=end)&&
+            free(begin,8)&&free(target,4)&&(condition===14||inBody(end)&&pool!==end&&free(end,4))){
+          succs.push(directEdge(target,false,a,false,"rom-literal-mov-pc",condition));
+          closedLiteralMove=true;
+          if(rootedArmSwitchArg)noteRootedSwitchAdverse(a,target);
+        }
+      }
       if((fl.term==="dyn"||fl.predicatedIndirect)&&javaDir&&noCartridge&&hostEmptyProfile&&relocKey==="[]"&&
           !pointerGuess&&!(a&3)&&off>=0xc4&&exactArmTail>=1&&prevAddr===a-4&&c===original){
         const index=armLocalShiftedPc(romU32(off-4),instr,a);
@@ -2677,11 +2701,11 @@ function buildBlockTop(addr, thumb, queue, auditRoot, rootedSwitchRoot=false,poi
           }
         }
       }
-      if(auditPath&&fl.predicatedIndirect&&!closedPcLiteral&&!closedPredicatedVeneer&&!guardedLocalTransfers.has(a))
+      if(auditPath&&fl.predicatedIndirect&&!closedPcLiteral&&!closedLiteralMove&&!closedPredicatedVeneer&&!guardedLocalTransfers.has(a))
         auditPredicatedArms.push({site:a,condition:instr>>>28,
           kind:(instr&0x0fffffff)===0x012fff1e?"return":"dynamic",
           family:biosTransfer?"bios-soft-reset":translationAudit.indirectFamily(false,instr)});
-      if((auditPath||rootedArmSwitchArg)&&fl.term==="dyn"&&!closedPcLiteral&&!closedLocalShiftedPc&&!guardedLocalTransfers.has(a))
+      if((auditPath||rootedArmSwitchArg)&&fl.term==="dyn"&&!closedPcLiteral&&!closedLiteralMove&&!closedLocalShiftedPc&&!guardedLocalTransfers.has(a))
         auditExit={site:a,kind:instr===0xe12fff1e?"return":"dynamic",
           family:biosTransfer?"bios-soft-reset":translationAudit?.indirectFamily(false,instr)};
       for(let i=0;i<fl.succ.length;i++){
@@ -2867,6 +2891,7 @@ function buildBlockTop(addr, thumb, queue, auditRoot, rootedSwitchRoot=false,poi
           }
         }
       }
+      previousArmWordLiteral=armWordLiteral?.code===c?armWordLiteral:null;
       exactArmTail=c===original&&original!==null?exactArmTail+1:0;
       prevAddr = a;
       a = (a + 4) >>> 0;

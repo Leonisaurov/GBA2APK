@@ -1549,6 +1549,8 @@ public final class Game {
                 // even if a checkpoint predates the backing-register mask.
                 if(off==0x82)return io[off]&0x0f;
                 if(off==0x83)return io[off]&0x77;
+                // SOUNDBIAS bit 0 is unused, even if an old checkpoint retained it.
+                if(off==0x88)return io[off]&0xfe;
                 if(off==0x201||off==0x203)return io[off]&0x3f;
                 // The unused half adjacent to WAITCNT does not echo writes.
                 // This also hides bytes left by older checkpoints.
@@ -2295,7 +2297,7 @@ public final class Game {
             }
             return;
         }
-        if(off==0x88){put16(io,off,val&0xc3ff);return;}
+        if(off==0x88){put16(io,off,val&0xc3fe);return;}
         if(off>=0x90&&off<0xa0){
             putWaveByte(off-0x90,val);putWaveByte(off-0x8f,val>>>8);return;
         }

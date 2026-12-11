@@ -25,6 +25,7 @@
         "arm-predicated-adr-tail",
         "arm-literal-pc-evidence",
         "detached-arm-rotated-pc-literal",
+        "detached-arm-literal-mov-pc",
         "arm-literal-tagged-thumb",
         "thumb-link-halves",
         "sequential-rom-boundary",
@@ -289,6 +290,7 @@
         "detached-waitcnt-reserved-lanes",
         "detached-postflg-byte",
         "detached-soundcnt-readback",
+        "detached-soundbias-byte-lanes",
         "detached-square-frequency-readback",
         "detached-psg-control-readback",
         "timed-dma",
@@ -520,6 +522,9 @@
     "detached-display-control-masks": {
       "node": "tools/tests/detached-display-control-masks.js"
     },
+    "detached-soundbias-byte-lanes": {
+      "node": "tools/tests/detached-soundbias-byte-lanes.js"
+    },
     "detached-soundcnt-readback": {
       "node": "tools/tests/detached-soundcnt-readback.js"
     },
@@ -600,6 +605,9 @@
     },
     "detached-arm-rotated-pc-literal": {
       "node": "tools/tests/detached-arm-rotated-pc-literal.js"
+    },
+    "detached-arm-literal-mov-pc": {
+      "node": "tools/tests/detached-arm-literal-mov-pc.js"
     },
     "arm-predicated-adr-tail": {
       "bash": "java/check-arm-predicated-adr-tail.sh",
