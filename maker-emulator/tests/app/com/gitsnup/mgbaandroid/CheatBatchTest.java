@@ -39,6 +39,20 @@ public final class CheatBatchTest {
         ok(variants.set(a,true)&&variants.set(b,true)&&variants.set(repeated,true)&&variants.size()==2);
         ok(CheatBatch.matches(a,"fuente alfa",0)&&!CheatBatch.matches(b,"fuente alfa",0));
         ok(variants.selected().get(1)==b);
+        List<CheatCatalog.Entry> original=Arrays.asList(a,b),
+            equalReload=Arrays.asList(new CheatCatalog.Entry(a.name,a.format,a.codes,a.source),
+                                      new CheatCatalog.Entry(b.name,b.format,b.codes,b.source));
+        ok(CheatBatch.sameCatalogContent("Libretro · ES","admitidos 2",null,1,original,
+            "Libretro · ES","admitidos 2",null,1,equalReload));
+        for(List<CheatCatalog.Entry> changed:Arrays.asList(Arrays.asList(b,a),Arrays.asList(a,repeated),
+                Collections.singletonList(a),Arrays.asList(e(a.name,a.format,a.codes),b)))
+            ok(!CheatBatch.sameCatalogContent("Libretro · ES","admitidos 2",null,1,original,
+                "Libretro · ES","admitidos 2",null,1,changed));
+        ok(!CheatBatch.sameCatalogContent("Libretro · ES","admitidos 2",null,1,original,
+            "Libretro · EN","admitidos 2",null,1,equalReload));
+        ok(!CheatBatch.sameCatalogContent("Libretro · ES","admitidos 2",null,1,original,
+            "Libretro · ES","admitidos 2",null,2,equalReload));
+        System.out.println("PASS refresh compares actual rows in order, provider/edition and diagnostics, not the revision");
         System.out.println("PASS filtro de trucos, selección persistente, deduplicación, ranuras, rechazo y parada durante Link");
     }
 }

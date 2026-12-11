@@ -47,11 +47,16 @@ final class CheatProviders {
             });
     }
     static final Provider LIBRETRO=libretro(LibretroCheatCatalog::get);
-    static Result cachedLibretro(File directory,CheatIndex.Cart cart)throws IOException{
-        return cachedResult(new LibretroCatalogCache(directory,LibretroCheatCatalog::getConditional).read(cart));
+    enum CacheAccess { OFFLINE, CONSENTED_REFRESH }
+    static Result libretroCatalog(File directory,CheatIndex.Cart cart,CacheAccess access)throws IOException{
+        return libretroCatalog(new LibretroCatalogCache(directory,LibretroCheatCatalog::getConditional),cart,access);
     }
-    static Result refreshLibretro(File directory,CheatIndex.Cart cart)throws IOException{
-        return cachedResult(new LibretroCatalogCache(directory,LibretroCheatCatalog::getConditional).refresh(cart));
+    static Result libretroCatalog(LibretroCatalogCache cache,CheatIndex.Cart cart,CacheAccess access)throws IOException{
+        switch(access){
+            case OFFLINE:return cachedResult(cache.read(cart));
+            case CONSENTED_REFRESH:return cachedResult(cache.refresh(cart));
+            default:throw new AssertionError(access);
+        }
     }
     static Result cachedResult(LibretroCatalogCache.Snapshot snapshot){
         if(snapshot==null)return null;

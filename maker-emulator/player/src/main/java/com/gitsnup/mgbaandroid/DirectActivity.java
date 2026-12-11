@@ -650,7 +650,7 @@ public final class DirectActivity extends Activity implements InputManager.Input
         final CheatProviders.Provider provider;
         final CheatIndex.Cart cart;
         final boolean sourced;
-        String title,reasons,catalogEmpty;
+        String title,reasons,catalogEmpty,catalogStamp="";
         int unsupportedFormat;
         boolean cached,refreshing,refreshFailed;
         long checkedAtMillis;
@@ -658,19 +658,16 @@ public final class DirectActivity extends Activity implements InputManager.Input
         Runnable onRefresh;
         void changed(){if(onRefresh!=null)onRefresh.run();}
         static boolean sameRows(CheatResults a,CheatResults b){
-            if(!java.util.Objects.equals(a.title,b.title)||!java.util.Objects.equals(a.reasons,b.reasons)
-                    ||!java.util.Objects.equals(a.catalogEmpty,b.catalogEmpty)||a.unsupportedFormat!=b.unsupportedFormat
-                    ||a.draft.entries.size()!=b.draft.entries.size())return false;
-            for(int i=0;i<a.draft.entries.size();i++){
-                CheatCatalog.Entry x=a.draft.entries.get(i),y=b.draft.entries.get(i);
-                if(!CheatBatch.key(x).equals(CheatBatch.key(y))||!x.name.equals(y.name)||!x.source.equals(y.source))
-                    return false;
-            }
-            return true;
+            return CheatBatch.sameCatalogContent(a.title,a.reasons,a.catalogEmpty,a.unsupportedFormat,a.draft.entries,
+                b.title,b.reasons,b.catalogEmpty,b.unsupportedFormat,b.draft.entries);
+        }
+        void confirmedUnchanged(CheatResults next){
+            checkedAtMillis=next.checkedAtMillis;catalogStamp=next.catalogStamp;
+            cached=false;pending=null;
         }
         int adopt(CheatResults next){
             int withdrawn=draft.replace(next.draft.entries);
-            title=next.title;reasons=next.reasons;checkedAtMillis=next.checkedAtMillis;
+            title=next.title;reasons=next.reasons;catalogStamp=next.catalogStamp;checkedAtMillis=next.checkedAtMillis;
             cached=next.cached;catalogEmpty=next.catalogEmpty;unsupportedFormat=next.unsupportedFormat;
             pending=null;refreshFailed=false;
             return withdrawn;
@@ -696,39 +693,34 @@ public final class DirectActivity extends Activity implements InputManager.Input
         if(cart==null){cheatMessage("Todavía no pude identificar esta ROM");return;}
         CheatResults saved=cheatDrafts.get(provider.id);
         if(saved!=null&&saved.cart==cart){showCheatChoices(saved);return;}
-        consentCheatLookup(provider,cart,false,null);
+        if(provider==CheatProviders.LIBRETRO)
+            fetchOnlineCheats(provider,cart,CheatProviders.CacheAccess.OFFLINE,null);
+        else consentCheatLookup(provider,cart,false,null);
     }
     private void consentCheatLookup(CheatProviders.Provider provider,CheatIndex.Cart cart,
             boolean refresh,CheatResults previous){
-        Runnable back=previous==null?this::chooseCheatProvider:()->showCheatChoices(previous);
+        Runnable back=previous==null?this::chooseCheatProvider:()->{};
         new AlertDialog.Builder(this).setTitle(refresh?"¿Actualizar desde "+provider.label+"?":
                 "¿Buscar trucos en "+provider.label+"?")
             .setMessage(provider.consent)
-            .setPositiveButton(refresh?"Actualizar":"Buscar",(d,w)->fetchOnlineCheats(provider,cart,refresh,previous,false))
+            .setPositiveButton(refresh?"Actualizar":"Buscar",(d,w)->fetchOnlineCheats(provider,cart,CheatProviders.CacheAccess.CONSENTED_REFRESH,previous))
             .setNegativeButton("Cancelar",(d,w)->back.run()).setOnCancelListener(d->back.run()).show();
     }
     private void fetchOnlineCheats(CheatProviders.Provider provider,CheatIndex.Cart cart,
-            boolean refresh,CheatResults previous,boolean background){
+            CheatProviders.CacheAccess access,CheatResults previous){
+        final boolean offline=access==CheatProviders.CacheAccess.OFFLINE;
         if(cheatCatalogBusy||linkControlsLocked()||cheatBatchBusy||cart!=cheatCart)return;
         cheatCatalogBusy=true;
         if(previous!=null){previous.refreshing=true;previous.refreshFailed=false;previous.changed();}
-        if(!background)cheatMessage((refresh?"Actualizando ":"Buscando en ")+provider.label+"…");
+        if(!offline&&previous==null)cheatMessage("Buscando en "+provider.label+"…");
         final File cache=new File(getFilesDir(),"libretro-catalog-v1");
         new Thread(()->{
             CheatProviders.Result answer=null;
-            boolean fromDisk=false;
             try{
-                if(provider==CheatProviders.LIBRETRO){
-                    if(!refresh){
-                        try{answer=CheatProviders.cachedLibretro(cache,cart);}
-                        catch(IOException|SecurityException ignored){}
-                        fromDisk=answer!=null;
-                    }
-                    if(answer==null)answer=CheatProviders.refreshLibretro(cache,cart);
-                }else answer=provider.find(cart);
+                if(provider==CheatProviders.LIBRETRO)answer=CheatProviders.libretroCatalog(cache,cart,access);
+                else if(!offline)answer=provider.find(cart);
             }catch(IOException|SecurityException ignored){}
             final CheatProviders.Result result=answer;
-            final boolean cached=fromDisk;
             if(!queue.post(()->{
                 final java.util.ArrayList<CheatCatalog.Entry> admitted=new java.util.ArrayList<>();
                 final java.util.EnumMap<CheatDiagnostics.Reason,Integer> refusals=
@@ -749,43 +741,30 @@ public final class DirectActivity extends Activity implements InputManager.Input
                         return;
                     }
                     if(result==null){
+                        if(offline){consentCheatLookup(provider,cart,false,null);return;}
                         if(previous!=null){previous.refreshFailed=true;previous.changed();}
-                        if(!background){
-                            cheatMessage(previous==null?"No pude consultar "+provider.label:
-                                "No pude actualizar. Conservé la copia anterior y tu selección.");
-                            if(previous!=null)showCheatChoices(previous);else chooseCheatProvider();
-                        }
+                        else{cheatMessage("No pude consultar "+provider.label);chooseCheatProvider();}
                         return;
                     }
                     String empty=CheatDiagnostics.catalogEmpty(provider.label,result.edition,result.artifact,
                         result.report,admitted.size());
-                    String reasons=(result.artifact==null?empty:
-                        CheatDiagnostics.explanation(result.report,admitted.size(),refusals))
-                        +"\n\nFuente: "+provider.owner
-                        +(result.revision==null?"":" · "+result.revision.substring(0,Math.min(12,result.revision.length())));
+                    String reasons=result.artifact==null?empty:CheatDiagnostics.explanation(result.report,admitted.size(),refusals);
                     final CheatResults fresh=new CheatResults(admitted,result.heading(),false,reasons,provider,cart);
-                    fresh.checkedAtMillis=result.checkedAtMillis;fresh.cached=cached;fresh.catalogEmpty=empty;
+                    fresh.catalogStamp="\n\nFuente: "+provider.owner
+                        +(result.revision==null?"":" · "+result.revision.substring(0,Math.min(12,result.revision.length())));
+                    fresh.checkedAtMillis=result.checkedAtMillis;fresh.cached=offline;fresh.catalogEmpty=empty;
                     fresh.unsupportedFormat=result.report.badSyntax+
                         refusals.getOrDefault(CheatDiagnostics.Reason.NATIVE_SYNTAX,0);
-                    if(background&&previous!=null){
+                    if(previous!=null){
                         // Keep the open draft untouched until the user explicitly
                         // switches to a different validated result.
                         if(CheatResults.sameRows(previous,fresh)){
-                            previous.checkedAtMillis=fresh.checkedAtMillis;previous.cached=false;previous.pending=null;
+                            previous.confirmedUnchanged(fresh);
                         }else previous.pending=fresh;
                         previous.changed();return;
                     }
-                    final CheatResults current=previous==null?fresh:previous;
-                    if(previous!=null){
-                        int withdrawn=current.adopt(fresh);
-                        if(withdrawn>0)cheatMessage(withdrawn+" códigos elegidos ya no están en los resultados actualizados.");
-                    }
-                    cheatDrafts.put(provider.id,current);
-                    showCheatChoices(current);
-                    // Buscar already received consent. Disk results are shown
-                    // first; the separate network operation never swaps them underneath the user.
-                    if(cached&&provider==CheatProviders.LIBRETRO)
-                        fetchOnlineCheats(provider,cart,true,current,true);
+                    cheatDrafts.put(provider.id,fresh);
+                    showCheatChoices(fresh);
                 });
             }))runOnUiThread(()->{
                 cheatCatalogBusy=false;
@@ -974,7 +953,7 @@ public final class DirectActivity extends Activity implements InputManager.Input
         if(result.reasons!=null||result.sourced){
             Button info=sheet.button("ⓘ",()->{
                 if(result.reasons==null){showCheatAttribution();return;}
-                new AlertDialog.Builder(this).setTitle("Compatibilidad de códigos").setMessage(result.reasons)
+                new AlertDialog.Builder(this).setTitle("Compatibilidad de códigos").setMessage(result.reasons+result.catalogStamp)
                     .setNegativeButton(result.sourced?"Fuente":null,(d,w)->showCheatAttribution())
                     .setPositiveButton("Cerrar",null).show();
             });
@@ -982,8 +961,8 @@ public final class DirectActivity extends Activity implements InputManager.Input
             sheet.headerAction(info);
         }
         final Button checkForUpdates=sheet.button("Actualizar",()->{
-            sheet.dialog.dismiss();
             if(result.pending!=null){
+                sheet.dialog.dismiss();
                 int withdrawn=result.adopt(result.pending);
                 if(withdrawn>0)cheatMessage(withdrawn+" códigos elegidos ya no están en los resultados actualizados.");
                 showCheatChoices(result);

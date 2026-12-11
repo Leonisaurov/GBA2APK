@@ -24,7 +24,14 @@ final class CoverComparison<T> {
     }
 
     private final EnumMap<CoverProvider,Batch<T>> bySource=new EnumMap<>(CoverProvider.class);
-    void begin(CoverProvider source,String query){
+    void beginSearch(Map<CoverProvider,String> selected){
+        // A filter submission is the whole current search, not an addition.
+        // Inactive provider cards must disappear before any new callback.
+        bySource.keySet().retainAll(selected.keySet());
+        for(Map.Entry<CoverProvider,String> request:selected.entrySet())
+            begin(request.getKey(),request.getValue());
+    }
+    private void begin(CoverProvider source,String query){
         Batch<T> previous=bySource.get(source);
         // A stale thumbnail from another title, region or theme must not
         // remain selectable while the new request is running.

@@ -27,9 +27,14 @@ public final class CoverComparisonTest {
         check(gallery.groups().get(0)==retail&&retail.note.contains("anteriores")&&retail.previews[0]!=null,
             "source failure leaves its existing cards available");
         check(retail.state==CoverComparison.State.FAILED&&commons.note==null,"failure does not touch other provider");
-        gallery.begin(LIBRETRO,"Pokémon Esmeralda · España");
+        Map<CoverProvider,String> selected=new EnumMap<>(CoverProvider.class);
+        selected.put(LIBRETRO,"Pokémon Esmeralda · España");
+        selected.put(WIKIMEDIA,"Pokémon Emerald");
+        selected.put(OPENVERSE,"green gemstone");
+        gallery.beginSearch(selected);
         check(gallery.groups().contains(retail)&&retail.previews[0]!=null,"same query keeps visible preview while retrying");
-        gallery.begin(LIBRETRO,"Esmeralda · Europa");
+        selected.put(LIBRETRO,"Esmeralda · Europa");
+        gallery.beginSearch(selected);
         check(gallery.groups().equals(Arrays.asList(commons,themed)),"hide old edition while fetching new query");
         gallery.failure(LIBRETRO,"Esmeralda · Europa","HTTP 429");
         CoverComparison.Batch<String> failed=gallery.groups().get(0);
@@ -45,6 +50,21 @@ public final class CoverComparisonTest {
         check(refreshed.previews[0]==null,"bounded image memory");
         CoverComparison.Batch<String> longBatch=gallery.record(LIBRETRO,"test",Collections.nCopies(22,"x"),null);
         check(longBatch.items.size()==CoverSearchPlan.MAX_RESULTS,"bounded per-provider result limit");
-        System.out.println("PASS separate consent, source/edition preservation, no prior-thumbnail reload, refresh/failure and memory bounds");
+        selected.put(LIBRETRO,"test");
+        selected.remove(OPENVERSE);
+        gallery.beginSearch(selected);
+        check(gallery.groups().equals(Arrays.asList(longBatch,commons))
+            &&commons.previews[0]!=null,"only opted-in providers stay together while exact-query results are retained");
+        selected.remove(WIKIMEDIA);
+        selected.put(LIBRETRO,"Otro juego · Japón");
+        gallery.beginSearch(selected);
+        check(gallery.groups().isEmpty(),"new search hides both deselected providers and old selected results");
+        gallery.failure(LIBRETRO,"Otro juego · Japón","HTTP 429");
+        check(gallery.groups().size()==1&&gallery.groups().get(0).items.isEmpty(),
+            "failure cannot expose a deselected source");
+        selected.put(WIKIMEDIA,"Pokémon Emerald");
+        gallery.beginSearch(selected);
+        check(gallery.groups().size()==1,"re-selecting a provider requires a new response");
+        System.out.println("PASS opt-in gallery selection, same-query retention, no stale source/region, failure and memory bounds");
     }
 }

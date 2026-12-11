@@ -33,16 +33,46 @@ public final class AdditionalCoverCatalogTest {
         check(find(index,"Synthetic World (USA, Europe) (En,Fr,De,Es,It,Nl)",null,3,"").size()==2,
             "a full upstream edition label still matches its region");
         List<RetailCoverCatalog.Entry> track=find(index,"Synthetic Track (Europe) (Rev 1)",null,3,"");
+        List<RetailCoverCatalog.Entry> revisions=find(index,"Synthetic Track (Europe)",null,3,"");
+        check(revisions.size()==2&&!revisions.get(0).title.endsWith("(Rev 1)")&&revisions.get(1).title.endsWith("(Rev 1)"),
+            "unqualified searches show base and distinct revision, base first");
+        check(revisions.get(0).editionLabel.equals("Base")&&revisions.get(1).editionLabel.equals("Rev. 1"),
+            "compact revision labels remain distinguishable when the title wraps");
+        List<String> duplicated=new ArrayList<>(index);
+        duplicated.add("Named_Boxarts/Synthetic Track (Europe) (Es,Pt,Fr,De,Nl,It) (Rev 1).png");
+        check(find(duplicated,"Synthetic Track",null,3,"").size()==2,"same revision/path still deduplicates");
+        check(find(duplicated,"Synthetic Track",null,1,"").isEmpty(),"another revision cannot escape the Spain filter");
         check(track.size()==1&&track.get(0).title.endsWith("(Rev 1)"),"language suffix doesn't alter revision enforcement");
         check(find(index,"Synthetic Track (Europe) (Rev 2)",null,3,"").isEmpty(),"unknown revision not substituted");
         List<RetailCoverCatalog.Entry> art=find(index,"Synthetic Art",null,3,"");
         check(art.size()==3&&art.get(0).title.endsWith("(USA, Europe)")
             &&art.stream().anyMatch(e->e.title.endsWith("(Alt 2)")), "standard plus distinct alternate artworks survive region and dedupe");
+        check(art.stream().anyMatch(e->e.editionLabel.equals("Base · Alternativa 2")),
+            "numbered alternate is explicit without title suffix");
         check(find(index,"Synthetic Art (Alternate)",null,3,"").size()==1,
             "explicit alternate matches only same variant, not alternate 2 or standard");
         check(find(index,"Synthetic Art",null,1,"").size()==1,"alternate artwork cannot cross a regional filter");
         check(art.stream().noneMatch(e->e.title.contains("Virtual Console")||e.title.contains("Prototype")||e.title.contains("Alt Text")),
             "art qualifier cannot bypass edition vetoes or normalize unknown suffixes");
+    }
+
+    private static void explicitRegionLabels(){
+        List<String> paths=Arrays.asList(
+            "Named_Boxarts/Test Game (Korea).png",
+            "Named_Boxarts/Test Game (China).png",
+            "Named_Boxarts/Test Game (World).png",
+            "Named_Boxarts/Test Game (USA, Europe) (En,Fr,Es).png",
+            "Named_Boxarts/Test Game (En,Es).png");
+        List<RetailCoverCatalog.Entry> all=find(paths,"Test Game",null,0,"");
+        check(all.size()==5,"other geographies cannot dedupe into one regionless variant");
+        Set<String> labels=new HashSet<>();
+        for(RetailCoverCatalog.Entry entry:all)labels.add(entry.regionLabel);
+        check(labels.equals(new HashSet<>(Arrays.asList("Korea","China","Mundial","Europa, EE. UU.","Sin región indicada"))),
+            "region label comes from actual index entry, not language or searched region");
+        check(find(paths,"Test Game",null,1,"").isEmpty(),"Es language doesn't imply Spain");
+        List<RetailCoverCatalog.Entry> europe=find(paths,"Test Game",null,3,"");
+        check(europe.size()==1&&europe.get(0).regionLabel.equals("Europa, EE. UU."),
+            "actual multi-region label remains visible under narrow filter");
     }
 
     public static void main(String[] args) throws Exception {
@@ -87,6 +117,7 @@ public final class AdditionalCoverCatalogTest {
         check(!RetailCoverCatalog.validPath("Named_Logos/logo.png")&&!RetailCoverCatalog.validPath("Named_Boxarts/a/b.png"),
             "only three known artwork directories with one file segment");
         languageAndArtworkCases();
+        explicitRegionLabels();
         if(live){
             check(find(index,"Batman Begins",null,3,"").stream().anyMatch(e->e.url.contains("/Named_Boxarts/")),
                 "live Batman boxart with six languages and Europe");

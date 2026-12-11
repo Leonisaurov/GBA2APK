@@ -26,10 +26,10 @@ final class RetailCoverCatalog {
     private static final Pattern TAIL=Pattern.compile("\\s*\\(([^()]*)\\)$");
 
     static final class Entry {
-        final String title,url,page;
-        Entry(String title,String path){
+        final String title,url,page,editionLabel,regionLabel;
+        Entry(String title,String path,String editionLabel,String regionLabel){
             String encoded=encode(path);
-            this.title=title;url=MEDIA+encoded;page=SOURCE+encoded;
+            this.title=title;url=MEDIA+encoded;page=SOURCE+encoded;this.editionLabel=editionLabel;this.regionLabel=regionLabel;
         }
         String credit(){return RETAIL_ATTRIBUTION+"\n"+title+"\n"
             +"Arte de sus titulares; Libretro lo cataloga. No hay una licencia libre verificada para este arte.\n"
@@ -47,7 +47,11 @@ final class RetailCoverCatalog {
         Entry entry(){
             String folder=kind==0?"Named_Boxarts":kind==1?"Named_Titles":"Named_Snaps";
             String label=kind==0?"Carátula":kind==1?"Pantalla de título":"Captura del juego";
-            return new Entry(label+" · "+display,folder+"/"+basename);
+            String revision=version.isEmpty()?"Base":version.matches("rev [0-9]+")
+                ?"Rev. "+version.substring(4):"Edición especial";
+            String alternate=artVariant.isEmpty()?"":artVariant.equals("alternate")
+                ?" · Alternativa":" · Alternativa "+artVariant.substring("alternate ".length());
+            return new Entry(label+" · "+display,folder+"/"+basename,revision+alternate,displayRegions(region));
         }
     }
 
@@ -79,7 +83,7 @@ final class RetailCoverCatalog {
         List<Entry> result=new ArrayList<>();
         Set<String> seen=new HashSet<>();
         for(Card c:candidates){
-            if(!seen.add(c.kind+"\t"+c.region+"\t"+c.artVariant))continue;
+            if(!seen.add(c.kind+"\t"+c.region+"\t"+c.version+"\t"+c.artVariant))continue;
             result.add(c.entry());
             if(result.size()==CoverSearchPlan.MAX_RESULTS)break;
         }
@@ -95,6 +99,19 @@ final class RetailCoverCatalog {
         if(wanted.isEmpty())return false;
         for(String a:wanted.split(","))for(String b:labels.split(","))if(a.equals(b))return true;
         return false;
+    }
+    private static String displayRegions(String regions){
+        if(regions.isEmpty())return "Sin región indicada";
+        List<String> labels=new ArrayList<>();
+        for(String region:regions.split(",")){
+            if(region.equals("unknown")){labels.add("Sin región indicada");continue;}
+            if(region.equals("world")){labels.add("Mundial");continue;}
+            if(region.equals("usa")){labels.add("EE. UU.");continue;}
+            int known=Arrays.asList(REGION_KEYS).indexOf(region);
+            if(known>0)labels.add(REGIONS[known]);
+            else labels.add(Character.toUpperCase(region.charAt(0))+region.substring(1));
+        }
+        return String.join(", ",labels);
     }
     static String regionHint(String code){
         if(code==null||!code.matches("[A-Z0-9]{4}"))return "";
@@ -130,7 +147,7 @@ final class RetailCoverCatalog {
             if(geography){
                 for(String group:groups){
                     String token=key(group);
-                    if(REGION_SET.contains(token))regions.add(token);
+                    regions.add(token);
                 }
             }else if(languages){
                 // Languages do not imply a country; keep peeling until the region.
