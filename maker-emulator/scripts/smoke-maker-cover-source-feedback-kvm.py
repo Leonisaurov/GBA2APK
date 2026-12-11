@@ -66,6 +66,12 @@ def native_hashes(apk):
     assert len(set(values.values()))==2
     return values
 
+def foreign_preview_title():
+    # This exact fixture has no revision suffix, so RetailCoverCatalog
+    # labels the edition "Base". Maker prepends it before truncating
+    # the full visible dialog title; the legacy helper predates labels.
+    return ("Base · Carátula · "+base.FOREIGN)[:48]
+
 def verify_export(path,rom,expected):
     with zipfile.ZipFile(path) as apk:
         assert apk.testzip() is None and apk.read("assets/game.gba")==rom
@@ -140,7 +146,7 @@ def run(args,work,rom,cache):
     dev.click(dev.finds(base.tile(base.FOREIGN),scroll=True,label="pick exact regional art"))
     # The provider query and UI redraw are asynchronous. A capture of the
     # gallery immediately after tapping a tile cannot certify its dialog.
-    dev.see(base.preview_title(base.FOREIGN),label="exact regional preview dialog")
+    dev.see(foreign_preview_title(),label="exact regional preview dialog with edition label")
     dev.see("Al usarla confirmas que tienes permiso.",label="artwork preview permission notice")
     def ready(n):
         return (base.cover.consent_button("positive")(n) and dev.exact("Usar portada")(n)
@@ -167,6 +173,8 @@ def self_test(work,rom,cache):
     base.self_test(work,rom,cache)
     # This branch uses the original authored retail fixture, not the separate
     # revision-label branch. Catch an inventory mismatch before AVD boot.
+    assert foreign_preview_title().startswith("Base · Carátula · QA Cover Lab")
+    assert foreign_preview_title()!=base.preview_title(base.FOREIGN)
     assert set(base.ART)=={base.MAIN,base.ALT,base.FOREIGN,base.DEMO}
     folder=cache/"lab-cover-fixtures"
     doc=json.loads((folder/"commons.json").read_text())
