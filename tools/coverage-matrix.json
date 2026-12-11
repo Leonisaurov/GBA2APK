@@ -204,6 +204,7 @@
       "domain": "Tiles, maps, sprites, OAM, palettes, windows, scroll, decompression and glyph streams",
       "gates": [
         "detached-display-control-masks",
+        "detached-vram-mode-alias",
         "detached-bios-bitunpack",
         "static-bios-bitunpack-tail",
         "detached-bios-delta-filters",
@@ -519,6 +520,9 @@
     },
     "detached-timer-control-lanes": {
       "node": "tools/tests/detached-timer-control-lanes.js"
+    },
+    "detached-vram-mode-alias": {
+      "node": "tools/tests/detached-vram-mode-alias.js"
     },
     "detached-display-control-masks": {
       "node": "tools/tests/detached-display-control-masks.js"

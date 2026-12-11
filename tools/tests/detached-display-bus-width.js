@@ -53,19 +53,21 @@ final class DisplayBusWidth {
         store(g,thumb,width,address,0xb2f09c37);
         int[] reference={0x21,0x43,0x65,0x87};
         int lane=canonical(address)&3;
-        boolean byteDenied=region==7||(region==6&&base>=0x06000000+(mode>=3?0x14000:0x10000));
+        boolean hole=region==6&&mode>=3&&(address&0x1c000)==0x18000;
+        boolean byteDenied=region==7||(region==6&&(address&0x1ffff)>=(mode>=3?0x14000:0x10000));
         if(width==1&&!byteDenied){
             reference[lane&~1]=0x37;reference[(lane&~1)+1]=0x37;
-        }else if(width>1){
+        }else if(width>1&&!hole){
             int align=lane&~(width-1);
             for(int i=0;i<width;i++)reference[align+i]=0xb2f09c37>>>(8*i)&255;
         }
         for(int i=0;i<4;i++){
             equal(g.rb(base+i),reference[i],"physical byte lane");
-            equal(g.rb((address&~3)+i),reference[i],"bus mirror byte lane");
+            equal(g.rb((address&~3)+i),hole?0:reference[i],"bus mirror byte lane");
         }
         equal(g.rw(base-4),0xdcbafd98,"previous aligned word");
-        equal(g.rw(base+4),0x1100cafe,"next aligned word");
+        equal(g.rw(base+4),region==6&&mode>=3&&((base+4)&0x1c000)==0x18000?0:0x1100cafe,
+            "next aligned word");
     }
     static void visible(boolean thumb){
         Game g=new Game(new byte[0]);

@@ -1472,6 +1472,9 @@ public final class Game {
 
     private static int raw16(byte[] b,int a){return (b[a]&255)|((b[a+1]&255)<<8);}
     private static void put16(byte[] b,int a,int v){b[a]=(byte)v;b[a+1]=(byte)(v>>>8);}
+    // In bitmap modes the would-be mirror of BG VRAM is not selected.
+    // The upper OBJ mirror and every 128 KiB period remain intact.
+    private boolean bitmapVramHole(int a){return (io[0]&7)>=3&&(a&0x1c000)==0x18000;}
     private static int videoAddr(int a){int off=a&0x1ffff;return off>=0x18000?off-0x8000:off;}
     private static final int NO_CART_OVERLAY=Integer.MIN_VALUE;
     private int transientCartByte(int a){
@@ -1564,7 +1567,8 @@ public final class Game {
                 if(off>=8&&off<=0x53)
                     return io[off]&255&(displayControlMask(off&~1)>>>((off&1)*8));
                 return off<io.length ? io[off]&255 : 0;
-            case 5:return palette[a&1023]&255;case 6:return vram[videoAddr(a)]&255;
+            case 5:return palette[a&1023]&255;
+            case 6:return bitmapVramHole(a)?0:vram[videoAddr(a)]&255;
             case 7:return oam[a&1023]&255;
             case 8:case 9:case 10:case 11:case 12:case 13:
                 int overlay=transientCartByte(a);
@@ -1732,7 +1736,7 @@ public final class Game {
     void wb(int a,int v) {
         int region=(a>>>24)&15;
         if(region==5){writePaletteHalf(a&1022,(v&255)*257);return;}
-        if(region==6){int p=videoAddr(a)&~1;if(p<((io[0]&7)>=3?0x14000:0x10000))put16(vram,p,(v&255)*257);return;}
+        if(region==6){int p=a&0x1fffe;if(p<((io[0]&7)>=3?0x14000:0x10000))put16(vram,p,(v&255)*257);return;}
         if(region==7)return;
         if(region==4) {
             int off=a&0xffffff;
@@ -1778,7 +1782,7 @@ public final class Game {
                 if(offset>=2&&palette[offset]!=(byte)v)preserveLayerPalette();
                 palette[offset]=(byte)v;break;
             }
-            case 6:vram[videoAddr(a)]=(byte)v;break;
+            case 6:if(!bitmapVramHole(a))vram[videoAddr(a)]=(byte)v;break;
             case 7:oam[a&1023]=(byte)v;break;
             case 14:case 15:saveWrite(a,v);break;
         }
