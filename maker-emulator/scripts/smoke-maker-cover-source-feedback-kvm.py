@@ -138,8 +138,24 @@ def run(args,work,rom,cache):
     dev.see("1 portada")
 
     dev.click(dev.finds(base.tile(base.FOREIGN),scroll=True,label="pick exact regional art"))
-    base.preview_pixels(dev,base.ART[base.FOREIGN])
-    dev.tap("Usar portada")
+    # The provider query and UI redraw are asynchronous. A capture of the
+    # gallery immediately after tapping a tile cannot certify its dialog.
+    dev.see(base.preview_title(base.FOREIGN),label="exact regional preview dialog")
+    dev.see("Al usarla confirmas que tienes permiso.",label="artwork preview permission notice")
+    def ready(n):
+        return (base.cover.consent_button("positive")(n) and dev.exact("Usar portada")(n)
+                and n.get("enabled")=="true")
+    dev.finds(ready,label="enabled selection button in regional preview")
+    until=time.monotonic()+15
+    while True:
+        try:
+            base.preview_pixels(dev,base.ART[base.FOREIGN])
+            break
+        except AssertionError as ex:
+            if str(ex)!="selected preview colour not rendered" or time.monotonic()>=until:
+                raise
+            time.sleep(.4)
+    dev.click(dev.finds(ready,label="select the rendered regional preview"))
     dev.tap("Crear APK",scroll=True)
     exported=work/"synthetic-multisource.apk"
     dev.exported(exported)
