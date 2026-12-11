@@ -319,6 +319,17 @@ function classify(rom,bank,details=false){
                 const rm=(instr>>>3)&15,localLiteral=thumbLocalLiteralTarget(p,rm,prev);
                 if(rm===15){
                     edge((p+4)&~3,false);stateChanges.add(bank.dest+p-start);
+                }else if(rm<13&&prev===p-2&&h(prev)===(0x4678|(rm&7)|((rm&8)<<4))){
+                    // MOV Rm,PC reads the producer's architectural Thumb PC.
+                    // BX below uses that even pointer and enters ARM. Keep
+                    // both live operations and refuse a later bypass of MOV.
+                    const live=bank.dest+prev-start+4,target=start+(live&~3)-bank.dest;
+                    if(target<p+2){
+                        findings.add("control Thumb apunta a su propio puente");
+                    }else{
+                        links.set(key,prev);edge(target,false);stateChanges.add(bank.dest+p-start);
+                        guardedCalls.push({offset:p-start,reg:rm,target:live});
+                    }
                 }else if(rm<8&&prev===p-2&&(h(prev)&0xff00)===(0xa000|(rm<<8))){
                     const t=((prev+4)&~3)+4*(h(prev)&255);
                     links.set(key,prev);edge(t,false);stateChanges.add(bank.dest+p-start);

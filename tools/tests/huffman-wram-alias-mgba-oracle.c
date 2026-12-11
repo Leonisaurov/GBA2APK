@@ -24,13 +24,20 @@ int main(int argc,char **argv) {
     const int offsets[]={-64,8,12,16,28,96};
     const uint32_t start[]={0x02007400,0x03002400};
     for(unsigned thumb=0;thumb<2;thumb++)for(unsigned bank=0;bank<2;bank++)
-    for(unsigned bits=4;bits<=8;bits+=4)for(unsigned i=0;i<6;i++){
+    for(unsigned bits=4;bits<=8;bits+=4)for(unsigned depth=1;depth<=3;depth+=2)for(unsigned i=0;i<6;i++){
+        if(depth==3&&offsets[i]==8)continue;
         c->reset(c);uint32_t src=start[bank],dst=src+offsets[i],pc=thumb?0x08000200:0x080000c0;
         uint32_t cpsr=0xdf|(thumb?32:0);
         for(int j=-68;j<148;j+=4)c->busWrite32(c,src+j,0xb2acf63a^(uint32_t)(j*31));
         c->busWrite32(c,src,(48<<8)|0x20|bits);
-        c->busWrite32(c,src+4,bits==4?0x0906c001:0xe137c001);
-        for(unsigned j=0;j<16;j++)c->busWrite32(c,src+8+j*4,0xd3429a80^(0x10204081*j));
+        uint32_t stream=src+8;
+        if(depth==1)c->busWrite32(c,src+4,bits==4?0x0906c001:0xe137c001);
+        else{
+            c->busWrite32(c,src+4,bits==4?0x80068003:0x80378003);
+            c->busWrite32(c,src+8,bits==4?0x0b03c009:0xabe3c0e1);
+            stream=src+12;
+        }
+        for(unsigned j=0;j<16;j++)c->busWrite32(c,stream+j*4,0xd3429a80^(0x10204081*j));
         if(!c->writeRegister(c,"cpsr",&cpsr)||!c->writeRegister(c,"pc",&pc)||
            !c->writeRegister(c,"r0",&src)||!c->writeRegister(c,"r1",&dst))return 5;
         c->step(c);

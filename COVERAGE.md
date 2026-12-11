@@ -110,10 +110,14 @@ ya cargada. La escritura permanece provisional hasta validar todo el
 recurso. No se admite sobrescribir el árbol ni se extiende la regla a
 alias VRAM. La matriz `tools/tests/detached-bios-huffman-wram-alias.js`
 recorre ARM/Thumb, símbolos de cuatro u ocho bits y seis distancias en
-cada banco. Al pasar el ejecutable de
+cada banco. Incluye un árbol de tres niveles con códigos de longitudes
+distintas, nodos impares y escrituras tanto antes como después del flujo.
+Al pasar el ejecutable de
 `tools/tests/huffman-wram-alias-mgba-oracle.c` (mGBA nativo 0.10.5),
-coteja salidas, guardas y registros en 48 casos; el modelo anterior
-discrepaba en 20. No acredita temporización de hardware.
+coteja salidas, guardas y registros en 88 casos (40 con el árbol de tres
+niveles). El modelo anterior discrepaba en 20 de los 48 casos de un solo
+nivel y en 20 de los 40 casos de tres niveles. No acredita temporización de
+hardware.
 
 
 La fábrica coteja la lista cerrada de salidas Java con los archivos

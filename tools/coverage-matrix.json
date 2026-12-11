@@ -29,6 +29,7 @@
         "detached-thumb-add-pc-immediate",
         "detached-copied-thumb-shifted-add-pc",
         "detached-copied-thumb-high-literal",
+        "detached-copied-thumb-pc-alias",
         "detached-copied-arm-adr-load-pc",
         "detached-copied-arm-shifted-pc",
         "detached-thumb-rom-word-field",
@@ -655,6 +656,9 @@
     },
     "detached-copied-arm-shifted-pc": {
       "node": "tools/tests/detached-copied-arm-shifted-pc.js"
+    },
+    "detached-copied-thumb-pc-alias": {
+      "node": "tools/tests/detached-copied-thumb-pc-alias.js"
     },
     "arm-predicated-adr-tail": {
       "bash": "java/check-arm-predicated-adr-tail.sh",
