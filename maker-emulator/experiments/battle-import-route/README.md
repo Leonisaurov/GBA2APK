@@ -76,3 +76,23 @@ AVD is available. The verifier APK deliberately has no emulator/JNI or
 browser/transport feature; a passing job would not establish native 2v2,
 Link, Android support of the real candidate or actual gameplay. No CI
 workflow was launched or published.
+
+### Optional hosted disposable run
+
+The existing manual workflow **Maker public co-op import (manual, offline
+authored fixtures)** keeps its default-branch input contract, with no inputs.
+On the exact `lab-maker-032-battle-import` branch the manual run selects only
+`battle-capability-ui`. The existing GCPR job stays on its two previous
+candidate branches. The new job provisions official SDK build tools and a
+stock AOSP image, generates its own fixtures locally, then tests on one clean
+AVD. No uploaded artifact, cache or signing material, real-input URL, or
+development machine connection is accepted. After separate authorization to
+push and dispatch that exact branch, choose it in the GitHub workflow menu
+or run:
+
+```bash
+gh workflow run maker-coop-public-sdk-lab.yml \
+  --repo Leonisaurov/GBA2APK --ref lab-maker-032-battle-import
+```
+
+Do not choose main for this new check. Hosted AVD execution is pending.
