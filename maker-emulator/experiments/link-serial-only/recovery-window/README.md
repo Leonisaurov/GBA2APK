@@ -150,3 +150,26 @@ is spent. This test injects the callback on the owner thread, once for each
 role. It is not a general race-proof handoff or a protocol change: the test
 owns both threads, fixes the injection point, and exchanges votes only over
 the existing test sidecar.
+
+`RecoveryProcessHoldout` drives the same synthetic carts through two actual
+JVM processes, each with its own Direct core, owner, recovery lease and
+monotonic clock. A private temporary directory is used to introduce the
+loopback listeners, not for sharing state, progress or recovery decisions.
+Each phase's votes cross the authenticated TLS test sidecar. The clean
+control reaches four old plus four new IRQs without a reboot. An
+independently delayed host runs past its local recovery window while the
+guest still approves its copy; neither binds the new cable. A second
+case cancels the guest's lease after fresh transport authentication:
+the host still approves locally but neither binds. Both refusal cases
+leave each separate core at four IRQs and preserve its own SRAM; the
+disposed lease cannot be reused. No production code, transport framing,
+Android or physical radio behavior is tested. The fixed timing and
+explicit final vote are not a proof of distributed consensus or recovery
+under arbitrary partitions.
+
+The runner generates a new password and certificate for each invocation.
+The key tool receives only the path of a file in the private scratch
+directory, and JVM workers likewise receive only the key path. The harness
+checks its own worker commands and output for accidental disclosure before
+printing results, and cleans the scratch directory on completion or a
+handled interrupt. This is a disposable fixture, never a product signer.

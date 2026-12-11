@@ -9,6 +9,7 @@ import java.nio.file.Paths;
 import java.security.KeyStore;
 import java.security.SecureRandom;
 import java.security.cert.X509Certificate;
+import java.util.Arrays;
 import java.util.concurrent.*;
 import java.util.concurrent.atomic.AtomicInteger;
 import javax.net.ssl.KeyManagerFactory;
@@ -52,7 +53,7 @@ public final class RecoveryNativeHoldout {
         final CyclicBarrier newBound=new CyclicBarrier(2),newDone=new CyclicBarrier(2);
         volatile Pair fresh;
     }
-    private static int stat(long core,int which){return read(core,BASE+4*which,4);}
+    static int stat(long core,int which){return read(core,BASE+4*which,4);}
     private static void player(String rom,int side,Pair old,Cut c)throws Exception{
         DirectLinkOwner owner=new DirectLinkOwner();
         long core=open(rom);
@@ -221,7 +222,7 @@ public final class RecoveryNativeHoldout {
         System.out.println("PASS both native IRQs survive cut; fresh TLS witnesses do not replace lost idle seal or clear pending work");
     }
     /** Records the exact four completed words in each direction, without replacing the owner. */
-    private static final class Transcript implements DirectLinkOwner.Channel {
+    static final class Transcript implements DirectLinkOwner.Channel {
         final DirectLanChannel wire;
         final DirectLinkOwner.Packet[] offer=new DirectLinkOwner.Packet[4],answer=new DirectLinkOwner.Packet[4];
         int offers,answers;
@@ -275,7 +276,7 @@ public final class RecoveryNativeHoldout {
         volatile ControlPair freshControl;
     }
     /* Test sidecar only: never feed witness bytes to DirectLanWire or to released framing. */
-    private static long witness(DirectLanTls.AuthorizedStream stream,int role,int phase,long epoch,long nonce,
+    static long witness(DirectLanTls.AuthorizedStream stream,int role,int phase,long epoch,long nonce,
                                 long transcriptEpoch,long boundary)throws Exception{
         DataOutputStream out=new DataOutputStream(stream.output());
         out.writeInt(0x5345414c);out.writeInt(phase);out.writeInt(role);
@@ -409,14 +410,36 @@ public final class RecoveryNativeHoldout {
             "PASS late solo frame from role "+localProgressRole+" after fresh agreement blocks both binds, preserves observed native state":
             "PASS sealed four old native IRQs and transcript before cut; same cores receive four new IRQs exactly once");
     }
+    static final class FixtureIdentity {
+        final KeyManagerFactory managers;
+        final X509Certificate certificate;
+        FixtureIdentity(KeyManagerFactory managers,X509Certificate certificate){
+            this.managers=managers;this.certificate=certificate;
+        }
+    }
+    /** Only reads the one-run fixture; no passphrase literal, argument, or environment variable. */
+    static FixtureIdentity loadFixtureIdentity(String key)throws Exception{
+        byte[] encoded=Files.readAllBytes(Paths.get(key+".pass"));
+        char[] pass=new char[encoded.length];
+        try{
+            check(encoded.length==64,"invalid ephemeral identity source");
+            for(int i=0;i<encoded.length;i++){
+                int byteValue=encoded[i]&255;
+                check((byteValue>='0'&&byteValue<='9')||(byteValue>='a'&&byteValue<='f'),"invalid ephemeral identity source");
+                pass[i]=(char)byteValue;
+            }
+            KeyStore store=KeyStore.getInstance("PKCS12");
+            try(InputStream in=Files.newInputStream(Paths.get(key))){store.load(in,pass);}
+            KeyManagerFactory km=KeyManagerFactory.getInstance(KeyManagerFactory.getDefaultAlgorithm());
+            km.init(store,pass);
+            return new FixtureIdentity(km,(X509Certificate)store.getCertificate("test"));
+        }finally{Arrays.fill(pass,'\0');Arrays.fill(encoded,(byte)0);}
+    }
     public static void main(String[] args)throws Exception{
         System.load(args[0]);
-        KeyStore store=KeyStore.getInstance("PKCS12");
-        char[] pass="lab-only-password".toCharArray();
-        try(InputStream in=Files.newInputStream(Paths.get(args[1]))){store.load(in,pass);}
-        KeyManagerFactory km=KeyManagerFactory.getInstance(KeyManagerFactory.getDefaultAlgorithm());
-        km.init(store,pass);
-        X509Certificate certificate=(X509Certificate)store.getCertificate("test");
+        FixtureIdentity identity=loadFixtureIdentity(args[1]);
+        KeyManagerFactory km=identity.managers;
+        X509Certificate certificate=identity.certificate;
         ExecutorService jobs=Executors.newFixedThreadPool(4);
         jointCutoff(args,km,certificate,jobs);
         sealedRecovery(args,km,certificate,jobs,true,-1);
