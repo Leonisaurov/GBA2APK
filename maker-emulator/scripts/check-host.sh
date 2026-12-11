@@ -41,6 +41,6 @@ bash player/native/tests/check-coop-chat-framing.sh
 bash tests/chat-owner/check.sh
 python3 scripts/check-public-coop-apk.py
 "$JAVA" -m jdk.compiler/com.sun.tools.javac.Main -source 8 -target 8 -d "$OUT" \
-  "$P"/{DirectCableAttempt,ClassicInvitationRetention}.java \
+  "$P"/{DirectCableAttempt,ClassicInvitationRetention,ClassicPermissionFence}.java \
   tests/app/com/gitsnup/mgbaandroid/ClassicTransportIsolationTest.java
 "$JAVA" -cp "$OUT" com.gitsnup.mgbaandroid.ClassicTransportIsolationTest

@@ -89,7 +89,101 @@ def save_target(tree, window_rows, activity_rows, screen):
     return (buttons[0], 'owned-DocumentsUI-save') if len(buttons) == 1 else (None, 'missing-or-ambiguous-save')
 
 
+def visible_rect(node,screen):
+    match = re.fullmatch(r'\[(\d+),(\d+)\]\[(\d+),(\d+)\]',node.get('bounds',''))
+    if not match:
+        return None
+    x1,y1,x2,y2 = map(int,match.groups())
+    return (x1,y1,x2,y2) if 0<=x1<x2<=screen[0] and 0<=y1<y2<=screen[1] else None
+
+
+def maker_resume(raw):
+    matches = set(re.findall(
+        r"(?m)^\s*topResumedActivity\s*[=:]\s*ActivityRecord\{[^{}\r\n]*?"
+        r"\bu0 ([^\s}]+)",raw))
+    return matches in ({link.MAKER+'/.MakerActivity'},{link.MAKER+'/'+link.MAKER+'.MakerActivity'})
+
+
+def history_probe(tree, windows, activities, title, package, action, screen, *, require_art=False):
+    """Only look/scroll within the current Maker home; never use a dialog or stale tree."""
+    root = tree.find('./node')
+    owners = focused_display_owners(windows)
+    if not maker_resume(activities):
+        return None,None,'Maker-not-exact-top-resumed'
+    if owners and owners != {link.MAKER}:
+        return None,None,'another-or-ambiguous-focused-window'
+    if root is None or root.get('package') != link.MAKER:
+        return None,None,'non-Maker-accessibility-root'
+    nodes = [n for n in root.iter('node') if n.get('package') == link.MAKER]
+    texts = {n.get('text') for n in nodes if visible_rect(n,screen)}
+    # Either panel's exact heading proves this is the single home screen.
+    if not texts.intersection({'GBA2APK Maker','1. Elige un juego','2. Tu APK','Juegos anteriores'}):
+        return None,None,'owned-non-home-window'
+    target = history.history_action(tree,title,package,action,require_art=require_art)
+    if target is not None and visible_rect(target,screen):
+        return target,None,'owned-exact-history-action'
+    state = 'history-action-clipped' if target is not None else 'no-exact-history-row'
+    if title in texts:
+        state = 'history-title-visible-without-exact-identity' if package not in texts else 'history-identity-visible-without-action'
+    elif 'No pude abrir el historial.' in texts:
+        state = 'Maker-reported-history-read-error'
+    elif 'Todavía no hay juegos en el historial.' in texts:
+        state = 'Maker-reported-empty-history'
+    elif 'Cargando juegos…' in texts:
+        state = 'history-still-loading'
+    parents = {child:parent for parent in root.iter() for child in parent}
+    panes = [n for n in nodes if n.get('class')=='android.widget.ScrollView' and
+             n.get('scrollable')=='true' and visible_rect(n,screen)]
+    def outer(p):
+        q = parents.get(p)
+        while q is not None:
+            if q in panes:
+                return False
+            q = parents.get(q)
+        return True
+    panes = [visible_rect(p,screen) for p in panes if outer(p)]
+    return None,panes[0] if len(panes)==1 else None,state
+
+
 class Maker(history.Device):
+    def history(self,title,package,action,*,require_art=False):
+        deadline = time.monotonic()+52
+        counts = {}
+        scrolls = 0
+        previous = None
+        while time.monotonic()<deadline:
+            try:
+                activity = self.run('shell','dumpsys','activity','activities',timeout=8)
+                windows = self.run('shell','dumpsys','window','displays',timeout=8)
+                tree = self.fresh_ui_tree('/data/local/tmp/maker032-history.xml')
+                target,pane,state = history_probe(tree,windows,activity,title,package,action,self.screen,
+                                                 require_art=require_art)
+                counts[state] = counts.get(state,0)+1
+                if target is not None:
+                    bounds = visible_rect(target,self.screen)
+                    if previous==bounds:
+                        print('PASS Android 35 exact Maker history row and visible regeneration action',flush=True)
+                        return target
+                    previous = bounds
+                else:
+                    previous = None
+                    if pane is not None and scrolls < 8:
+                        x1,y1,x2,y2 = pane
+                        # Swipe inside the verified outer scroll container;
+                        # use the left gutter rather than any history tile control.
+                        x = x1+min(20,(x2-x1)//2)
+                        top,bottom = y1+(y2-y1)*3//10,y1+(y2-y1)*8//10
+                        y0,yend = (bottom,top) if scrolls < 5 else (top,bottom)
+                        if bottom-top >= 90:
+                            self.run('shell','input','swipe',str(x),str(y0),str(x),str(yend),'300')
+                            scrolls += 1
+            except (subprocess.SubprocessError,ET.ParseError):
+                previous = None
+                counts['fresh-evidence-unavailable'] = counts.get('fresh-evidence-unavailable',0)+1
+            time.sleep(.3)
+        stages = ', '.join(f'{name}={n}' for name,n in sorted(counts.items()))
+        raise AssertionError(f'No exact Android 35 Maker history action; {stages or "no scans"}; scoped scrolls={scrolls}')
+
     def submit_android28_save(self):
         # The legacy caller name is inherited, but this runs on API35 only.
         # Wait through transient windows and re-read before touching coordinates.
@@ -274,6 +368,9 @@ def run(args):
             print('PASS Maker 0.1.31 generated Player; real quick save and opt-out committed',flush=True)
 
             assert 'Success' in d.run('install','-r','--no-streaming',str(args.new),timeout=90)
+            maker_version = d.run('shell','dumpsys','package',link.MAKER,timeout=10)
+            assert re.search(r'(?m)^\s*versionCode=33\b',maker_version), 'Maker upgrade not confirmed by PackageManager'
+            print('PASS Android installed Maker versionCode 33 in place before history regeneration',flush=True)
             m.open_maker()
             m.click(m.history(labels[0],app,'Regenerar APK'))
             m.exported(regenerated)
@@ -391,6 +488,33 @@ def self_test():
     else:
         raise AssertionError('Extra open must not reach covered toolbar')
     print('PASS reopened Partidas is verified without touching its hidden toolbar')
+    own = link.MAKER
+    foreground = 'topResumedActivity=ActivityRecord{aabb u0 '+own+'/.MakerActivity t12}'
+    focus = 'mCurrentFocus=Window{aabb u0 '+own+'/.MakerActivity}'
+    name = 'Test Game'
+    expected = app
+    def history_tree(*, row=True, wrong=False, clipped=False, modal=False):
+        row_xml = (f'<node package="{own}"><node package="{own}" text="{name}" bounds="[30,410][120,448]" />'
+                   f'<node package="{own}" text="{expected if not wrong else expected+"0"}" bounds="[30,450][155,485]" />'
+                   f'<node package="{own}" class="android.widget.ImageButton" enabled="true" clickable="true"'
+                   f' content-desc="Regenerar APK: {name}" bounds="{("[185,700][235,750]" if clipped else "[185,412][235,460]")}" />'
+                   '</node>') if row else ''
+        heading = 'Permiso' if modal else '2. Tu APK'
+        return ET.fromstring(f'<hierarchy><node package="{own}"><node package="{own}" class="android.widget.ScrollView"'
+            f' scrollable="true" bounds="[0,20][400,690]"><node package="{own}">'
+            f'<node package="{own}" text="{heading}" bounds="[10,90][240,132]" />'
+            f'{row_xml}</node></node></node></hierarchy>')
+    def probe(t, w=focus, a=foreground):
+        return history_probe(t,w,a,name,expected,'Regenerar APK',(400,720))
+    assert probe(history_tree())[0] is not None
+    assert probe(history_tree(),absent)[0] is not None
+    assert probe(history_tree(row=False))[1] == (0,20,400,690)
+    assert probe(history_tree(),foreign)[:2] == (None,None)
+    assert probe(history_tree(),focus,resumed)[:2] == (None,None)
+    assert probe(history_tree(modal=True))[:2] == (None,None)
+    assert probe(history_tree(wrong=True))[0] is None
+    assert probe(history_tree(clipped=True))[0] is None
+    print('PASS Maker history exact identity with owned foreground, scoped scroll and blocked wrong row/window')
     print('PASS API35 Player focus, rotated viewport helpers, foreign-window and exact tutorial gating; no Android execution')
 
 

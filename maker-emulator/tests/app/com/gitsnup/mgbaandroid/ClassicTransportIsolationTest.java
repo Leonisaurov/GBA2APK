@@ -13,7 +13,24 @@ final class ClassicTransportIsolationTest {
         @Override public CharSequence currentLabel(){return latest;}
         @Override public void clear(){if(fail)throw new SecurityException();++clears;}
     }
+    private static void rejectRevokedBluetooth(){
+        DirectCableAttempt cable=new DirectCableAttempt();
+        long wifi=cable.reserve(WIFI);
+        cable.complete(wifi);
+        boolean granted=true; // checked once when the Bluetooth invitation began
+        check(ClassicPermissionFence.canApprove(true,granted,true,false));
+        granted=false; // revocation between dialog display and the host tap
+        check(!ClassicPermissionFence.canApprove(true,granted,true,false));
+        check(ClassicPermissionFence.mustCancelOnResume(true,granted));
+        check(!ClassicPermissionFence.mustCancelOnResume(false,granted));
+        int[] paths={0,0};
+        ClassicPermissionFence.handoff(true,granted,true,false,()->paths[0]++,()->paths[1]++);
+        check(paths[0]==0 && paths[1]==1 && cable.current(wifi) && !cable.starting());
+        ClassicPermissionFence.handoff(true,true,true,false,()->paths[0]++,()->paths[1]++);
+        check(paths[0]==1 && paths[1]==1); // intact stock grant still admits
+    }
     public static void main(String[] args){
+        rejectRevokedBluetooth();
         DirectCableAttempt a=new DirectCableAttempt();
         long bluetooth=a.reserve(BLUETOOTH);
         check(a.starting()&&a.current(bluetooth)&&!a.revoke(WIFI)&&a.current(bluetooth));
@@ -46,6 +63,6 @@ final class ClassicTransportIsolationTest {
         check(!lease.clearOwned(c)&&c.clears==0); // transient write denial
         c.fail=false;
         check(lease.clearOwned(c)&&c.clears==1); // exact lease after retry
-        System.out.println("PASS scoped transport revocation in pending/live epochs and clipboard unavailable/foreign/retry cases");
+        System.out.println("PASS scoped transport revocation in pending/live epochs and Bluetooth permission fences plus clipboard retry");
     }
 }

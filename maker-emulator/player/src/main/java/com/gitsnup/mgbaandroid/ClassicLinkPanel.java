@@ -146,15 +146,17 @@ final class ClassicLinkPanel {
                     channel=ClassicPeerTls.guest(code,transport.getInputStream(),transport.getOutputStream(),transport);
                 }
                 final ClassicAsyncChannel accepted=channel;
-                ui.post(()->{
-                    if(pending!=a||!usable()||a.closed.get()){accepted.close();return;}
+                ui.post(()->ClassicPermissionFence.handoff(usable(),allowed(),pending==a,a.closed.get(),()->{
                     pending=null;
                     clearInvitationCopy();
                     hideDialog();
                     current=accepted;
                     Toast.makeText(activity,"Bluetooth autorizado. Abre Link dentro del juego.",Toast.LENGTH_SHORT).show();
                     peer.paired(host?0:1,accepted);
-                });
+                },()->{
+                    accepted.close();
+                    if(pending==a)cancel();
+                }));
             }catch(Exception rejected){
                 if(channel!=null)channel.close();
                 ui.post(()->{if(pending==a){cancel();if(usable())message("No se autorizó o no se pudo conectar por Bluetooth.");}});
@@ -184,11 +186,14 @@ final class ClassicLinkPanel {
             });
         });
     }
+    private boolean canApprove(Attempt a){
+        return ClassicPermissionFence.canApprove(usable(),allowed(),pending==a,a.closed.get());
+    }
     private boolean approve(Attempt a,BluetoothDevice selected){
         CountDownLatch completed=new CountDownLatch(1);
         AtomicBoolean yes=new AtomicBoolean();
         ui.post(()->{
-            if(pending!=a||!usable()){completed.countDown();return;}
+            if(!canApprove(a)){completed.countDown();return;}
             final String name;
             try{name=label(selected);}
             catch(SecurityException changed){completed.countDown();return;}
@@ -196,7 +201,8 @@ final class ClassicLinkPanel {
             AlertDialog popup=new AlertDialog.Builder(activity).setTitle("Autorizar Link Bluetooth")
                 .setMessage("¿Conectar con "+name+"?")
                 .setNegativeButton("Rechazar",null)
-                .setPositiveButton("Autorizar",(d,w)->yes.set(true)).create();
+                .setPositiveButton("Autorizar",(d,w)->
+                    yes.set(canApprove(a))).create();
             popup.setOnDismissListener(d->completed.countDown());showDialog(popup);
         });
         try{return completed.await(20,TimeUnit.SECONDS)&&yes.get()&&!a.closed.get();}
@@ -226,6 +232,9 @@ final class ClassicLinkPanel {
         return copiedHost && pending!=null && !ownsCable() && !retired;
     }
     void resume(){
+        // A copied pre-approval attempt may survive a brief background
+        // switch. Restore it only while Android still grants this access.
+        if(ClassicPermissionFence.mustCancelOnResume(pending!=null||ownsCable(),allowed())){pause();return;}
         if(deferredClipboardClear)retryClipboardClear(++clipboardRetryEpoch,5);
     }
     private void cancel(){
