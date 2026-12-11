@@ -90,6 +90,14 @@ public final class DirectActivity extends Activity implements InputManager.Input
         if(cableAttempt.revoke(transport)&&queue!=null)queue.post(()->cable.stop());
     }
     private void stopLanLink(){stopLink(DirectCableAttempt.Transport.WIFI);}
+    private boolean leaveLinkByUser(DirectCableAttempt.Transport transport){
+        if(queue==null||!cableAttempt.revoke(transport))return false;
+        // Close on the cable owner, after recording the local decision.
+        // A panel must not convert its own close into an apparent peer EOF.
+        queue.post(()->cable.stopByUser());
+        Toast.makeText(this,"Saliste de Link. Tu partida local continúa.",Toast.LENGTH_SHORT).show();
+        return true;
+    }
     private volatile DirectCoopOwner coopOwner;
     private volatile VerifiedCoopProfile coopProfile;
     private DirectCoopPanel coopPanel;
@@ -1198,6 +1206,7 @@ public final class DirectActivity extends Activity implements InputManager.Input
                     else wire.close();
                 }
                 @Override public void stopped(){stopLanLink();}
+                @Override public boolean leftByUser(){return leaveLinkByUser(DirectCableAttempt.Transport.WIFI);}
             },this::mayUseLanLink,this::disableLanLink);
             lanPanel.showMenu();
             return;
@@ -1231,7 +1240,8 @@ public final class DirectActivity extends Activity implements InputManager.Input
         }
         if(bluetoothPanel==null)bluetoothPanel=new ClassicLinkPanel(this,
             ()->active&&!closed&&!isFinishing(),(role,channel)->
-                startAuthenticatedLink(role,channel,DirectCableAttempt.Transport.BLUETOOTH));
+                startAuthenticatedLink(role,channel,DirectCableAttempt.Transport.BLUETOOTH),
+                ()->leaveLinkByUser(DirectCableAttempt.Transport.BLUETOOTH));
         bluetoothPanel.show();
     }
     @Override public void onRequestPermissionsResult(int code,String[] names,int[] grants){

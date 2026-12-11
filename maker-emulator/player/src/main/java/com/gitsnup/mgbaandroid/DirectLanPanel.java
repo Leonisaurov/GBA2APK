@@ -20,6 +20,7 @@ final class DirectLanPanel {
     interface Peer {
         void paired(int role,DirectLanWire wire);
         void stopped();
+        boolean leftByUser();
     }
     private final Activity activity;
     private final Peer peer;
@@ -89,7 +90,7 @@ final class DirectLanPanel {
             show(new AlertDialog.Builder(activity).setTitle("Cable Link")
                 .setMessage(channel==null?"Emparejamiento pendiente.":"Canal cifrado listo. Entra al modo Link de ambos juegos.")
                 .setNeutralButton("Desactivar Link",(d,w)->disable.run())
-                .setNegativeButton("Volver",null).setPositiveButton("Desconectar",(d,w)->stop()).create());
+                .setNegativeButton("Volver",null).setPositiveButton("Desconectar",(d,w)->stop(true)).create());
             return;
         }
         if(DirectLanPresencePanel.supported()){
@@ -213,10 +214,15 @@ final class DirectLanPanel {
             });
         }finally{p.host=null;}
     }
-    void stop(){
+    void stop(){stop(false);}
+    private void stop(boolean requested){
         if(presencePanel!=null){presencePanel.stop();presencePanel=null;}
         Attempt p=attempt;attempt=null;if(p!=null)p.stop();
-        DirectLanWire w=channel;channel=null;if(w!=null){w.close();peer.stopped();}
+        DirectLanWire w=channel;channel=null;
+        if(w!=null){
+            if(requested){if(!peer.leftByUser())w.close();}
+            else{w.close();peer.stopped();}
+        }
         dismiss();
     }
     void destroy(){stop();work.shutdownNow();}

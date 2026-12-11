@@ -106,7 +106,7 @@ public final class DirectLinkTlsHostTest {
                     if(role==0) {
                         check(e.finishedHold && e.release && lastCycles>=0,"host observed socket closure during a held answer");
                         check(stat(core,2)==0,"host fabricated an unanswered cable transfer");
-                        check(session.status().contains("desconectó"),"expected a socket closure, not timer: "+session.status());
+                        check(session.status().contains("Se perdió la conexión"),"expected a socket closure, not timer: "+session.status());
                         check(wire.sent[1][OFFER]==1,"host duplicated a pending cable request");
                     }
                     int frame=frameSolo(core,0,pixels);

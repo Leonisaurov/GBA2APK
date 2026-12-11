@@ -90,6 +90,7 @@ final class DirectLinkOwner {
         return false;
     }
     void stop(){fail("Enlace desconectado");}
+    void stopByUser(){fail("Saliste de Link. Tu partida local continúa.");}
     private boolean send(Packet p) {
         if(channel!=null && p.valid() && channel.send(p))return true;
         return fail("Se cortó el envío del enlace");
@@ -167,7 +168,7 @@ final class DirectLinkOwner {
     int render(long player,int keys,int[] argb,long nowMs) {
         if(!running)return SOLO;
         if(player!=core || channel.isClosed()){
-            fail("Se desconectó el otro dispositivo");
+            fail("Se perdió la conexión de Link. Tu partida local continúa.");
             return SOLO;
         }
         if(!mode() || !recv() || (!peerLeftDuringClock && !flush()))return SOLO;
