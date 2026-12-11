@@ -18,6 +18,10 @@ name: Maker Bluetooth Classic topology (manual, no artifacts)
         description: Non-debug generated Players, visible clipboard and same-signer update
         type: boolean
         default: false
+      solo_upgrade:
+        description: Only one disposable Android 35 AVD, same-signer update, no Bluetooth
+        type: boolean
+        default: false
 permissions:
   contents: read
 concurrency:
@@ -25,7 +29,7 @@ concurrency:
   cancel-in-progress: false
 jobs:
   topology:
-    if: github.repository == 'Leonisaurov/GBA2APK' && startsWith(github.ref, 'refs/heads/')
+    if: github.repository == 'Leonisaurov/GBA2APK' && !inputs.solo_upgrade && startsWith(github.ref, 'refs/heads/')
     runs-on: ubuntu-24.04
     timeout-minutes: 30
     steps:
@@ -102,3 +106,38 @@ jobs:
           set -euo pipefail
           export JAVA_HOME="${JAVA_HOME_21_X64:?}"
           bash maker-emulator/experiments/link-bluetooth-classic/preflight.sh
+  update-player:
+    if: github.repository == 'Leonisaurov/GBA2APK' && inputs.solo_upgrade && startsWith(github.ref, 'refs/heads/')
+    runs-on: ubuntu-24.04
+    timeout-minutes: 16
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          persist-credentials: false
+      - name: Validate save selectors and provision one Android image
+        run: |
+          set -euo pipefail
+          test "$RUNNER_ENVIRONMENT" = github-hosted
+          test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
+          lab=maker-emulator/experiments/link-serial-only
+          python3 -B "$lab/sdk-link-classic-clipboard.py" --self-test
+          test -c /dev/kvm
+          echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' |
+            sudo tee /etc/udev/rules.d/99-maker-solo-upgrade-kvm.rules >/dev/null
+          sudo udevadm control --reload-rules
+          sudo udevadm trigger --name-match=kvm
+          for i in {1..20}; do test -r /dev/kvm && test -w /dev/kvm && break; sleep 1; done
+          test -r /dev/kvm && test -w /dev/kvm
+          sdk="${ANDROID_SDK_ROOT:-${ANDROID_HOME:?}}"
+          export JAVA_HOME="${JAVA_HOME_21_X64:?}" PATH="${JAVA_HOME_21_X64}/bin:$PATH"
+          "$sdk/cmdline-tools/latest/bin/sdkmanager" --sdk_root="$sdk" \
+            'platforms;android-35' 'build-tools;35.0.0' 'platform-tools' 'emulator' \
+            'ndk;28.1.13356709' 'cmake;3.22.1' 'system-images;android-35;default;x86_64'
+          printf 'ANDROID_HOME=%s\nANDROID_SDK_ROOT=%s\n' "$sdk" "$sdk" >> "$GITHUB_ENV"
+      - name: Exercise old quick save and preference in one updated non-debug Player
+        env:
+          MAKER_BT_CLASSIC_DISPOSABLE: '1'
+        run: |
+          set -euo pipefail
+          export JAVA_HOME="${JAVA_HOME_21_X64:?}" PATH="${JAVA_HOME_21_X64}/bin:$PATH"
+          bash maker-emulator/experiments/link-serial-only/run-classic-solo-upgrade.sh

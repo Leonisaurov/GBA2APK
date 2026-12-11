@@ -151,7 +151,7 @@ application method directly. The opt-in workflow is not yet executed.
 ### Short independent update gate
 
 If the two-AVD Bluetooth, clipboard and cleanup milestones are already
-verified, dispatch `maker-classic-solo-upgrade.yml -f qa=true` once
+verified, dispatch `maker-bluetooth-classic-preflight.yml -f solo_upgrade=true` once
 instead of rerunning them. This uses a single clean Android 35 emulator
 and an authored solo cartridge with the same visible blue/green
 witnesses, no Bluetooth pairing, no auxiliary APK, no Player storage
