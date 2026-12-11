@@ -246,9 +246,12 @@ public final class MakerActivity extends Activity {
         final MakerHistory.Entry previous;
         final CoverIdentity coverIdentity;
         final byte[] coopRecord;
+        final BattleImportRoute.Selection battle;
+        final PrivateBattleImport.Record battleRecord;
         final CoverComparison<CoverCatalog.Cover> coverComparison=new CoverComparison<>();
         Prepared(File game,Uri rom,Uri patch,String romName,String patchName,String label,
-                 byte[] digest,MakerHistory.Entry previous,CoverIdentity coverIdentity,byte[] coopRecord){
+                 byte[] digest,MakerHistory.Entry previous,CoverIdentity coverIdentity,byte[] coopRecord,
+                 BattleImportRoute.Selection battle,PrivateBattleImport.Record battleRecord){
             this.game=game;this.rom=rom;this.patch=patch;this.romName=romName;this.patchName=patchName;
             this.defaultLabel=label;this.defaultId=PackageId.forDigest(digest);
             StringBuilder h=new StringBuilder(64);
@@ -256,6 +259,7 @@ public final class MakerActivity extends Activity {
             sha=h.toString();
             this.previous=previous;this.coverIdentity=coverIdentity;
             this.coopRecord=coopRecord==null?null:coopRecord.clone();
+            this.battle=battle;this.battleRecord=battleRecord;
         }
     }
 
@@ -338,6 +342,7 @@ public final class MakerActivity extends Activity {
                     if(copy(raw,out,MAX)<192)throw new IOException("El archivo no tiene una cabecera GBA.");
                 }
                 game=base;
+                BattleImportRoute.Selection battle=null;
                 if(patch!=null){
                     patchFile=File.createTempFile("patch-",".bin",getCacheDir());
                     game=File.createTempFile("patched-",".gba",getCacheDir());
@@ -345,16 +350,18 @@ public final class MakerActivity extends Activity {
                         if(raw==null)throw new IOException("No se pudo abrir el parche.");
                         copy(raw,out,RomPatches.MAX_PATCH_BYTES);
                     }
+                    battle=BattleImportRoute.select(patchFile,getAssets()::open);
                     RomPatches.apply(base,patchFile,game);
                     if(game.length()<192 || game.length()>MAX)
                         throw new IOException("La ROM parcheada tiene un tamaño incompatible.");
                 }
                 byte[] gameDigest=digestOf(game);
-                byte[] coopRecord=patchFile==null?null:CoopTrust.admitBuilt(patchFile,
+                PrivateBattleImport.Record battleRecord=battle==null?null:battle.admit(base,patchFile,game,gameDigest);
+                byte[] coopRecord=patchFile==null||battle!=null?null:CoopTrust.admitBuilt(patchFile,
                     digestOf(base),base.length(),gameDigest,game.length());
                 String romName=sourceName(rom),patchName=patch==null?null:sourceName(patch);
                 String recommendation=labelText(RomPresentation.title(game,romName));
-                Prepared stage=new Prepared(game,rom,patch,romName,patchName,recommendation,gameDigest,previous,CoverIdentity.read(game),coopRecord);
+                Prepared stage=new Prepared(game,rom,patch,romName,patchName,recommendation,gameDigest,previous,CoverIdentity.read(game),coopRecord,battle,battleRecord);
                 if(base.equals(game))base=null;
                 game=null;
                 HistoryCoverStore.Cover archived=null;
@@ -1206,10 +1213,14 @@ public final class MakerActivity extends Activity {
             if(!folder.isDirectory() && !folder.mkdir())throw new IOException("No pude preparar la APK temporal");
             signed=File.createTempFile("signed-",".apk",folder);
             byte[] icon=choice.coverPng==null?GameArtwork.titleIcon(choice.label):choice.coverPng;
-            try(InputStream tpl=getAssets().open("player.apk");
-                    InputStream rom=new FileInputStream(stage.game);OutputStream out=new FileOutputStream(un)){
-                TemplateApk.materialize(tpl,rom,out,manifest->PackageId.replace(manifest,choice.id,choice.label),
-                    icon,HistoryCoverStore.apkCredits(choice.coverCredits),stage.coopRecord);
+            TemplateApk.ManifestTransform name=manifest->PackageId.replace(manifest,choice.id,choice.label);
+            String credit=HistoryCoverStore.apkCredits(choice.coverCredits);
+            try(OutputStream out=new FileOutputStream(un)){
+                if(stage.battle!=null){
+                    stage.battle.build(stage.game,getCacheDir(),out,name,icon,credit,stage.battleRecord);
+                }else try(InputStream tpl=getAssets().open("player.apk");InputStream rom=new FileInputStream(stage.game)){
+                    TemplateApk.materialize(tpl,rom,out,name,icon,credit,stage.coopRecord);
+                }
             }
             KeyStore store=KeyStore.getInstance("AndroidKeyStore");
             store.load(null);

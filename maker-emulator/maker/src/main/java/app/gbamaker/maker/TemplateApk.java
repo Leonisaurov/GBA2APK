@@ -18,6 +18,7 @@ import java.util.zip.ZipOutputStream;
 /** Streams a trusted Player template and a user-provided GBA cartridge into an unsigned APK. */
 public final class TemplateApk {
     public static final String ROM_ENTRY = "assets/game.gba";
+    static final String PRIVATE_BATTLE_ENTRY = "assets/private-battle.cap";
     public static final String COOP_PROFILE_ENTRY = "assets/coop-profile.v1";
     public static final String COVER_CREDITS_ENTRY = "assets/COVER-CREDITS.txt";
     // APKC / AAPT2 lower drawable-nodpi to drawable-nodpi-v4.
@@ -68,6 +69,15 @@ public final class TemplateApk {
     static long materialize(InputStream playerApk, InputStream rom, OutputStream unsignedApk,
                             ManifestTransform patch, byte[] iconPng, String coverCredits,
                             byte[] admittedCoopProfile) throws IOException {
+        return materializePrivate(playerApk,rom,unsignedApk,patch,iconPng,coverCredits,admittedCoopProfile,null);
+    }
+
+    static long materializePrivate(InputStream playerApk, InputStream rom, OutputStream unsignedApk,
+                                   ManifestTransform patch, byte[] iconPng, String coverCredits,
+                                   byte[] admittedCoopProfile, PrivateBattleImport.Record battleRecord) throws IOException {
+        final byte[] battle=battleRecord==null?null:battleRecord.bytes();
+        if(battle!=null && admittedCoopProfile!=null)
+            throw new IOException("Two cooperative purposes cannot share this template");
         // Only the Maker import stage supplies admission. The Player still
         // verifies this signed record independently against its loaded ROM.
         final byte[] coop=admittedCoopProfile==null?null:admittedCoopProfile.clone();
@@ -111,6 +121,9 @@ public final class TemplateApk {
                 if (name.equalsIgnoreCase(COOP_PROFILE_ENTRY) ||
                         name.regionMatches(true,0,COOP_PROFILE_ENTRY+"/",0,COOP_PROFILE_ENTRY.length()+1))
                     throw new IOException("Player template already contains a co-op profile");
+                if (name.equalsIgnoreCase(PRIVATE_BATTLE_ENTRY) ||
+                        name.regionMatches(true,0,PRIVATE_BATTLE_ENTRY+"/",0,PRIVATE_BATTLE_ENTRY.length()+1))
+                    throw new IOException("Player template already contains a battle capability");
                 if (name.equalsIgnoreCase(COVER_CREDITS_ENTRY)) throw new IOException("Player template already contains cover credits");
                 if (icon != null && name.equalsIgnoreCase(ICON_ENTRY) && !name.equals(ICON_ENTRY))
                     throw new IOException("Unexpected launcher icon path in Player APK");
@@ -175,6 +188,11 @@ public final class TemplateApk {
             if(coop!=null){
                 out.putNextEntry(new ZipEntry(COOP_PROFILE_ENTRY));
                 out.write(coop);
+                out.closeEntry();
+            }
+            if(battle!=null){
+                out.putNextEntry(new ZipEntry(PRIVATE_BATTLE_ENTRY));
+                out.write(battle);
                 out.closeEntry();
             }
             out.putNextEntry(new ZipEntry(ROM_ENTRY));

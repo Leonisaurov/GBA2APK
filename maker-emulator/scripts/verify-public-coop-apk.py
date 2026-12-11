@@ -32,6 +32,8 @@ def inventory(z,kind):
         require(path.casefold() not in names, "duplicate or ambiguous APK archive path")
         names.add(path.casefold())
         base=path.rsplit("/",1)[-1].casefold()
+        require(base!="private-battle.cap" and "battle-import-lab" not in path.casefold().split("/"),
+                f"{kind} APK contains private battle lab data")
         require(not FORBIDDEN.search(path) and
                 (base!="coop-profile.v1" or (kind=="generated" and path==PROFILE)),
                 f"{kind} APK contains forbidden ROM, patch, profile, save or signing material")

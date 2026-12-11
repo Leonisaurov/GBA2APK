@@ -8,8 +8,11 @@ printf '%s  %s\n' 9caac977a0af0c2229abd397eee3345899c4020da2a1a0b711c1cc543fe371
   maker/src/main/assets/launchbox/bootstrap-5.3.9.min.css | sha256sum --check
 test -s maker/src/main/assets/launchbox/BOOTSTRAP-LICENSE.txt
 "$JAVA" -m jdk.compiler/com.sun.tools.javac.Main -source 8 -target 8 -d "$OUT" \
-  maker/src/main/java/app/gbamaker/maker/{TemplateApk,PackageId,HistoryCoverStore,HistoryViewport,CoverCatalogPolicy,CoverIdentity,CoverSearchPlan,CoverGalleryPlan,CoverComparison,RetailCoverCatalog,CatalogRomEdition,CoverProvider,OpenversePolicy,LaunchBoxArtPolicy}.java \
-  tests/app/gbamaker/maker/{TemplateApkTest,HistoryCoverStoreTest,HistoryViewportTest,CoverCatalogPolicyTest,CoverIdentityTest,CoverSearchPlanTest,CoverGalleryPlanTest,CoverComparisonTest,AdditionalCoverCatalogTest,CatalogRomEditionTest,OpenversePolicyTest,LaunchBoxArtPolicyTest}.java tests/app/gbamaker/player/*.java
+  maker/src/main/java/app/gbamaker/maker/{TemplateApk,BattleImportRoute,PrivateBattleImport,PrivateBattleBps,BpsPatch,PackageId,HistoryCoverStore,HistoryViewport,CoverCatalogPolicy,CoverIdentity,CoverSearchPlan,CoverGalleryPlan,CoverComparison,RetailCoverCatalog,CatalogRomEdition,CoverProvider,OpenversePolicy,LaunchBoxArtPolicy}.java \
+  tests/app/gbamaker/maker/{TemplateApkTest,BattleImportRouteTest,HistoryCoverStoreTest,HistoryViewportTest,CoverCatalogPolicyTest,CoverIdentityTest,CoverSearchPlanTest,CoverGalleryPlanTest,CoverComparisonTest,AdditionalCoverCatalogTest,CatalogRomEditionTest,OpenversePolicyTest,LaunchBoxArtPolicyTest}.java tests/app/gbamaker/player/*.java
+mkdir -p "$OUT/battle-route"
+"$JAVA" -cp "$OUT" app.gbamaker.maker.BattleImportRouteTest "$OUT/battle-route"
+rm -rf -- "$OUT/battle-route"
 for test in maker.TemplateApkTest maker.HistoryCoverStoreTest maker.HistoryViewportTest maker.CoverCatalogPolicyTest maker.CoverIdentityTest maker.CoverSearchPlanTest maker.CoverGalleryPlanTest maker.CoverComparisonTest maker.AdditionalCoverCatalogTest maker.CatalogRomEditionTest maker.OpenversePolicyTest maker.LaunchBoxArtPolicyTest player.InputRouterTest player.SaveFilesTest; do
   "$JAVA" -cp "$OUT" "app.gbamaker.$test"
 done

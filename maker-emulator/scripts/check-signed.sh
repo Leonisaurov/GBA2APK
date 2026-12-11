@@ -7,7 +7,7 @@ TEMPLATE="${PLAYER_TEMPLATE:-${BUILD_DIR:-$PWD/build/manual}/player-unsigned.apk
 JAVA="${JAVA_BIN:-java}"
 mkdir -p "$OUT/classes"
 "$JAVA" -m jdk.compiler/com.sun.tools.javac.Main -source 8 -target 8 -cp "$BT/lib/apksigner.jar" -d "$OUT/classes" \
-  maker/src/main/java/app/gbamaker/maker/{TemplateApk,PackageId}.java tests/app/gbamaker/maker/MakeFixture.java
+  maker/src/main/java/app/gbamaker/maker/{TemplateApk,PrivateBattleImport,PrivateBattleBps,PackageId}.java tests/app/gbamaker/maker/MakeFixture.java
 "$JAVA" -cp "$OUT/classes:$BT/lib/apksigner.jar" app.gbamaker.maker.MakeFixture "$TEMPLATE" "$OUT" "${MAKER_KEYSTORE:?}" > "$OUT/results"
 while read -r apk id; do
   "$BT/zipalign" -c -P 16 4 "$apk"

@@ -24,7 +24,7 @@ bash ./build-android-a-fixtures.sh "$scratch"
 m=../../maker/src/main/java/app/gbamaker/maker
 java="${JAVA_BIN:-java}"
 "$java" -m jdk.compiler/com.sun.tools.javac.Main -source 8 -target 8 -cp "$bt/lib/apksigner.jar" -d "$scratch" \
-    "$m"/{TemplateApk,PackageId}.java LinkFixtureApk.java
+    "$m"/{TemplateApk,PrivateBattleImport,PrivateBattleBps,PackageId}.java LinkFixtureApk.java
 id="$("$java" -cp "$scratch:$bt/lib/apksigner.jar" app.gbamaker.maker.LinkFixtureApk \
     "$template" "$scratch/link-a-role$role.gba" "$scratch/fixture.p12" "$scratch/link-role$role-qa.apk")"
 "$bt/zipalign" -c -P 16 4 "$scratch/link-role$role-qa.apk"

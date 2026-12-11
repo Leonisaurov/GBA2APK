@@ -72,7 +72,8 @@ class Gate(unittest.TestCase):
     def test_payload_denied_both_level_and_disguise(self):
         additions=(("assets/me.gba",b"x"),("assets/game.bps",b"x"),(gate.PROFILE,b"x"),
                    ("assets/something",b"BPS1test"),("assets/something",cart_header()),
-                   ("Assets/COOP-Profile.v1",b"not-a-profile"),("assets/extra.apk",b"x"))
+                   ("Assets/COOP-Profile.v1",b"not-a-profile"),("assets/extra.apk",b"x"),
+                   ("assets/battle-import-lab/v1.policy",b"placeholder"), ("assets/PRIVATE-BATTLE.CAP",b"x"))
         for name,content in additions:
             for nested in (True,False):
                 extra=[(name,content)]
