@@ -8,10 +8,12 @@ import android.content.Intent;
 import android.os.Bundle;
 import android.os.SystemClock;
 import android.widget.Button;
+import android.util.Log;
 import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.concurrent.atomic.AtomicInteger;
+import java.util.concurrent.atomic.AtomicReference;
 import java.util.function.BooleanSupplier;
 
 /** Only packaged by the separate disposable API-35 AOSP lifecycle runner. */
@@ -36,22 +38,32 @@ public final class RecoveryLifecycleProbe extends Instrumentation {
     }
     @Override public void onCreate(Bundle args){super.onCreate(args);start();}
     private static void require(boolean good,String why){if(!good)throw new AssertionError(why);}
+    private static final String TAG="MakerRecoveryLifecycle";
+    private void checkedMain(Runnable task){
+        // An exception on Android's main thread otherwise kills the test process
+        // instead of reaching the catch around Instrumentation.onStart.
+        AtomicReference<Throwable> error=new AtomicReference<>();
+        runOnMainSync(()->{
+            try{task.run();}catch(Throwable failure){error.set(failure);}
+        });
+        if(error.get()!=null)throw new AssertionError("Main-thread probe failed",error.get());
+    }
     private void eventually(BooleanSupplier test,long ms,String reason){
         long until=SystemClock.uptimeMillis()+ms;
         while(SystemClock.uptimeMillis()<until){
             AtomicBoolean ok=new AtomicBoolean();
-            runOnMainSync(()->ok.set(test.getAsBoolean()));
+            checkedMain(()->ok.set(test.getAsBoolean()));
             if(ok.get())return;
             SystemClock.sleep(30);
         }
         throw new AssertionError(reason);
     }
     private AlertDialog prompt(DirectActivity player,DeniedChannel c){
-        runOnMainSync(()->player.labProbeStage(c));
+        checkedMain(()->player.labProbeStage(c));
         eventually(()->player.labProbeDialog()!=null&&player.labProbeDialog().isShowing()&&player.labProbeHeld(),
                    4000,"expected recovered-cable confirmation");
         AlertDialog[] dialog=new AlertDialog[1];
-        runOnMainSync(()->{
+        checkedMain(()->{
             require(!c.closed.get()&&!player.labProbeCableStarted()&&c.traffic.get()==0,
                     "a prompt by itself must not start the cable");
             dialog[0]=player.labProbeDialog();
@@ -60,7 +72,7 @@ public final class RecoveryLifecycleProbe extends Instrumentation {
     }
     private void retired(DirectActivity player,DeniedChannel channel,AlertDialog stale){
         eventually(()->channel.closed.get()&&!player.labProbeHeld()&&!stale.isShowing(),4000,"prompt did not retire");
-        runOnMainSync(()->require(!player.labProbeCableStarted()&&channel.traffic.get()==0,
+        checkedMain(()->require(!player.labProbeCableStarted()&&channel.traffic.get()==0,
                                  "revoked prompt initiated a cable or sent data"));
     }
     private void replacement(DirectActivity player) throws InterruptedException {
@@ -69,23 +81,26 @@ public final class RecoveryLifecycleProbe extends Instrumentation {
         DeniedChannel old=new DeniedChannel();
         ReplacementChannel next=new ReplacementChannel();
         try{
-            runOnMainSync(()->require(player.labProbePostToOwner(()->{
+            checkedMain(()->require(player.labProbePostToOwner(()->{
                 entered.countDown();
                 try{if(!release.await(5,TimeUnit.SECONDS))timedOut.set(true);}
                 catch(InterruptedException interrupted){Thread.currentThread().interrupt();timedOut.set(true);}
             }),"could not queue owner barrier"));
+            Log.i(TAG,"replacement_barrier_queued");
             require(entered.await(3,TimeUnit.SECONDS),"owner barrier never entered");
-            runOnMainSync(()->{
+            checkedMain(()->{
                 require(player.labProbeReserveReplacement(old,next),"could not queue replacement in actual Activity");
                 require(!old.closed.get()&&!next.isClosed()&&!player.labProbeOwnsCable(),
                         "owner callbacks crossed the barrier");
                 require(player.labProbePostToOwner(drained::countDown),"could not queue replacement receipt");
             });
         }finally{release.countDown();}
+        Log.i(TAG,"replacement_barrier_released");
         require(drained.await(4,TimeUnit.SECONDS)&&!timedOut.get(),"owner did not drain replacement callbacks");
+        Log.i(TAG,"replacement_owner_drained");
         eventually(()->player.labProbeOwnsCable()&&next.modes.get()>0,4000,"replacement did not announce native mode");
         requiredReplacementState(old,next);
-        runOnMainSync(player::stopLink);
+        checkedMain(player::stopLink);
         eventually(()->!player.labProbeCableStarted()&&next.closed.get()==1,4000,"replacement did not retire normally");
         require(next.closed.get()==1&&old.traffic.get()==0,"retirement acted on the wrong channel");
     }
@@ -99,18 +114,21 @@ public final class RecoveryLifecycleProbe extends Instrumentation {
             Intent intent=new Intent(Intent.ACTION_MAIN).setClassName(getTargetContext().getPackageName(),
                 "com.gitsnup.mgbaandroid.DirectActivity").addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
             DirectActivity player=(DirectActivity)startActivitySync(intent);
+            Log.i(TAG,"activity_started");
             eventually(player::labProbeReady,12000,"synthetic cartridge did not produce a native frame");
 
+            Log.i(TAG,"native_frame_ready");
             DeniedChannel clickNo=new DeniedChannel();
             AlertDialog denied=prompt(player,clickNo);
-            runOnMainSync(()->require(denied.getButton(AlertDialog.BUTTON_NEGATIVE).performClick(),"No button click"));
+            checkedMain(()->require(denied.getButton(AlertDialog.BUTTON_NEGATIVE).performClick(),"No button click"));
             retired(player,clickNo,denied);
 
+            Log.i(TAG,"local_decline_verified");
             DeniedChannel optout=new DeniedChannel();
             AlertDialog optoutDialog=prompt(player,optout);
-            runOnMainSync(player::labProbeDisableWifi);
+            checkedMain(player::labProbeDisableWifi);
             retired(player,optout,optoutDialog);
-            runOnMainSync(()->{
+            checkedMain(()->{
                 Button stale=optoutDialog.getButton(AlertDialog.BUTTON_POSITIVE);
                 require(stale!=null,"stale consent control must be exercised");
                 require(stale.performClick(),"late opt-out click dispatched");
@@ -118,7 +136,9 @@ public final class RecoveryLifecycleProbe extends Instrumentation {
             waitForIdleSync();
             retired(player,optout,optoutDialog);
 
+            Log.i(TAG,"optout_verified_start_replacement");
             replacement(player);
+            Log.i(TAG,"replacement_verified");
 
             DeniedChannel background=new DeniedChannel();
             AlertDialog stale=prompt(player,background);
@@ -126,7 +146,7 @@ public final class RecoveryLifecycleProbe extends Instrumentation {
                     "AOSP Home did not dispatch");
             eventually(()->!player.labProbeForeground(),4000,"AOSP did not pause the Player");
             retired(player,background,stale);
-            runOnMainSync(()->require(stale.getButton(AlertDialog.BUTTON_POSITIVE).performClick(),"late Home click dispatched"));
+            checkedMain(()->require(stale.getButton(AlertDialog.BUTTON_POSITIVE).performClick(),"late Home click dispatched"));
             waitForIdleSync();
             retired(player,background,stale);
 
@@ -135,7 +155,9 @@ public final class RecoveryLifecycleProbe extends Instrumentation {
             out.putString("stream","\nLINK_ACTIVITY_REPLACEMENT_FIFO_OK\nRECOVERY_PLAYER_LIFECYCLE_OK\n");
             finish(Activity.RESULT_OK,out);
         }catch(Throwable failure){
-            out.putString("stream","\nRECOVERY_PLAYER_LIFECYCLE_FAILED: "+failure.getMessage()+"\n");
+            Log.e(TAG,"Probe failed",failure);
+            Throwable detail=failure.getCause()==null?failure:failure.getCause();
+            out.putString("stream","\nRECOVERY_PLAYER_LIFECYCLE_FAILED: "+detail+"\n");
             finish(Activity.RESULT_CANCELED,out);
         }
     }

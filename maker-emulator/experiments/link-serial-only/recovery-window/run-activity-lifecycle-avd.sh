@@ -19,8 +19,18 @@ grep -Fq "package: name='$pkg'" "$tmp/badging"
 ! grep -q '^package:' "$tmp/existing" || { echo 'Use a blank emulator; the lab package already exists.' >&2; exit 67; }
 "${adb[@]}" install "$apk"
 installed=1
+diagnose(){
+  tail -n 20 "$1" >&2
+  # This package is installed by this runner only on its blank disposable AVD.
+  # Retain bounded lab breadcrumbs plus crash records matching that package.
+  timeout 8 "${adb[@]}" logcat -d -b main -t 180 -s MakerRecoveryLifecycle:V '*:S' >&2 || :
+  timeout 8 "${adb[@]}" logcat -d -b crash -t 200 -v brief >"$tmp/crash" 2>/dev/null || :
+  if [[ -f "$tmp/crash" ]]; then
+    grep -F -B 4 -A 36 -- "$pkg" "$tmp/crash" | tail -n 70 >&2 || :
+  fi
+}
 if ! timeout 75 "${adb[@]}" shell am instrument -w -r "$pkg/com.gitsnup.mgbaandroid.RecoveryLifecycleProbe" >"$tmp/result"; then
-  tail -n 20 "$tmp/result" >&2;exit 1
+  diagnose "$tmp/result";exit 1
 fi
 tr -d '\r' <"$tmp/result" >"$tmp/normalized"
 # Pretty output (-w without -r) prints a supplied stream and suppresses the result code.
@@ -31,7 +41,7 @@ if [[ "$(grep -c '^INSTRUMENTATION_RESULT: recovery_lifecycle=' "$tmp/normalized
       "$(grep -c '^INSTRUMENTATION_RESULT: link_replacement=' "$tmp/normalized")" != 1 ||
       "$(grep -c '^INSTRUMENTATION_CODE:' "$tmp/normalized")" != 1 ]] ||
    ! grep -Fxq "$marker" "$tmp/normalized" || ! grep -Fxq "$replacement" "$tmp/normalized" || ! grep -Fxq "$code" "$tmp/normalized"; then
-  tail -n 20 "$tmp/normalized" >&2;exit 1
+  diagnose "$tmp/normalized";exit 1
 fi
 printf '%s\n' "$marker" "$replacement" "$code"
 echo 'PASS AOSP lifecycle: local decline, Wi-Fi opt-out, Home pause, and stale consent are fenced'
