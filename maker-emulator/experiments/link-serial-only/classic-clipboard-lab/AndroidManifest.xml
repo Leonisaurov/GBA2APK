@@ -1,0 +1,8 @@
+<manifest xmlns:android="http://schemas.android.com/apk/res/android"
+    package="app.gbamaker.classicclipboardlab" android:versionCode="1" android:versionName="1-lab">
+    <uses-sdk android:minSdkVersion="34" android:targetSdkVersion="34"/>
+    <instrumentation android:name=".DialogAction" android:targetPackage="app.gbamaker.classicclipboardlab"/>
+    <application android:allowBackup="false" android:debuggable="true" android:label="Classic clipboard lab">
+        <activity android:name=".RelayActivity" android:screenOrientation="landscape" android:exported="true"/>
+    </application>
+</manifest>

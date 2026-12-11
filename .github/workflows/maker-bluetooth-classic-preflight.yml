@@ -1,16 +1,21 @@
-name: Maker Bluetooth Classic topology (manual, no artifacts)
+name: Maker Bluetooth invitation expiry (disposable)
 'on':
-  workflow_dispatch:
+  push:
+    branches:
+      - maker-classic-invite-expiry-lab
 permissions:
   contents: read
 concurrency:
-  group: maker-bluetooth-classic-${{ github.ref }}
+  group: maker-bluetooth-expiry-lab
   cancel-in-progress: false
 jobs:
-  topology:
-    if: github.repository == 'Leonisaurov/GBA2APK' && startsWith(github.ref, 'refs/heads/')
+  expiry:
+    if: >-
+      github.repository == 'Leonisaurov/GBA2APK' &&
+      github.ref == 'refs/heads/maker-classic-invite-expiry-lab' &&
+      startsWith(github.event.head_commit.message, '[run Bluetooth expiry]')
     runs-on: ubuntu-24.04
-    timeout-minutes: 22
+    timeout-minutes: 30
     steps:
       - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
         with:
@@ -23,7 +28,11 @@ jobs:
           export JAVA_HOME="${JAVA_HOME_21_X64:?}"
           lab=maker-emulator/experiments/link-bluetooth-classic
           python3 "$lab/topology.py" --self-test
+          python3 "$lab/boot-diagnostic.py" --self-test
+          python3 "$lab/permission-pair.py" --self-test
           bash "$lab/build.sh" --self-test
+          python3 maker-emulator/experiments/link-serial-only/sdk-link-classic-generated.py --self-test
+          python3 maker-emulator/experiments/link-serial-only/sdk-link-classic-clipboard.py --self-test
           test -c /dev/kvm
           echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' |
             sudo tee /etc/udev/rules.d/99-maker-classic-preflight-kvm.rules >/dev/null
@@ -44,6 +53,7 @@ jobs:
           cp -a "$runner_sdk/licenses" "$sdk/licenses"
           "$sdk/cmdline-tools/latest/bin/sdkmanager" --sdk_root="$sdk" 'platform-tools' 'emulator' \
             'platforms;android-35' 'build-tools;35.0.0' 'system-images;android-35;default;x86_64'
+          "$sdk/cmdline-tools/latest/bin/sdkmanager" --sdk_root="$sdk" 'ndk;28.1.13356709' 'cmake;3.22.1'
           test -s "$sdk/system-images/android-35/default/x86_64/system.img"
           printf 'ANDROID_HOME=%s\nANDROID_SDK_ROOT=%s\n' "$sdk" "$sdk" >> "$GITHUB_ENV"
       - name: Prepare official netsim inventory client when the SDK ships only the daemon
@@ -70,6 +80,8 @@ jobs:
       - name: Confirm both AVDs in one netsim scene and read Classic adapter capability
         env:
           MAKER_BT_CLASSIC_DISPOSABLE: '1'
+          MAKER_BT_PERMISSION_PAIR: '1'
+          MAKER_BT_CLIPBOARD_CI: '1'
         run: |
           set -euo pipefail
           export JAVA_HOME="${JAVA_HOME_21_X64:?}"

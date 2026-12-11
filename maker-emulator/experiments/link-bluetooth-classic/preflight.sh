@@ -18,14 +18,11 @@ if [[ "$netsim" != "$sdk/emulator/netsim" ]]; then
     { echo 'INCONCLUSIVE: refusing unexpected netsim CLI path'; exit 1; }
   printf '%s  %s\n' 829a677717f262d7aff69e4fb4e6d6ca7e07a4cc8a729e20b88b4b36730a464a "$netsim" | sha256sum --check
 fi
-emulator_version="$(timeout 15 "$emulator" -version)"
-printf '%s\n' "$emulator_version" | head -1
-if [[ "$emulator_version" =~ version[[:space:]]+([0-9]+)\.([0-9]+)\.[0-9]+ ]]; then
-  (( 10#${BASH_REMATCH[1]} > 36 || (10#${BASH_REMATCH[1]} == 36 && 10#${BASH_REMATCH[2]} >= 5) )) ||
-    { echo 'INCONCLUSIVE: emulator lacks the documented 36.5+ baseline'; exit 1; }
-else
-  echo 'INCONCLUSIVE: could not establish emulator version'; exit 1
-fi
+# The no-AVD version wrapper selects desktop QEMU and can fail loading
+# libpulse even when the headless emulator is usable. Trust the SDK package
+# metadata only for the version gate; real capability is proved after boot.
+emulator_version="$(python3 topology.py --sdk-version "$sdk/emulator/source.properties")"
+printf 'Android Emulator SDK revision: %s\n' "$emulator_version"
 umask 077
 lab="$(mktemp -d "$RUNNER_TEMP/maker-bt-classic.XXXXXXXX")"
 export ANDROID_USER_HOME="$lab/android" ANDROID_AVD_HOME="$lab/android/avd" ANDROID_TMP="$lab/tmp"
@@ -57,6 +54,39 @@ if grep -Eq '^emulator-[0-9]+[[:space:]]' <<<"$devices"; then
   echo 'Refusing nonempty emulator list before this disposable run' >&2; exit 1
 fi
 bash build.sh "$lab/apk"
+if [[ "${MAKER_BT_GENERATED_CI:-0}" == 1 && "${MAKER_BT_CLIPBOARD_CI:-0}" == 1 ]]; then
+  echo 'Dispatch only one generated Player tier per AVD run' >&2
+  exit 64
+fi
+if [[ "${MAKER_BT_GENERATED_CI:-0}" == 1 || "${MAKER_BT_CLIPBOARD_CI:-0}" == 1 ]]; then
+  export NATIVE_OUT="$lab/native" MGBA_BUILD_BASE="$lab/native" PLAYER_LIBRARIES="$lab/player-libs"
+  export GBA_LLVM="$sdk/ndk/28.1.13356709/toolchains/llvm/prebuilt/linux-x86_64/bin"
+  if ! bash ../../scripts/build-native.sh x86_64 >"$lab/native-build.log" 2>&1; then
+    tail -45 "$lab/native-build.log" >&2; exit 1
+  fi
+  bash ../../scripts/build-direct-native.sh x86_64
+  if [[ "${MAKER_BT_CLIPBOARD_CI:-0}" == 1 ]]; then
+    export MAKER_LINK_STABLE_QA_KEY="$lab/upgrade-fixture.p12" MAKER_LINK_STABLE_QA_PASSWORD
+    MAKER_LINK_STABLE_QA_PASSWORD="$(python3 -c 'import secrets;print(secrets.token_urlsafe(24))')"
+    keytool -genkeypair -keyalg RSA -keysize 2048 -alias fixture -dname CN=DisposableClassicUpgrade \
+      -validity 2 -storetype PKCS12 -keystore "$MAKER_LINK_STABLE_QA_KEY" \
+      -storepass:env MAKER_LINK_STABLE_QA_PASSWORD >/dev/null 2>&1
+    bash ../link-serial-only/build-classic-player-candidate.sh "$lab/v201"
+    unset MAKER_LINK_STABLE_QA_PASSWORD MAKER_LINK_STABLE_QA_KEY
+    bash ../link-serial-only/build-classic-clipboard-relay.sh "$lab/relay"
+    for role in 0 1; do
+      for rev in 201; do
+        candidate="$lab/v$rev/role$role/link-role$role-qa.apk"
+        tree="$("$sdk/build-tools/35.0.0/aapt2" dump xmltree --file AndroidManifest.xml "$candidate")"
+        if grep -Eq 'LAB_CLASSIC_FIXTURE|android:debuggable.*=true' <<<"$tree"; then
+          echo 'Refusing a debug Player in the normal clipboard gate'; exit 1
+        fi
+      done
+    done
+  else
+    bash ../link-serial-only/build-classic-player-candidate.sh "$lab/generated"
+  fi
+fi
 for name in classic-host classic-guest; do
   printf 'no\n' | timeout 45 "$avdmanager" create avd --name "$name" \
     --package 'system-images;android-35;default;x86_64' --device pixel_2
@@ -75,14 +105,23 @@ launch() {
   local name="$1" port="$2"
   setsid "$emulator" -avd "$name" -port "$port" -accel on -gpu swiftshader_indirect \
     -no-window -noaudio -no-snapshot -no-boot-anim -no-metrics -cores 2 -memory 2048 \
-    "${inventory_feature[@]}" -netsim-args="--logtostderr" >"$lab/$name.log" 2>&1 &
+    "${inventory_feature[@]}" >"$lab/$name.log" 2>&1 &
   pids+=("$!"); launched_ports+=("$port")
 }
 launch classic-host 5558
 launch classic-guest 5560
 deadline=$((SECONDS+190))
 while ((SECONDS<deadline)); do
-  for pid in "${pids[@]}"; do kill -0 "$pid" 2>/dev/null || { echo 'INCONCLUSIVE: an emulator exited during boot'; exit 1; }; done
+  for i in "${!pids[@]}"; do
+    pid="${pids[i]}"
+    if ! kill -0 "$pid" 2>/dev/null; then
+      role=classic-host; [[ "$i" == 0 ]] || role=classic-guest
+      status=0; wait "$pid" || status=$?
+      printf 'INCONCLUSIVE: %s emulator exited during boot (status %d)\n' "$role" "$status"
+      python3 boot-diagnostic.py "$lab/$role.log"
+      exit 1
+    fi
+  done
   if [[ "$(timeout 4 "$adb" -s emulator-5558 shell getprop sys.boot_completed 2>/dev/null || true)" == 1 &&
         "$(timeout 4 "$adb" -s emulator-5560 shell getprop sys.boot_completed 2>/dev/null || true)" == 1 ]]; then break; fi
   sleep 2
@@ -127,4 +166,26 @@ if (( ! topology_ok )); then
   if [[ -s "$lab/topology.err" ]]; then cat "$lab/topology.err"; fi
   echo 'INCONCLUSIVE: one daemon did not report both exact Classic AVDs'; exit 1
 fi
-echo 'PASS topology and Classic adapter preflight only; no permission grants, inquiry, pairing or RFCOMM exercised'
+echo 'PASS topology and Classic adapter preflight (tier 1)'
+if [[ "${MAKER_BT_PERMISSION_PAIR:-0}" == 1 ]]; then
+  args=()
+  [[ "${MAKER_BT_SECURE_RFCOMM:-0}" != 1 ]] || args+=(--secure-rfcomm)
+  python3 permission-pair.py "$adb" "${args[@]}"
+else
+  echo 'No permission grants, inquiry, pairing or RFCOMM exercised'
+fi
+
+
+if [[ "${MAKER_BT_GENERATED_CI:-0}" == 1 ]]; then
+  [[ "${MAKER_BT_PERMISSION_PAIR:-0}" == 1 ]] || exit 64
+  mkdir "$lab/generated-run"
+  python3 ../link-serial-only/sdk-link-classic-generated.py "$adb" "$lab/generated" "$lab/generated-run"
+fi
+
+
+if [[ "${MAKER_BT_CLIPBOARD_CI:-0}" == 1 ]]; then
+  [[ "${MAKER_BT_PERMISSION_PAIR:-0}" == 1 ]] || exit 64
+  mkdir "$lab/clipboard-run"
+  python3 ../link-serial-only/sdk-link-classic-clipboard.py "$adb" \
+    "$lab/v201" "$lab/relay/classic-clipboard-relay.apk" "$lab/clipboard-run"
+fi
