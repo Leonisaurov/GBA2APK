@@ -1,0 +1,9 @@
+<manifest xmlns:android="http://schemas.android.com/apk/res/android"
+    package="org.gba2apk.ereadersaflab">
+    <uses-sdk android:minSdkVersion="29" android:targetSdkVersion="35" />
+    <application android:label="e-Reader SAF QA" android:allowBackup="false"
+        android:theme="@android:style/Theme.Material.Light.NoActionBar">
+        <activity android:name="com.gitsnup.mgbaandroid.ReaderSafActivity"
+            android:exported="true" />
+    </application>
+</manifest>

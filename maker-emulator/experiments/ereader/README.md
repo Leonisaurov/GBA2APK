@@ -105,3 +105,20 @@ queue into a replacement core even when its import token has the same number.
 There is no wraparound. Retire the pending picker and close the old session on
 core replacement. This is a host-tested routing contract and SDK compile only,
 not a production Activity lifecycle claim.
+
+### Disposable Android DocumentsUI validation
+
+The isolated `android-lab` Activity uses the exact `ExperimentalEReaderSaf`
+callback with a separate owner thread and I/O thread. It creates one synthetic
+Downloads entry, checks a real Back cancellation, uses Android's
+`always_finish_activities` to destroy the original while DocumentsUI is open,
+then confirms the obsolete result reaches the recreated Activity but not the
+queue. A fresh selection must reach the new owner exactly once with the
+expected length and SHA-256. This is a host queue, not a JNI scanner test.
+It proves no real card, production Activity, permissions, camera or microphone.
+
+Run `python3 android-lab/smoke.py --self-test` for selector and trace controls.
+Only the Android job may report
+`EREADER_REAL_DOCUMENTSUI_CANCEL_RECREATE_FRESH_OK`. The job uses a throwaway
+test APK and an isolated AOSP API 35 emulator; it produces no release or
+workflow artifacts.

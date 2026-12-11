@@ -1,0 +1,108 @@
+name: Maker e-Reader real DocumentsUI lab (synthetic, no artifacts)
+'on':
+  workflow_dispatch:
+  push:
+    branches: [maker-ereader-jni-lab]
+permissions:
+  contents: read
+concurrency:
+  group: maker-ereader-saf-lab
+  cancel-in-progress: false
+jobs:
+  documents-ui:
+    if: github.repository == 'Leonisaurov/GBA2APK' && github.ref == 'refs/heads/maker-ereader-jni-lab'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 25
+    defaults:
+      run:
+        shell: bash
+        working-directory: maker-emulator/experiments/ereader
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          persist-credentials: false
+      - name: Validate fixture and SDK inputs
+        run: |
+          set -euo pipefail
+          test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
+          python3 android-lab/smoke.py --self-test
+          if git ls-tree -r --name-only HEAD -- . | grep -Ei '\.(raw|gba|agb|bin|apk|sav|srm|pem|key|pk8|p12|jks|keystore)$'; then
+            echo 'Unexpected tracked fixture or signing material' >&2
+            exit 1
+          fi
+          test -c /dev/kvm
+          echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' |
+            sudo tee /etc/udev/rules.d/99-ereader-saf-kvm.rules >/dev/null
+          sudo udevadm control --reload-rules
+          sudo udevadm trigger --name-match=kvm
+          for i in {1..20}; do test -r /dev/kvm && test -w /dev/kvm && break; sleep 1; done
+          test -r /dev/kvm && test -w /dev/kvm
+          runner_sdk="${ANDROID_SDK_ROOT:-${ANDROID_HOME:?No runner SDK}}"
+          sdk="$RUNNER_TEMP/ereader-saf-sdk"
+          mkdir -p "$sdk/cmdline-tools"
+          cp -aL --reflink=auto "$runner_sdk/cmdline-tools/latest" "$sdk/cmdline-tools/latest"
+          test -s "$runner_sdk/licenses/android-sdk-license"
+          cp -a "$runner_sdk/licenses" "$sdk/licenses"
+          "$sdk/cmdline-tools/latest/bin/sdkmanager" --sdk_root="$sdk" \
+            'platform-tools' 'emulator' 'platforms;android-35' 'build-tools;35.0.0' \
+            'system-images;android-35;default;x86_64'
+          printf 'ANDROID_HOME=%s\nANDROID_SDK_ROOT=%s\n' "$sdk" "$sdk" >> "$GITHUB_ENV"
+      - name: Cancel, recreate, and import through the real system picker
+        run: |
+          set -euo pipefail
+          umask 077
+          export JAVA_HOME="${JAVA_HOME_21_X64:?}"
+          sdk="${ANDROID_SDK_ROOT:?}"
+          export PATH="$JAVA_HOME/bin:$sdk/platform-tools:$sdk/build-tools/35.0.0:$PATH"
+          tmp="$(mktemp -d "$RUNNER_TEMP/ereader-saf-lab.XXXXXXXX")"
+          pid=''
+          cleanup() {
+            local status="$1"
+            trap - EXIT
+            if [[ -n "$pid" ]]; then
+              timeout 8 adb -s emulator-5558 emu kill >/dev/null 2>&1 || true
+              for i in {1..20}; do kill -0 "$pid" 2>/dev/null || break; sleep .25; done
+              kill -KILL "$pid" 2>/dev/null || true
+              wait "$pid" 2>/dev/null || true
+            fi
+            rm -rf -- "$tmp"
+            exit "$status"
+          }
+          trap 'cleanup "$?"' EXIT
+          trap 'exit 143' TERM
+          trap 'exit 130' INT
+          mkdir "$tmp/classes" "$tmp/dex"
+          jar="$sdk/platforms/android-35/android.jar"
+          javac --release 8 -cp "$jar" -d "$tmp/classes" java/*.java android-lab/ReaderSafActivity.java
+          mapfile -t classes < <(find "$tmp/classes" -name '*.class' | sort)
+          d8 --min-api 29 --lib "$jar" --output "$tmp/dex" "${classes[@]}"
+          aapt2 link -I "$jar" --manifest android-lab/AndroidManifest.xml -o "$tmp/unsigned.apk"
+          (cd "$tmp/dex"; zip -q "$tmp/unsigned.apk" classes.dex)
+          zipalign -f 4 "$tmp/unsigned.apk" "$tmp/aligned.apk"
+          set +x
+          export LAB_PASS="$(openssl rand -hex 32)"
+          keytool -genkeypair -keyalg RSA -keysize 2048 -alias ereaderqa -dname CN=ReaderSafFixture \
+            -validity 1 -storetype PKCS12 -keystore "$tmp/throwaway.p12" -storepass:env LAB_PASS
+          apksigner sign --ks "$tmp/throwaway.p12" --ks-pass env:LAB_PASS --key-pass env:LAB_PASS \
+            --out "$tmp/test.apk" "$tmp/aligned.apk"
+          rm -f -- "$tmp/throwaway.p12"
+          unset LAB_PASS
+          apksigner verify "$tmp/test.apk"
+          export ANDROID_USER_HOME="$tmp/android" ANDROID_AVD_HOME="$tmp/android/avd"
+          mkdir -p "$ANDROID_AVD_HOME"
+          printf 'no\n' | "$sdk/cmdline-tools/latest/bin/avdmanager" create avd --name ereader-saf-lab \
+            --package 'system-images;android-35;default;x86_64' --device pixel_2
+          "$sdk/emulator/emulator" -avd ereader-saf-lab -port 5558 -accel on -gpu swiftshader_indirect \
+            -no-window -noaudio -no-snapshot -no-boot-anim -no-metrics -cores 2 -memory 2048 >"$tmp/boot.log" 2>&1 &
+          pid=$!
+          for i in {1..90}; do
+            if [[ "$(timeout 3 adb -s emulator-5558 shell getprop sys.boot_completed | tr -d '\r' || true)" == 1 ]]; then break; fi
+            kill -0 "$pid" || { tail -30 "$tmp/boot.log"; exit 1; }
+            sleep 2
+          done
+          [[ "$(timeout 8 adb -s emulator-5558 shell getprop sys.boot_completed | tr -d '\r')" == 1 ]]
+          adb -s emulator-5558 shell input keyevent 82
+          if ! python3 android-lab/smoke.py --disposable-avd --serial emulator-5558 --apk "$tmp/test.apk"; then
+            adb -s emulator-5558 logcat -d -v brief EReaderSafLab:I AndroidRuntime:E '*:S' | tail -60
+            exit 1
+          fi
