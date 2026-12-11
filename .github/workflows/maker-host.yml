@@ -1,7 +1,7 @@
 name: Maker host tests
 on:
   push:
-    branches: [main]
+    branches: [main, maker-cover-and-expiry-candidate]
     paths: ['maker-emulator/**', '.github/workflows/maker-host.yml']
   pull_request:
     paths: ['maker-emulator/**', '.github/workflows/maker-host.yml']
