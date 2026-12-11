@@ -184,9 +184,12 @@ public final class RecoveryProcessHoldout {
     private static final class FirstDataChannel implements DirectLinkOwner.Channel {
         private final DirectLanChannel actual;
         private final int role;
-        int sentOffer,receivedOffer,receivedAnswer,heldCount;
+        private final boolean holdAnswer;
+        int sentOffer,receivedOffer,receivedAnswer,heldCount,transmittedAnswer;
         DirectLinkOwner.Packet heldAnswer;
-        FirstDataChannel(DirectLanWire wire,int role){actual=new DirectLanChannel(wire);this.role=role;}
+        FirstDataChannel(DirectLanWire wire,int role,boolean holdAnswer){
+            actual=new DirectLanChannel(wire);this.role=role;this.holdAnswer=holdAnswer;
+        }
         private void first(DirectLinkOwner.Packet packet,int kind,int word){
             check(packet.kind==kind&&packet.epoch==1&&packet.round==1&&packet.baud==0&&packet.word==word,
                   "expected first native word of the new cable, distinct from old data");
@@ -199,6 +202,10 @@ public final class RecoveryProcessHoldout {
                 return actual.send(p);
             }
             first(p,DirectLinkOwner.ANSWER,0x9110);
+            if(!holdAnswer){
+                check(transmittedAnswer++==0,"only first native ANSWER forwarded");
+                return actual.send(p);
+            }
             check(heldCount++==0&&heldAnswer==null,"hold exactly one real guest ANSWER");
             // Simulate an async queue which accepted the ANSWER and was
             // then discarded before transmitting it. Not a native ACK.
@@ -209,7 +216,10 @@ public final class RecoveryProcessHoldout {
             if(p!=null&&p.kind==DirectLinkOwner.OFFER){
                 check(role==1&&receivedOffer++==0,"one real receiver OFFER");
                 first(p,DirectLinkOwner.OFFER,0x7210);
-            }else if(p!=null&&p.kind==DirectLinkOwner.ANSWER)receivedAnswer++;
+            }else if(p!=null&&p.kind==DirectLinkOwner.ANSWER){
+                check(role==0&&receivedAnswer++==0,"one actual receiver ANSWER");
+                first(p,DirectLinkOwner.ANSWER,0x9110);
+            }
             return p;
         }
         public boolean isClosed(){return actual.isClosed();}
@@ -218,7 +228,7 @@ public final class RecoveryProcessHoldout {
     private static void cutAfterFirstData(Side fresh,DirectLinkOwner owner,long core,int role,int[] pixels,
             long nonce,long nativeEpoch,long boundary,long frozen,SafeRecoveryWindow admission,
             long now,String session,String peer)throws Exception{
-        FirstDataChannel channel=new FirstDataChannel(fresh.serial,role);
+        FirstDataChannel channel=new FirstDataChannel(fresh.serial,role,true);
         check(owner.start(core,role,channel)&&cycles(core)==frozen,"both bind the fresh cable");
         check(witness(fresh.control,role,4,2,nonce,nativeEpoch,boundary)==2,"start new secondary session");
         int frame=DirectLinkOwner.PENDING;
@@ -262,13 +272,64 @@ public final class RecoveryProcessHoldout {
               "no reuse of first lease and no fresh seal for unequal progress");
         check(witness(fresh.control,role,6,0,nonce,nativeEpoch,boundary)==0,"both retire without a second rejoin");
     }
+    private static void cutAfterJointFirstData(Side fresh,DirectLinkOwner owner,long core,int role,int[] pixels,
+            long nonce,long nativeEpoch,long boundary,long frozen,SafeRecoveryWindow admission,
+            long now,String session,String peer,Path retryInvite,String key)throws Exception{
+        FirstDataChannel channel=new FirstDataChannel(fresh.serial,role,false);
+        check(owner.start(core,role,channel)&&cycles(core)==frozen,"both bind the fresh joint cable");
+        check(witness(fresh.control,role,4,2,nonce,nativeEpoch,boundary)==2,"ready to exchange first fresh word");
+        long began=System.nanoTime();
+        boolean reached=false;
+        while(since(began)<8000){
+            int frame=owner.render(core,0,pixels,since(began));
+            check(frame!=DirectLinkOwner.SOLO&&stat(core,4)==0,"cable stays alive through first mutual IRQ");
+            if(stat(core,2)==5){reached=true;break;}
+            Thread.sleep(frame>=0?15:1);
+        }
+        check(reached&&cycles(core)>frozen&&stat(core,6)==31&&read(core,0x0e00000c,1)==0x10&&
+              DirectLinkNative.transfer(core)==0&&channel.heldCount==0&&channel.heldAnswer==null,
+              "first fresh payload and IRQ actually observed; not merely queued");
+        check(role==0?channel.sentOffer==1&&channel.receivedAnswer==1:
+                      channel.receivedOffer==1&&channel.transmittedAnswer==1,
+              "both actual serial directions used, exactly once");
+        long last=cycles(core);
+        int lastGuestFrames=stat(core,5);
+        // Observation barrier only: these two IRQ counts have no seal,
+        // no commitment to future work and no authority to open a lease.
+        check(witness(fresh.control,role,5,5,nonce,nativeEpoch,boundary)==5,
+              "both observed completion before the cut; no new bilateral idle seal");
+        if(role==0)channel.close();
+        else{
+            began=System.nanoTime();
+            while(!channel.isClosed()&&since(began)<2500)Thread.sleep(5);
+            check(channel.isClosed(),"real EOF observed on first joint fresh data");
+        }
+        check(owner.render(core,0,pixels,now)==DirectLinkOwner.SOLO&&!owner.running()&&
+              !owner.start(core,role,channel),"joint cut retires both owners and their channel");
+        check(cycles(core)==last&&stat(core,5)==lastGuestFrames&&stat(core,2)==5&&stat(core,6)==31&&stat(core,1)==1&&
+              stat(core,4)==0&&read(core,0x0e00000c,1)==0x10&&read(core,0x0e000008,1)==(role==0?0x62:0xae),
+              "both keep exact first payload and IRQ without replay, extra cycles or rollback");
+        check(admission.fresh(now,2,boundary,session,peer,true,true,true,true)==SafeRecoveryWindow.Result.REFUSED,
+              "old grant consumed");
+        check(witness(fresh.control,role,6,0,nonce,nativeEpoch,boundary)==0,"both terminated original fresh cable");
+        try(Side retry=role==0?Side.host(retryInvite,key,nonce):Side.guest(retryInvite)){
+            check(retry.nonce==nonce&&witness(retry.control,role,7,5,nonce,nativeEpoch,5)==5,
+                  "third TLS connection reports matching already applied words only");
+            check(SafeRecoveryWindow.open(2,5,now,5000,session,peer,false,false,false,false)==null,
+                  "no retrospective confirmation or third cable from two new observations");
+            check(witness(retry.control,role,8,0,nonce,nativeEpoch,5)==0,"both refuse a third attach");
+            check(!owner.running()&&retry.serial.poll()==null&&cycles(core)==last&&stat(core,2)==5,
+                  "no native serial traffic or game progress on refused reauthentication");
+        }
+    }
     private static void run(String[] args)throws Exception{
         final int role=Integer.parseInt(args[3]);
         final String scenario=args[4],session="independent-native-seal",peer="fixture-pair";
         check(role==0||role==1,"valid role");
         int revokeRole=scenario.equals("first-cut-host")?0:scenario.equals("first-cut-guest")?1:-1;
         boolean modeCut=scenario.equals("mode-cut-queued")||scenario.equals("mode-cut-observed");
-        boolean dataCut=scenario.equals("data-cut-answer");
+        boolean jointCut=scenario.equals("data-cut-joint-unsealed");
+        boolean dataCut=scenario.equals("data-cut-answer")||jointCut;
         check(scenario.equals("quiet")||scenario.equals("expire")||scenario.equals("leave")||revokeRole>=0||modeCut||dataCut,
               "valid scenario");
         boolean host=role==0;
@@ -345,7 +406,11 @@ public final class RecoveryProcessHoldout {
                     return;
                 }
                 if(dataCut){
-                    cutAfterFirstData(fresh,owner,core,role,pixels,old.nonce,nativeEpoch,boundary,frozen,admission,now,session,peer);
+                    if(jointCut)
+                        cutAfterJointFirstData(fresh,owner,core,role,pixels,old.nonce,nativeEpoch,boundary,frozen,admission,
+                                              now,session,peer,rendezvous.resolve("retry"),args[2]);
+                    else
+                        cutAfterFirstData(fresh,owner,core,role,pixels,old.nonce,nativeEpoch,boundary,frozen,admission,now,session,peer);
                     System.out.println("INDEPENDENT_LINK_OK "+scenario+" role="+role+" paused after first data at IRQs="+stat(core,2));
                     return;
                 }

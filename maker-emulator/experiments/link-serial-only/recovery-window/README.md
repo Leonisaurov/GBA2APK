@@ -210,3 +210,15 @@ permission cannot be replayed; unequal confirmed progress does not
 create a second recovery seal. This does not reconcile the two games
 or demonstrate automatic continuation, Android, arbitrary network
 cuts, or a production protocol.
+
+A separate second-connection cutoff forwards the first new OFFER *and*
+ANSWER over actual TLS. Two independent cores each reach their fifth
+native IRQ and retain the new payload in their own SRAM; no sixth word
+starts. The sidecar reports observations for the test, but no new idle
+seal has been committed when the serial socket is cut. Both cores retain
+the fifth IRQ and exact pre-cut counters. A third, freshly authenticated
+TLS connection compares the equal observations and still obtains no
+admission: equal counts cannot recreate a missing pre-cut seal, and the
+old grant is already consumed. No core is attached on the third
+connection. This is a test policy, not a production acknowledgment
+protocol or a proof of automatic recovery.
