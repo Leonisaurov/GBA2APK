@@ -43,8 +43,15 @@ function inspect(rom,p){
     const h=a=>rom.readUInt16LE(a),w=a=>rom.readUInt32LE(a);
     if(p<0xcc||p+4>rom.length)return null;
     const hi=h(p),lo=h(p+2);
-    if((hi&0xf800)!==0xf000||(lo&0xf800)!==0xf800||
-       h(p-10)!==0x2102||h(p-8)!==0x4249||h(p-6)!==0x4008)return null;
+    if((hi&0xf800)!==0xf000||(lo&0xf800)!==0xf800)return null;
+    // Three exact producer forms have the same R0' = R0 & ~1 relation.
+    // Preserve their original flags and R1 writes; only prove the source
+    // argument. R1/R2 are still established by their following literals.
+    const clear0=h(p-10),clear1=h(p-8),clear2=h(p-6);
+    if(!(clear0===0x2102&&clear1===0x4249&&clear2===0x4008|| // NEG mask
+         clear0===0x2101&&clear1===0x4388&&clear2===0x46c0|| // BICS R0,R1
+         clear0===0x0840&&clear1===0x0040&&clear2===0x46c0)) // LSRS/LSLS R0,#1
+        return null;
     const wrapper=p+4+(signed(hi&2047,11)<<12)+2*(lo&2047);
     if(wrapper<0xc0||wrapper+4>rom.length||h(wrapper)!==0xdf0b||h(wrapper+2)!==0x4770)return null;
     const literal=(site,reg)=>{
