@@ -152,3 +152,17 @@ also needs a conditional native endpoint for the existing Direct core and
 must define whether a native queued strip blocks Link or is cleared safely
 before admitting it. This prototype adds no Player menu, native product
 endpoint, camera or new permissions.
+
+### Staged Direct Player queue-only lab
+
+`bash direct-lab/check.sh` uses the hardening patch, Maker's pinned mGBA
+`MGBA_SOURCE` and `MGBA_HOST`, and `JNI_HEADERS` for Direct co-op declarations.
+It builds a disposable copy of the actual Direct sources; it neither changes
+the Player nor installs a new APK. Its queue call writes no guest scanner
+registers or frames. An authored ARM cartridge reads A and issues the first
+scanner edge inside an ordinary Direct frame; no input or B did not consume
+the strip. The core reports the expected dot and unchanged SRAM. It also
+refuses queued/Link overlap from either order, duplicate and malformed raw
+input, foreign caller thread, and ordinary cartridges. Link attach is tested
+only as admission; no link packets, active-scan link policy, Android bridge,
+real cards or production endpoints are tested.
