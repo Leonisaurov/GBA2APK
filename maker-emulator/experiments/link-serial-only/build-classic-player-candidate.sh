@@ -32,11 +32,18 @@ java -cp "$bt/lib/d8.jar" com.android.tools.r8.D8 --release --min-api 26 --lib "
 "$bt/aapt2" link --manifest "$temp/manifest.xml" --min-sdk-version 26 --target-sdk-version 34 \
     -I "$jar" -R "$temp/res.zip" -o "$temp/player-template.apk"
 python3 "$root/scripts/zip-append.py" "$temp/player-template.apk" "$temp/dex" "$PLAYER_LIBRARIES" "$temp/assets"
-for role in 0 1; do
+roles=(0 1)
+if [[ "${MAKER_BT_SOLO_UPGRADE_FIXTURE:-0}" == 1 ]]; then
+    [[ "${MAKER_BT_GENERATED_CI:-0}" == 0 ]] || exit 64
+    roles=(0)
+fi
+for role in "${roles[@]}"; do
     bash build-sdk-player-fixture.sh "$temp/player-template.apk" "$out/role$role" "$role"
     "$bt/aapt2" dump permissions "$out/role$role/link-role$role-qa.apk" |
         grep -F 'android.permission.BLUETOOTH_CONNECT'
     "$bt/apksigner" verify "$out/role$role/link-role$role-qa.apk"
 done
-! cmp -s "$out/role0/component.txt" "$out/role1/component.txt"
-echo 'PASS separate signed Maker-materialized synthetic Player candidate APKs'
+if [[ "${#roles[@]}" == 2 ]]; then
+    ! cmp -s "$out/role0/component.txt" "$out/role1/component.txt"
+fi
+echo 'PASS signed Maker-materialized synthetic Player candidate APKs'

@@ -18,7 +18,9 @@ for v in 201 202; do
       { tail -30 "$scratch/v$v.log" >&2;exit 1; }
 done
 bt="$ANDROID_SDK_ROOT/build-tools/35.0.0"
-for role in 0 1; do
+roles=(0 1)
+if [[ "${MAKER_BT_SOLO_UPGRADE_FIXTURE:-0}" == 1 ]]; then roles=(0); fi
+for role in "${roles[@]}"; do
     for version in 201 202; do
         apk="$scratch/v$version/role$role/link-role$role-qa.apk"
         "$bt/apksigner" verify --print-certs "$apk" |
@@ -33,5 +35,5 @@ for role in 0 1; do
     cmp "$scratch/role$role-v201.cert" "$scratch/role$role-v202.cert"
     cmp "$scratch/v201/role$role/component.txt" "$scratch/v202/role$role/component.txt"
 done
-cmp "$scratch/role0-v202.cert" "$scratch/role1-v202.cert"
+if [[ "${#roles[@]}" == 2 ]]; then cmp "$scratch/role0-v202.cert" "$scratch/role1-v202.cert"; fi
 echo 'PASS normal GUI APK: version advances and package/certificate are stable, no test handoff or debug flag'

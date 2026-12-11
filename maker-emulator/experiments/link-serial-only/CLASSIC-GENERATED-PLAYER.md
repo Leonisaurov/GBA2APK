@@ -147,3 +147,19 @@ If emulator Android blocks clipboard focus or the protected-dialog
 accessibility action, report the failing phase; do not fall back to
 injecting an invite into the Player, overriding the OS or calling an
 application method directly. The opt-in workflow is not yet executed.
+
+### Short independent update gate
+
+If the two-AVD Bluetooth, clipboard and cleanup milestones are already
+verified, dispatch `maker-classic-solo-upgrade.yml -f qa=true` once
+instead of rerunning them. This uses a single clean Android 35 emulator
+and an authored solo cartridge with the same visible blue/green
+witnesses, no Bluetooth pairing, no auxiliary APK, no Player storage
+access and no test instrumentation. An actual on-screen A gesture causes
+blue→green. The real save button must save green, and the real resume
+toggle is set off. Android installs non-debug versionCode 202 over
+versionCode 201 with the exact same package and disposable QA signer.
+The new process must initially draw blue (resume off) and the actual
+quick-load button must restore the pre-update green save. This isolates
+the packaging/retention question from the separately proven Bluetooth
+menu/clipboard transport; it does not certify public signing or release.

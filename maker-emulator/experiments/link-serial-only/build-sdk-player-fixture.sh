@@ -18,7 +18,15 @@ grep -Eq "^package: name='app[.]gbamaker[.]game[.]g0000000000000000'.* versionNa
 for name in INTERNET ACCESS_NETWORK_STATE; do
     grep -Fq "android.permission.$name" "$scratch/permissions"
 done
-bash ./build-android-a-fixtures.sh "$scratch"
+if [[ "${MAKER_BT_SOLO_UPGRADE_FIXTURE:-0}" == 1 ]]; then
+    [[ "$role" == 0 ]] || exit 64
+    "$GBA_LLVM/clang" --target=arm-none-eabi -mcpu=arm7tdmi -marm -Os -Wall -Wextra -Werror \
+        -ffreestanding -fno-builtin -nostdlib -fuse-ld=lld -Wl,-T,rearm.ld \
+        rearm-header.s solo-upgrade-fixture.c -o "$scratch/solo.elf"
+    "$GBA_LLVM/llvm-objcopy" -O binary "$scratch/solo.elf" "$scratch/link-a-role0.gba"
+else
+    bash ./build-android-a-fixtures.sh "$scratch"
+fi
 fixture_key="$scratch/fixture.p12"
 if [[ -n "${MAKER_LINK_STABLE_QA_KEY:-}" ]]; then
     [[ "$MAKER_LINK_STABLE_QA_KEY" == /* && -f "$MAKER_LINK_STABLE_QA_KEY" ]] || exit 64
