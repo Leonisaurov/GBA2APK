@@ -237,6 +237,7 @@
         "palette-large-frame",
         "dynamic-bios-resources",
         "dynamic-bios-lz77-physical-window",
+        "dynamic-bios-rle-vram",
         "forced-resource-variants",
         "fastset-rgb-palette",
         "string-consumer-literals",
@@ -1191,6 +1192,9 @@
     },
     "resource-contract": {
       "bash": "factory/check-compiler-contract.sh"
+    },
+    "dynamic-bios-rle-vram": {
+      "node": "tools/tests/dynamic-bios-rle-vram.js"
     },
     "dynamic-bios-lz77-physical-window": {
       "node": "tools/tests/dynamic-bios-lz77-physical-window.js"

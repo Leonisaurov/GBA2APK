@@ -6,7 +6,13 @@
 const assert=require("node:assert/strict"),fs=require("node:fs"),os=require("node:os"),
     path=require("node:path"),{spawnSync}=require("node:child_process");
 const root=process.env.GBA_RLE15_ROOT||path.resolve(__dirname,"../..");
-const expectReference=process.argv.includes("--expect-reference");
+const flags=process.argv.slice(2),mode=flags.find(a=>a.startsWith("--")),tools=flags.filter(a=>!a.startsWith("--"));
+assert.ok(tools.length<=1&&flags.length===tools.length+Number(!!mode)&&
+    (!mode||mode==="--legacy-baseline"||mode==="--expect-reference"),
+    "usage: node dynamic-bios-rle-vram.js [trusted-mGBA-oracle] [--legacy-baseline]");
+const expectReference=mode!=="--legacy-baseline";
+const oracle=tools[0]&&path.resolve(tools[0]);
+assert.ok(!oracle||expectReference,"legacy mode does not compare with the current oracle");
 const java=process.env.JAVA_HOME?path.join(process.env.JAVA_HOME,"bin","java"):"java";
 const javaSources=d=>fs.readdirSync(d).filter(n=>n.endsWith(".java")).sort().map(n=>path.join(d,n));
 function run(exe,args) {
@@ -35,6 +41,7 @@ function probe(thumb,detached,work) {
     fs.writeFileSync(cart,fixture(thumb));
     run(process.execPath,["tools/recompiler.js",cart,"96","--profile","tools/profile-empty.json",
         "--java-dir",out,...(detached?["--no-cartridge"]:[])]);
+    const expected=detached&&oracle?run(oracle,[cart,thumb?"thumb":"arm"]).trim().split("\n").sort():null;
     if(detached)fs.unlinkSync(cart);
     fs.writeFileSync(probeFile,`
 package com.gba2apk.game;
@@ -100,6 +107,11 @@ final class RleVramProbe {
         check(g.R[0]==(reference?src+4+input.length:src)&&g.R[1]==(reference?dst+logical:dst),"R0/R1");
         check(g.R[2]==0x55&&g.R[3]==0xa6&&g.R[7]==0x1b,"unrelated registers and guest continuation");
         check((g.CPSR&32)==${thumb?32:0},"ISA mode");
+        if(Program.NO_CARTRIDGE&&reference) {
+            System.out.printf("%08x %08x %08x %08x",src,dst,g.R[0],g.R[1]);
+            for(int j=dst-2;j<dst+logical;j+=2)System.out.printf(" %04x",g.rh(j));
+            System.out.println();
+        }
     }
     static void reject(byte[] rom,int src,int dst,int size,int[] input,String reason){
         Game g=seed(rom,src,dst,size,input);
@@ -145,11 +157,14 @@ final class RleVramProbe {
     run(java,["-Xmx260m","-XX:ActiveProcessorCount=1","-m","jdk.compiler/com.sun.tools.javac.Main",
         "-source","8","-target","8","-d",classes,...javaSources(out),
         ...javaSources(path.join(root,"java/src/com/gba2apk/game")),probeFile]);
-    assert.equal(run(java,["-Xmx128m","-cp",classes,"com.gba2apk.game.RleVramProbe",cart]).trim(),
-        "SWI15 paired payload and explicit padding outcomes");
+    const lines=run(java,["-Xmx128m","-cp",classes,"com.gba2apk.game.RleVramProbe",cart]).trim().split("\n");
+    assert.equal(lines.pop(),"SWI15 paired payload and explicit padding outcomes");
+    assert.equal(lines.length,detached&&expectReference?18:0);
+    if(expected)assert.deepEqual(lines.sort(),expected);
 }
 const temp=fs.mkdtempSync(path.join(os.tmpdir(),"gba-rle15-"));
 try {
     for(const thumb of [false,true])for(const detached of [true,false])probe(thumb,detached,temp);
     console.log("SWI15 ARM/Thumb: 72 positive payload/padding controls, 4 legacy overlaps, 6 truncations, 10 boundary controls ("+(expectReference?"reference":"baseline")+")");
+    if(oracle)console.log("36 detached ARM/Thumb cases matched the stock mGBA HLE bytes and consumed positions exactly");
 }finally{fs.rmSync(temp,{recursive:true,force:true});}
