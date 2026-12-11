@@ -117,6 +117,87 @@ class Maker(history.Device):
         raise AssertionError('Android 35 SAF Save not safely available: '+last)
 
 
+def player_focus_state(window_sections, activity_rows, nodes, package):
+    # 'unknown' from one dump must not shadow an identified owner in another.
+    # Ambiguous non-null focus never authorizes input.
+    seen = {dual.focus_kind(raw.encode(),package) for raw in window_sections} - {'unknown'}
+    for raw in window_sections:
+        owners = focused_display_owners(raw)
+        if len(owners) > 1:
+            return 'other-window'
+    focus = next(iter(seen)) if len(seen) == 1 else 'unknown' if not seen else 'other-window'
+    resumed = dual.resumed_game(activity_rows.encode(),package)
+    if focus == 'immersive-confirmation':
+        return 'immersive-confirmation' if resumed else 'other-window'
+    if focus not in ('game','app-window','unknown'):
+        return focus
+    if resumed and dual.ui_owner(nodes,package) == 'player':
+        return 'player-owned-other-window' if focus == 'app-window' else 'player-direct'
+    return 'unavailable'
+
+
+class Api35Player(resume.Device):
+    def foreground(self):
+        windows = [self.lab_output('shell','dumpsys','window',section) or ''
+                   for section in ('windows','displays')]
+        if all(dual.focus_kind(raw.encode(),self.player)=='unknown' for raw in windows):
+            windows.append(self.lab_output('shell','dumpsys','window') or '')
+        activities = self.lab_output('shell','dumpsys','activity','activities') or ''
+        try:
+            nodes = self.dump()
+        except (subprocess.CalledProcessError,subprocess.TimeoutExpired,ET.ParseError):
+            nodes = []
+        return player_focus_state(windows,activities,nodes,self.player),nodes
+
+    def current_focus(self):
+        state,_ = self.foreground()
+        return state
+
+    def viewport(self):
+        stop = time.monotonic()+24
+        while time.monotonic() < stop:
+            try:
+                size = self.lab_output('shell','wm','size')
+                density = self.lab_output('shell','wm','density')
+                image = subprocess.check_output(self.cmd+['exec-out','screencap','-p'],timeout=6)
+                display = resume.lab.png_viewport(image)
+                if (resume.lab.window_override(size or '')==(400,720) and
+                        resume.lab.window_override(density or '',density=True)==160 and display==(720,400)):
+                    return display
+            except (subprocess.SubprocessError,ValueError):
+                pass
+            time.sleep(.3)
+        raise AssertionError('Android 35 did not produce an attested 720x400 landscape viewport')
+
+    def wait_toolbar(self,seconds=65,pause=time.sleep):
+        stop = time.monotonic()+seconds
+        last = 'unavailable'
+        owner = 'empty'
+        dismissed = False
+        while time.monotonic()<stop:
+            last,nodes = self.foreground()
+            owner = dual.ui_owner(nodes,self.player)
+            if last == 'immersive-confirmation' and not dismissed:
+                # Only acknowledge the platform's exact tutorial, not an
+                # app error, permission prompt, or arbitrary Android OK.
+                target = dual.fullscreen_prompt(nodes,self.viewport())
+                if target is not None:
+                    confirm,after = self.foreground()
+                    same = dual.fullscreen_prompt(after,(720,400)) if confirm==last else None
+                    if same is not None and same.get('bounds') == target.get('bounds'):
+                        self.click(same)
+                        dismissed = True
+                        print('PASS Android 35 exact fullscreen tutorial acknowledged',flush=True)
+            elif last in ('player-direct','player-owned-other-window'):
+                exact = [n for n in nodes if self.word('Menú del juego')(n) and resume.lab.actionable(n)]
+                if len(exact)==1:
+                    print('PASS owned Player toolbar and exact resumed activity on Android 35',flush=True)
+                    return exact[0]
+            pause(.25)
+        raise AssertionError(f'Android 35 Player toolbar unverified; observed-focus={last}; ui-owner={owner}; '
+                             f'fullscreen-acknowledged={dismissed}; {self.diagnostic()}')
+
+
 def app_id(args, apk, expected_package, version):
     package, code, name, labels, _ = history.app_identity(args.aapt2, apk)
     assert re.fullmatch(expected_package, package) and (code, name) == version
@@ -135,7 +216,7 @@ def permission_state(dev, application):
 def run(args):
     assert os.getenv('RUNNER_ENVIRONMENT') == 'github-hosted' and args.disposable_avd
     assert args.serial == 'emulator-5558' and os.access('/dev/kvm', os.R_OK | os.W_OK)
-    d = resume.Device(args.adb, args.serial)
+    d = Api35Player(args.adb, args.serial)
     for prop, value in (('ro.kernel.qemu','1'), ('sys.boot_completed','1'), ('ro.build.version.sdk','35')):
         assert d.run('shell','getprop',prop) == value
     assert not re.search(r'(?m)^package:app\.gbamaker\.(maker|game\.)',
@@ -260,7 +341,26 @@ def self_test():
     assert not picked(tree(button.replace('Save','Replace')),active,resumed)
     assert not picked(tree(button.replace('[390,120]','[401,120]')),active,resumed)
     assert not picked(tree(button.replace('enabled="true"','enabled="false"')),active,resumed)
-    print('PASS SAF API35 focus, owned control, installer/intermediate, stale and clipping contrasts; no Android execution')
+    print('PASS SAF API35 focus, owned control, installer/intermediate, stale and clipping contrasts')
+    app = 'app.gbamaker.game.g0123456789abcdef'
+    resumed_game = 'topResumedActivity=ActivityRecord{aabb u0 '+app+'/com.gitsnup.mgbaandroid.DirectActivity t12}'
+    window_game = 'mCurrentFocus=Window{aabb u0 '+app+'/com.gitsnup.mgbaandroid.DirectActivity}'
+    modal_window = 'mCurrentFocus=Window{aabb u0 ImmersiveModeConfirmation}'
+    player = [ET.Element('node',{'package':app,'text':'Menú del juego'})]
+    system = [ET.Element('node',{'package':'com.android.systemui'})]
+    f = lambda rows,activity,nodes:player_focus_state(rows,activity,nodes,app)
+    assert f([absent,window_game],resumed_game,player)=='player-direct'
+    assert f([absent],resumed_game,player)=='player-direct'
+    assert f([absent],resumed_game,[])=='unavailable'
+    assert f([absent],resumed_game,system)=='unavailable'
+    assert f([window_game],resumed,player)=='unavailable'
+    assert f([foreign],resumed_game,player)=='other-window'
+    assert f([window_game,foreign],resumed_game,player)=='other-window'
+    assert f([window_game+'\n'+foreign],resumed_game,player)=='other-window'
+    assert f([modal_window],resumed_game,system)=='immersive-confirmation'
+    assert f([modal_window],resumed,system)=='other-window'
+    assert not dual.fullscreen_prompt(system,(720,400))
+    print('PASS API35 Player focus, rotated viewport helpers, foreign-window and exact tutorial gating; no Android execution')
 
 
 if __name__ == '__main__':
