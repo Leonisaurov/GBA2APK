@@ -341,3 +341,11 @@ replacement's owner callback. The obsolete endpoint alone closes; it can
 neither clear the replacement reservation nor cancel the one replacement
 begin. These are modeled callback orders, not Android scheduling, actual
 Bluetooth I/O, permission revocation, or production recovery.
+
+The disposable AOSP Player probe additionally parks the real owner Handler,
+queues ordinary authenticated cable admission, scoped Wi-Fi stop and Bluetooth
+replacement through the copied Activity, then releases the FIFO. It requires the
+old channel to close without traffic, and the new owner to publish a native MODE
+on a synthetic endpoint before normal teardown. The separate raw receipt is
+`LINK_ACTIVITY_REPLACEMENT_FIFO_OK`. This exercises admission, not Bluetooth
+pairing/radio, framework permission changes, or Player recovery in production.

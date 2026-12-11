@@ -8,6 +8,8 @@ import android.content.Intent;
 import android.os.Bundle;
 import android.os.SystemClock;
 import android.widget.Button;
+import java.util.concurrent.CountDownLatch;
+import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.concurrent.atomic.AtomicInteger;
 import java.util.function.BooleanSupplier;
@@ -21,6 +23,16 @@ public final class RecoveryLifecycleProbe extends Instrumentation {
         public DirectLinkOwner.Packet poll(){traffic.incrementAndGet();return null;}
         public boolean isClosed(){return closed.get();}
         public void close(){closed.set(true);}
+    }
+    private static final class ReplacementChannel implements DirectLinkOwner.Channel {
+        final AtomicInteger closed=new AtomicInteger(), modes=new AtomicInteger(), other=new AtomicInteger();
+        public boolean send(DirectLinkOwner.Packet p){
+            if(p.kind==DirectLinkOwner.MODE)modes.incrementAndGet();else other.incrementAndGet();
+            return !isClosed();
+        }
+        public DirectLinkOwner.Packet poll(){return null;}
+        public boolean isClosed(){return closed.get()!=0;}
+        public void close(){closed.incrementAndGet();}
     }
     @Override public void onCreate(Bundle args){super.onCreate(args);start();}
     private static void require(boolean good,String why){if(!good)throw new AssertionError(why);}
@@ -51,6 +63,36 @@ public final class RecoveryLifecycleProbe extends Instrumentation {
         runOnMainSync(()->require(!player.labProbeCableStarted()&&channel.traffic.get()==0,
                                  "revoked prompt initiated a cable or sent data"));
     }
+    private void replacement(DirectActivity player) throws InterruptedException {
+        CountDownLatch entered=new CountDownLatch(1), release=new CountDownLatch(1), drained=new CountDownLatch(1);
+        AtomicBoolean timedOut=new AtomicBoolean();
+        DeniedChannel old=new DeniedChannel();
+        ReplacementChannel next=new ReplacementChannel();
+        try{
+            runOnMainSync(()->require(player.labProbePostToOwner(()->{
+                entered.countDown();
+                try{if(!release.await(5,TimeUnit.SECONDS))timedOut.set(true);}
+                catch(InterruptedException interrupted){Thread.currentThread().interrupt();timedOut.set(true);}
+            }),"could not queue owner barrier"));
+            require(entered.await(3,TimeUnit.SECONDS),"owner barrier never entered");
+            runOnMainSync(()->{
+                require(player.labProbeReserveReplacement(old,next),"could not queue replacement in actual Activity");
+                require(!old.closed.get()&&!next.isClosed()&&!player.labProbeOwnsCable(),
+                        "owner callbacks crossed the barrier");
+                require(player.labProbePostToOwner(drained::countDown),"could not queue replacement receipt");
+            });
+        }finally{release.countDown();}
+        require(drained.await(4,TimeUnit.SECONDS)&&!timedOut.get(),"owner did not drain replacement callbacks");
+        eventually(()->player.labProbeOwnsCable()&&next.modes.get()>0,4000,"replacement did not announce native mode");
+        requiredReplacementState(old,next);
+        runOnMainSync(player::stopLink);
+        eventually(()->!player.labProbeCableStarted()&&next.closed.get()==1,4000,"replacement did not retire normally");
+        require(next.closed.get()==1&&old.traffic.get()==0,"retirement acted on the wrong channel");
+    }
+    private static void requiredReplacementState(DeniedChannel old,ReplacementChannel next){
+        require(old.closed.get()&&old.traffic.get()==0&&!next.isClosed()&&next.other.get()==0,
+                "obsolete Wi-Fi callback affected the replacement, or unexpected data was sent");
+    }
     @Override public void onStart(){
         Bundle out=new Bundle();
         try{
@@ -76,6 +118,8 @@ public final class RecoveryLifecycleProbe extends Instrumentation {
             waitForIdleSync();
             retired(player,optout,optoutDialog);
 
+            replacement(player);
+
             DeniedChannel background=new DeniedChannel();
             AlertDialog stale=prompt(player,background);
             require(getUiAutomation().performGlobalAction(AccessibilityService.GLOBAL_ACTION_HOME),
@@ -87,7 +131,8 @@ public final class RecoveryLifecycleProbe extends Instrumentation {
             retired(player,background,stale);
 
             out.putString("recovery_lifecycle","RECOVERY_PLAYER_LIFECYCLE_OK");
-            out.putString("stream","\nRECOVERY_PLAYER_LIFECYCLE_OK\n");
+            out.putString("link_replacement","LINK_ACTIVITY_REPLACEMENT_FIFO_OK");
+            out.putString("stream","\nLINK_ACTIVITY_REPLACEMENT_FIFO_OK\nRECOVERY_PLAYER_LIFECYCLE_OK\n");
             finish(Activity.RESULT_OK,out);
         }catch(Throwable failure){
             out.putString("stream","\nRECOVERY_PLAYER_LIFECYCLE_FAILED: "+failure.getMessage()+"\n");

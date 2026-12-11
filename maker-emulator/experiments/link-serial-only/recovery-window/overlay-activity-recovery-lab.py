@@ -140,6 +140,17 @@ if len(sys.argv)==4 and sys.argv[3]=="--lifecycle-probe":
     boolean labProbeCableStarted(){return cable.running()||cableAttempt.starting();}
     AlertDialog labProbeDialog(){return labDecisionDialog;}
     void labProbeDisableWifi(){disableLanLink();}
+    boolean labProbeReserveReplacement(DirectLinkOwner.Channel old,DirectLinkOwner.Channel next){
+        if(!labProbeReady()||labProbeCableStarted()||labProbeHeld())return false;
+        startAuthenticatedLink(0,old,DirectCableAttempt.Transport.WIFI);
+        if(!cableAttempt.starting())return false;
+        stopLanLink();
+        startAuthenticatedLink(0,next,DirectCableAttempt.Transport.BLUETOOTH);
+        return cableAttempt.starting();
+    }
+    boolean labProbePostToOwner(Runnable r){return queue!=null&&queue.post(r);}
+    boolean labProbeOwnsCable(){return cable.running();}
+
     void labProbeStage(DirectLinkOwner.Channel channel){
         if(!labProbeReady()){channel.close();return;}
         lanOptIn.setEnabled(true); // in-memory opt-in, not a peer choice or saved production setting

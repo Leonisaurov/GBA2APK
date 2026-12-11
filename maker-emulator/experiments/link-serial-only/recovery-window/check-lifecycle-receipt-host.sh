@@ -28,6 +28,8 @@ case "$*" in
       duplicate_marker) printf '%s\n' 'INSTRUMENTATION_RESULT: recovery_lifecycle=old' 'INSTRUMENTATION_RESULT: recovery_lifecycle=RECOVERY_PLAYER_LIFECYCLE_OK' ;;
       *) printf 'INSTRUMENTATION_RESULT: recovery_lifecycle=RECOVERY_PLAYER_LIFECYCLE_OK\r\n' ;;
     esac
+    if [[ $LAB_RECEIPT_CASE != missing_replacement ]]; then printf 'INSTRUMENTATION_RESULT: link_replacement=LINK_ACTIVITY_REPLACEMENT_FIFO_OK\r\n'; fi
+    if [[ $LAB_RECEIPT_CASE == duplicate_replacement ]]; then echo 'INSTRUMENTATION_RESULT: link_replacement=old'; fi
     if [[ $LAB_RECEIPT_CASE == duplicate_code ]]; then echo 'INSTRUMENTATION_CODE: 0'; fi
     if [[ $LAB_RECEIPT_CASE == missing_code ]]; then exit 0; fi
     if [[ $LAB_RECEIPT_CASE == bad_code ]]; then echo 'INSTRUMENTATION_CODE: 0'; else printf 'INSTRUMENTATION_CODE: -1\r\n'; fi
@@ -37,15 +39,16 @@ esac
 BASH
 chmod 700 "$tmp/adb" "$tmp/aapt2"
 export ADB="$tmp/adb" ANDROID_SDK35_BUILD_TOOLS="$tmp" LAB_CLEANUP="$tmp/cleanup"
-for scenario in valid pretty fake_status duplicate_marker duplicate_code missing_marker missing_code bad_code; do
+for scenario in valid pretty fake_status duplicate_marker duplicate_code missing_marker missing_code bad_code missing_replacement duplicate_replacement; do
   export LAB_RECEIPT_CASE="$scenario"
   rm -f "$LAB_CLEANUP"
   if bash run-activity-lifecycle-avd.sh emulator-5554 "$tmp/lab.apk" >"$tmp/output" 2>&1; then
     [[ $scenario == valid ]] || { echo "Accepted bad result: $scenario" >&2; exit 1; }
+    grep -Fxq 'INSTRUMENTATION_RESULT: link_replacement=LINK_ACTIVITY_REPLACEMENT_FIFO_OK' "$tmp/output"
     grep -Fxq 'INSTRUMENTATION_CODE: -1' "$tmp/output"
   else
     [[ $scenario != valid ]] || { cat "$tmp/output" >&2; exit 1; }
   fi
   grep -Fxq 'removed' "$LAB_CLEANUP"
 done
-echo 'PASS lifecycle runner accepts raw success and rejects seven incomplete, ambiguous or failing receipt formats'
+echo 'PASS lifecycle runner accepts raw success and rejects nine incomplete, ambiguous or failing receipt formats'
