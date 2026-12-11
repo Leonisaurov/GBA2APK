@@ -19,12 +19,17 @@ grep -Fq "package: name='$pkg'" "$tmp/badging"
 ! grep -q '^package:' "$tmp/existing" || { echo 'Use a blank emulator; the lab package already exists.' >&2; exit 67; }
 "${adb[@]}" install "$apk"
 installed=1
-if ! timeout 75 "${adb[@]}" shell am instrument -w "$pkg/com.gitsnup.mgbaandroid.RecoveryLifecycleProbe" >"$tmp/result"; then
+if ! timeout 75 "${adb[@]}" shell am instrument -w -r "$pkg/com.gitsnup.mgbaandroid.RecoveryLifecycleProbe" >"$tmp/result"; then
   tail -n 20 "$tmp/result" >&2;exit 1
 fi
 tr -d '\r' <"$tmp/result" >"$tmp/normalized"
-if ! grep -qx 'RECOVERY_PLAYER_LIFECYCLE_OK' "$tmp/normalized" ||
-   ! grep -qx 'INSTRUMENTATION_CODE: -1' "$tmp/normalized"; then
+# Pretty output (-w without -r) prints a supplied stream and suppresses the result code.
+marker='INSTRUMENTATION_RESULT: recovery_lifecycle=RECOVERY_PLAYER_LIFECYCLE_OK'
+code='INSTRUMENTATION_CODE: -1'
+if [[ "$(grep -c '^INSTRUMENTATION_RESULT: recovery_lifecycle=' "$tmp/normalized")" != 1 ||
+      "$(grep -c '^INSTRUMENTATION_CODE:' "$tmp/normalized")" != 1 ]] ||
+   ! grep -Fxq "$marker" "$tmp/normalized" || ! grep -Fxq "$code" "$tmp/normalized"; then
   tail -n 20 "$tmp/normalized" >&2;exit 1
 fi
+printf '%s\n' "$marker" "$code"
 echo 'PASS AOSP lifecycle: local decline, Wi-Fi opt-out, Home pause, and stale consent are fenced'

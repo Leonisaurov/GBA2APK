@@ -325,3 +325,11 @@ code; the package and AVD are removed. No key, app, ROM, screenshot, log
 archive, cache or release is uploaded by this workflow. Local
 compile-only checks do not execute this workflow; the runtime evidence
 must come from the exact branch run.
+
+The AVD runner requests raw `am instrument -w -r` output and requires
+exactly one structured final success marker and one final Android result
+code of `-1`. AOSP's pretty mode can emit only the supplied stream,
+even when the test finishes successfully, so its readable marker alone
+does not qualify as a pass. The local mocked-ADB contract test covers
+that truncated form, status-only, missing/duplicate marker, and
+missing/duplicate/unsuccessful code before the workflow installs the SDK.

@@ -86,6 +86,7 @@ public final class RecoveryLifecycleProbe extends Instrumentation {
             waitForIdleSync();
             retired(player,background,stale);
 
+            out.putString("recovery_lifecycle","RECOVERY_PLAYER_LIFECYCLE_OK");
             out.putString("stream","\nRECOVERY_PLAYER_LIFECYCLE_OK\n");
             finish(Activity.RESULT_OK,out);
         }catch(Throwable failure){

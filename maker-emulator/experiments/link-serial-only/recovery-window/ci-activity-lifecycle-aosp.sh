@@ -44,6 +44,9 @@ if find "$lab/source" -type l -print -quit | grep -q . ||
     exit 65
 fi
 
+probe="$lab/source/maker-emulator/experiments/link-serial-only/recovery-window"
+bash "$probe/check-lifecycle-receipt-host.sh"
+
 runner_sdk="${ANDROID_SDK_ROOT:-${ANDROID_HOME:?No runner SDK}}"
 export JAVA_HOME="$JAVA_HOME_21_X64"
 export PATH="$JAVA_HOME/bin:$PATH" KEYTOOL="$JAVA_HOME/bin/keytool"
@@ -71,7 +74,6 @@ echo 'PASS isolated SDK35 AOSP x86_64 inputs and KVM verified'
 export NATIVE_OUT="$lab/native" MGBA_BUILD_BASE="$lab/native" NATIVE_JOBS=2
 export PLAYER_LIBRARIES="$lab/fixture-libs" MAKER_PLAYER_FIXTURE_LIBS="$lab/fixture-libs"
 scripts="$lab/source/maker-emulator/scripts"
-probe="$lab/source/maker-emulator/experiments/link-serial-only/recovery-window"
 bash "$scripts/build-native.sh" x86_64 >"$lab/native.log" 2>&1 || { tail -n 35 "$lab/native.log" >&2; exit 1; }
 bash "$scripts/build-direct-native.sh" x86_64
 test -s "$PLAYER_LIBRARIES/x86_64/libmain.so"

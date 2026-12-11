@@ -1,0 +1,51 @@
+#!/usr/bin/env bash
+# Tests runner commands and strict decoding of synthetic am output, no AVD.
+set -euo pipefail
+cd "$(dirname "$0")"
+tmp="$(mktemp -d)"; trap 'rm -rf -- "$tmp"' EXIT
+touch "$tmp/lab.apk"
+cat > "$tmp/aapt2" <<'BASH'
+#!/usr/bin/env bash
+[[ $1 == dump && $2 == badging ]] || exit 5
+echo "package: name='app.gbamaker.recoverylifecyclelab' versionCode='33' versionName='fixture'"
+BASH
+cat > "$tmp/adb" <<'BASH'
+#!/usr/bin/env bash
+set -eu
+[[ $1 == -s && $2 == emulator-5554 ]] || exit 6
+shift 2
+case "$*" in
+  'shell getprop ro.kernel.qemu') echo 1 ;;
+  'shell getprop ro.build.version.sdk') echo 35 ;;
+  'shell pm path app.gbamaker.recoverylifecyclelab') exit 1 ;;
+  install*) [[ -f $2 ]] ;;
+  'uninstall app.gbamaker.recoverylifecyclelab') echo removed >> "$LAB_CLEANUP" ;;
+  'shell am instrument -w -r app.gbamaker.recoverylifecyclelab/com.gitsnup.mgbaandroid.RecoveryLifecycleProbe')
+    case "$LAB_RECEIPT_CASE" in
+      pretty) printf '\nRECOVERY_PLAYER_LIFECYCLE_OK\n\n'; exit 0 ;;
+      fake_status) echo 'INSTRUMENTATION_STATUS: recovery_lifecycle=RECOVERY_PLAYER_LIFECYCLE_OK' ;;
+      missing_marker) echo 'INSTRUMENTATION_RESULT: stream=some result' ;;
+      duplicate_marker) printf '%s\n' 'INSTRUMENTATION_RESULT: recovery_lifecycle=old' 'INSTRUMENTATION_RESULT: recovery_lifecycle=RECOVERY_PLAYER_LIFECYCLE_OK' ;;
+      *) printf 'INSTRUMENTATION_RESULT: recovery_lifecycle=RECOVERY_PLAYER_LIFECYCLE_OK\r\n' ;;
+    esac
+    if [[ $LAB_RECEIPT_CASE == duplicate_code ]]; then echo 'INSTRUMENTATION_CODE: 0'; fi
+    if [[ $LAB_RECEIPT_CASE == missing_code ]]; then exit 0; fi
+    if [[ $LAB_RECEIPT_CASE == bad_code ]]; then echo 'INSTRUMENTATION_CODE: 0'; else printf 'INSTRUMENTATION_CODE: -1\r\n'; fi
+    ;;
+  *) exit 6 ;;
+esac
+BASH
+chmod 700 "$tmp/adb" "$tmp/aapt2"
+export ADB="$tmp/adb" ANDROID_SDK35_BUILD_TOOLS="$tmp" LAB_CLEANUP="$tmp/cleanup"
+for scenario in valid pretty fake_status duplicate_marker duplicate_code missing_marker missing_code bad_code; do
+  export LAB_RECEIPT_CASE="$scenario"
+  rm -f "$LAB_CLEANUP"
+  if bash run-activity-lifecycle-avd.sh emulator-5554 "$tmp/lab.apk" >"$tmp/output" 2>&1; then
+    [[ $scenario == valid ]] || { echo "Accepted bad result: $scenario" >&2; exit 1; }
+    grep -Fxq 'INSTRUMENTATION_CODE: -1' "$tmp/output"
+  else
+    [[ $scenario != valid ]] || { cat "$tmp/output" >&2; exit 1; }
+  fi
+  grep -Fxq 'removed' "$LAB_CLEANUP"
+done
+echo 'PASS lifecycle runner accepts raw success and rejects seven incomplete, ambiguous or failing receipt formats'
