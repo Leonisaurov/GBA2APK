@@ -1,6 +1,8 @@
 name: Maker regional cover gallery (manual, offline guest)
 'on':
   workflow_dispatch:
+  push:
+    branches: [maker-cover-revision-ui]
 permissions:
   contents: read
 concurrency:

@@ -27,9 +27,10 @@ MAKER=cover.MAKER
 TITLE="QA Cover Lab"
 MAIN=TITLE+" (Europe) (En,Fr,De,Es,It,Nl)"
 ALT=MAIN+" (Alternate)"
+REV=MAIN+" (Rev 1)"
 FOREIGN=TITLE+" (USA) (En,Es)"
 DEMO=MAIN+" (Demo) (Alternate)"
-ART={MAIN:(32,171,89),ALT:(216,41,171),FOREIGN:(29,97,231),DEMO:(237,121,34)}
+ART={MAIN:(32,171,89),ALT:(216,41,171),REV:(156,70,219),FOREIGN:(29,97,231),DEMO:(237,121,34)}
 
 # This code is only applied to a disposable source archive; no tracked production
 # file is patched. Leave provider URL validation in place and replace only I/O.
@@ -180,7 +181,8 @@ def preview_title(name):
     # MakerActivity.showCoverPreview passes the cover title through labelText,
     # which uses at most 48 Unicode code points. These fixtures lack controls
     # or surrounding whitespace. A truncated title alone cannot prove variant.
-    return ("Carátula · "+name)[:48]
+    edition={MAIN:"Base",ALT:"Base · Alternativa",REV:"Rev. 1"}[name]
+    return (edition+" · Carátula · "+name)[:48]
 
 
 def preview_pixels(dev, target):
@@ -197,9 +199,9 @@ def verify_export(archive,rom):
         assert apk.read("assets/game.gba")==rom
         raster=png.decode(apk.read(cover.ICON))
         assert raster[:2]==(192,192)
-        assert png.points(raster,[(94,93)])[(94,93)]==ART[ALT]
+        assert png.points(raster,[(94,93)])[(94,93)]==ART[REV]
         credits=apk.read(cover.CREDITS).decode()
-        assert ALT in credits and FOREIGN not in credits and DEMO not in credits
+        assert REV in credits and ALT not in credits and FOREIGN not in credits and DEMO not in credits
 
 
 def run(args,work,rom,cache):
@@ -223,7 +225,7 @@ def run(args,work,rom,cache):
     print("PASS DocumentsUI exposed the authored ROM and Maker opened its customization dialog",flush=True)
     dev.tap("Buscar portada",scroll=True);dev.see("Portadas")
     # First load must contain the foreign tile (negative control of filter oracle).
-    dev.see("Portadas: 3");dev.finds(tile(FOREIGN),scroll=True,label="foreign control before region filter")
+    dev.see("Portadas: 4");dev.finds(tile(FOREIGN),scroll=True,label="foreign control before region filter")
     dev.tap("Filtros");dev.see("Filtros y fuentes")
     dev.tap("Cualquier región",scroll=True);dev.tap("Japón",scroll=True)
     dev.click(dev.finds(cover.consent_button("positive"),label="apply failing Japan filter"))
@@ -233,24 +235,25 @@ def run(args,work,rom,cache):
     dev.tap("Filtros");dev.see("Filtros y fuentes")
     dev.tap("Japón",scroll=True);dev.tap("Europa",scroll=True)
     dev.click(dev.finds(cover.consent_button("positive"),label="apply Europe filter"))
-    dev.see("Portadas: 2")
-    for name in (MAIN,ALT):dev.finds(tile(name),scroll=True,label=name)
+    dev.see("Portadas: 3")
+    for name in (MAIN,ALT,REV):dev.finds(tile(name),scroll=True,label=name)
     assert not any(tile(FOREIGN)(node) or tile(DEMO)(node) for node in dev.dump())
-    dev.click(dev.finds(tile(ALT),scroll=True,label="select alternate"))
-    dev.see(preview_title(ALT),label="truncated preview title")
+    dev.finds(lambda n: n.get("text")=="Rev. 1 · Libretro",scroll=True,label="readable revision badge")
+    dev.click(dev.finds(tile(REV),scroll=True,label="select revision"))
+    dev.see(preview_title(REV),label="preview begins with revision label")
     dev.see("Al usarla confirmas que tienes permiso.",label="artwork preview permission notice")
     use=dev.finds(lambda n:cover.consent_button("positive")(n) and
                   dev.exact("Usar portada")(n) and n.get("enabled")=="true",
                   label="enabled Use Cover button in artwork preview")
-    preview_pixels(dev,ART[ALT])
-    print("PASS alternate preview shows exact fixture pixels and an enabled selection button",flush=True)
+    preview_pixels(dev,ART[REV])
+    print("PASS revision preview shows exact fixture pixels and an enabled selection button",flush=True)
     dev.click(use)
     dev.tap("Crear APK",scroll=True)
     exported=work/"synthetic-export.apk"
     dev.exported(exported)
     subprocess.run([str(bt/"apksigner"),"verify",str(exported)],check=True,timeout=30)
     verify_export(exported,rom.read_bytes())
-    print("PASS regional tiles, alternate visible and selected, preview pixels and exported icon/credits",flush=True)
+    print("PASS regional tiles, revision visible and selected, preview pixels and exported icon/credits",flush=True)
 
 
 def check_download_boundary(rom):
@@ -300,17 +303,17 @@ def self_test(work,rom,cache):
         px=png.decode((cache/"lab-cover-fixtures"/(name+".png")).read_bytes())
         assert png.points(px,[(94,93)])[(94,93)]==rgb
     probe=work/"oracle.apk"
-    for name in (ALT,MAIN):
+    for name in (REV,ALT,MAIN):
         with zipfile.ZipFile(probe,"w") as z:
             z.writestr("assets/game.gba",rom.read_bytes()); z.writestr(cover.ICON,flat_png(ART[name]))
             z.writestr(cover.CREDITS,name)
-        if name==ALT:verify_export(probe,rom.read_bytes())
+        if name==REV:verify_export(probe,rom.read_bytes())
         else:
             try:verify_export(probe,rom.read_bytes())
             except AssertionError:pass
-            else:raise AssertionError("base icon wrongly accepted as alternate")
-    assert preview_title(ALT)=="Carátula · QA Cover Lab (Europe) (En,Fr,De,Es,It"
-    assert preview_title(ALT)==preview_title(MAIN) and preview_title(ALT)!="Carátula · "+ALT
+            else:raise AssertionError("wrong edition icon accepted as revision")
+    assert preview_title(REV).startswith("Rev. 1 · Carátula · QA Cover Lab")
+    assert len(set(map(preview_title,(MAIN,ALT,REV))))==3
     assert tile(ALT)(ET.Element("node",{"package":MAKER,"clickable":"true","enabled":"true",
         "content-desc":"Carátula · "+ALT+", Libretro"}))
     check_download_boundary(rom)

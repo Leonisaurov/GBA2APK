@@ -1032,8 +1032,11 @@ public final class MakerActivity extends Activity {
     private void showComparedTile(Prepared stage,AlertDialog owner,CoverChoice use,
                                   CoverComparison.Batch<CoverCatalog.Cover> batch,CoverTile tile,
                                   CoverCatalog.Cover cover,byte[] png){
-        tile.show(png,(batch.source==CoverProvider.OPENVERSE?cover.sourceLabel():batch.source.label)+" · "+cover.shortLicense(),
-            ()->showCoverPreview(stage,owner,cover.name(),cover.shortLicense(),
+        String source=batch.source==CoverProvider.OPENVERSE?cover.sourceLabel():batch.source.label;
+        String status=cover.editionLabel.isEmpty()?source+" · "+cover.shortLicense():cover.editionLabel+" · "+source;
+        String preview=cover.editionLabel.isEmpty()?cover.name():cover.editionLabel+" · "+cover.name();
+        tile.show(png,status,
+            ()->showCoverPreview(stage,owner,preview,cover.shortLicense(),
                 batch.source.label+" · Confirma que sea la edición que buscabas.\n"+cover.attribution(),
                 png,cover.attribution(),use));
     }
@@ -1057,7 +1060,7 @@ public final class MakerActivity extends Activity {
 
     private final class CoverTile {
         final LinearLayout item;
-        final TextView label;
+        final TextView label,meta;
         final android.widget.ImageView image;
         final String name;
         CoverTile(LinearLayout row,String name,String status){
@@ -1072,15 +1075,20 @@ public final class MakerActivity extends Activity {
             image.setBackgroundColor(0xff213039);
             item.addView(image,new LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT,coverDp(106)));
             label=new TextView(MakerActivity.this);
-            label.setText(name+"\n"+status);
-            label.setMaxLines(3);
+            label.setText(name);
+            label.setMaxLines(2);
             label.setEllipsize(android.text.TextUtils.TruncateAt.END);
             label.setGravity(android.view.Gravity.CENTER);
             item.addView(label);
+            meta=new TextView(MakerActivity.this);
+            meta.setText(status);
+            meta.setTextSize(12);
+            meta.setGravity(android.view.Gravity.CENTER);
+            item.addView(meta);
         }
         void show(byte[] png,String status,Runnable onClick){
             image.setImageBitmap(android.graphics.BitmapFactory.decodeByteArray(png,0,png.length));
-            label.setText(name+"\n"+status);
+            meta.setText(status);
             item.setContentDescription(name+", "+status+", toca para ver y elegir");
             item.setFocusable(true);
             item.setOnClickListener(v->onClick.run());
