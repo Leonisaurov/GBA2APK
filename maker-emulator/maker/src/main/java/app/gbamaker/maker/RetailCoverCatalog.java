@@ -26,10 +26,10 @@ final class RetailCoverCatalog {
     private static final Pattern TAIL=Pattern.compile("\\s*\\(([^()]*)\\)$");
 
     static final class Entry {
-        final String title,url,page,editionLabel;
-        Entry(String title,String path,String editionLabel){
+        final String title,url,page,editionLabel,regionLabel;
+        Entry(String title,String path,String editionLabel,String regionLabel){
             String encoded=encode(path);
-            this.title=title;url=MEDIA+encoded;page=SOURCE+encoded;this.editionLabel=editionLabel;
+            this.title=title;url=MEDIA+encoded;page=SOURCE+encoded;this.editionLabel=editionLabel;this.regionLabel=regionLabel;
         }
         String credit(){return RETAIL_ATTRIBUTION+"\n"+title+"\n"
             +"Arte de sus titulares; Libretro lo cataloga. No hay una licencia libre verificada para este arte.\n"
@@ -51,7 +51,7 @@ final class RetailCoverCatalog {
                 ?"Rev. "+version.substring(4):"Edición especial";
             String alternate=artVariant.isEmpty()?"":artVariant.equals("alternate")
                 ?" · Alternativa":" · Alternativa "+artVariant.substring("alternate ".length());
-            return new Entry(label+" · "+display,folder+"/"+basename,revision+alternate);
+            return new Entry(label+" · "+display,folder+"/"+basename,revision+alternate,displayRegions(region));
         }
     }
 
@@ -100,6 +100,19 @@ final class RetailCoverCatalog {
         for(String a:wanted.split(","))for(String b:labels.split(","))if(a.equals(b))return true;
         return false;
     }
+    private static String displayRegions(String regions){
+        if(regions.isEmpty())return "Sin región indicada";
+        List<String> labels=new ArrayList<>();
+        for(String region:regions.split(",")){
+            if(region.equals("unknown")){labels.add("Sin región indicada");continue;}
+            if(region.equals("world")){labels.add("Mundial");continue;}
+            if(region.equals("usa")){labels.add("EE. UU.");continue;}
+            int known=Arrays.asList(REGION_KEYS).indexOf(region);
+            if(known>0)labels.add(REGIONS[known]);
+            else labels.add(Character.toUpperCase(region.charAt(0))+region.substring(1));
+        }
+        return String.join(", ",labels);
+    }
     static String regionHint(String code){
         if(code==null||!code.matches("[A-Z0-9]{4}"))return "";
         switch(code.charAt(3)){
@@ -134,7 +147,7 @@ final class RetailCoverCatalog {
             if(geography){
                 for(String group:groups){
                     String token=key(group);
-                    if(REGION_SET.contains(token))regions.add(token);
+                    regions.add(token);
                 }
             }else if(languages){
                 // Languages do not imply a country; keep peeling until the region.

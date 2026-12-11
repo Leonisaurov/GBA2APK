@@ -15,18 +15,18 @@ final class CoverCatalog {
     private static final int MAX_JSON = 256 * 1024, MAX_IMAGE = 2 * 1024 * 1024;
 
     static final class Cover {
-        final String title, image, page, license, author, credit, description, editionLabel;
+        final String title, image, page, license, author, credit, description, editionLabel, regionLabel;
         final OpenversePolicy.Artwork themedPhoto;
         Cover(String title, String image, String page, String license, String author, String credit, String description) {
-            this(title,image,page,license,author,credit,description,"");
+            this(title,image,page,license,author,credit,description,"","");
         }
-        Cover(String title,String image,String page,String license,String author,String credit,String description,String editionLabel){
+        Cover(String title,String image,String page,String license,String author,String credit,String description,String editionLabel,String regionLabel){
             this.title=title; this.image=image; this.page=page; this.license=license; this.author=author; this.credit=credit; this.description=description;
-            this.editionLabel=editionLabel; this.themedPhoto=null;
+            this.editionLabel=editionLabel;this.regionLabel=regionLabel; this.themedPhoto=null;
         }
         Cover(OpenversePolicy.Artwork image){
             title=image.title;this.image=image.asset;page=image.landing;license=image.license;author=image.author;
-            credit=image.attribution();description="Foto temática de WordPress, encontrada en Openverse.";themedPhoto=image;editionLabel="";
+            credit=image.attribution();description="Foto temática de WordPress, encontrada en Openverse.";themedPhoto=image;editionLabel="";regionLabel="";
         }
         boolean privateCover(){return RetailCoverCatalog.allowed(image);}
         String sourceLabel(){
@@ -107,7 +107,7 @@ final class CoverCatalog {
     static List<Cover> retailCovers(RetailIndex.Snapshot index,String title,String alias,int region,String localCodeHint){
         List<Cover> covers=new ArrayList<>();
         for(RetailCoverCatalog.Entry e:RetailCoverCatalog.find(index.paths,title,alias,region,localCodeHint))
-            covers.add(new Cover(e.title,e.url,e.page,"", "",e.credit(),"Imagen de la edición indicada, no implica permiso ni aprobación del editor.",e.editionLabel));
+            covers.add(new Cover(e.title,e.url,e.page,"", "",e.credit(),"Imagen de la edición indicada, no implica permiso ni aprobación del editor.",e.editionLabel,e.regionLabel));
         return covers;
     }
 

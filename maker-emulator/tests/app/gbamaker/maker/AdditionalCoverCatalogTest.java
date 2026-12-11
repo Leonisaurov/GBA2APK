@@ -56,6 +56,25 @@ public final class AdditionalCoverCatalogTest {
             "art qualifier cannot bypass edition vetoes or normalize unknown suffixes");
     }
 
+    private static void explicitRegionLabels(){
+        List<String> paths=Arrays.asList(
+            "Named_Boxarts/Test Game (Korea).png",
+            "Named_Boxarts/Test Game (China).png",
+            "Named_Boxarts/Test Game (World).png",
+            "Named_Boxarts/Test Game (USA, Europe) (En,Fr,Es).png",
+            "Named_Boxarts/Test Game (En,Es).png");
+        List<RetailCoverCatalog.Entry> all=find(paths,"Test Game",null,0,"");
+        check(all.size()==5,"other geographies cannot dedupe into one regionless variant");
+        Set<String> labels=new HashSet<>();
+        for(RetailCoverCatalog.Entry entry:all)labels.add(entry.regionLabel);
+        check(labels.equals(new HashSet<>(Arrays.asList("Korea","China","Mundial","Europa, EE. UU.","Sin región indicada"))),
+            "region label comes from actual index entry, not language or searched region");
+        check(find(paths,"Test Game",null,1,"").isEmpty(),"Es language doesn't imply Spain");
+        List<RetailCoverCatalog.Entry> europe=find(paths,"Test Game",null,3,"");
+        check(europe.size()==1&&europe.get(0).regionLabel.equals("Europa, EE. UU."),
+            "actual multi-region label remains visible under narrow filter");
+    }
+
     public static void main(String[] args) throws Exception {
         boolean live=args.length==1;
         List<String> index=live?Files.readAllLines(Paths.get(args[0]),StandardCharsets.UTF_8):Arrays.asList(
@@ -98,6 +117,7 @@ public final class AdditionalCoverCatalogTest {
         check(!RetailCoverCatalog.validPath("Named_Logos/logo.png")&&!RetailCoverCatalog.validPath("Named_Boxarts/a/b.png"),
             "only three known artwork directories with one file segment");
         languageAndArtworkCases();
+        explicitRegionLabels();
         if(live){
             check(find(index,"Batman Begins",null,3,"").stream().anyMatch(e->e.url.contains("/Named_Boxarts/")),
                 "live Batman boxart with six languages and Europe");

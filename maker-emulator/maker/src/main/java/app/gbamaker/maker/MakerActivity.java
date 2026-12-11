@@ -247,6 +247,9 @@ public final class MakerActivity extends Activity {
         final CoverIdentity coverIdentity;
         final byte[] coopRecord;
         final CoverComparison<CoverCatalog.Cover> coverComparison=new CoverComparison<>();
+        java.util.EnumSet<CoverProvider> lastCoverSources=java.util.EnumSet.of(CoverProvider.LIBRETRO);
+        String lastCoverTitle,lastCoverMotif="";
+        int lastCoverRegion;
         Prepared(File game,Uri rom,Uri patch,String romName,String patchName,String label,
                  byte[] digest,MakerHistory.Entry previous,CoverIdentity coverIdentity,byte[] coopRecord){
             this.game=game;this.rom=rom;this.patch=patch;this.romName=romName;this.patchName=patchName;
@@ -636,19 +639,19 @@ public final class MakerActivity extends Activity {
         typed.setFilters(new android.text.InputFilter[]{new android.text.InputFilter.LengthFilter(160)});
         typed.setHint("Título o edición");
         String proposedTitle=stage.coverIdentity.suggestedQuery(title,stage.patch!=null);
-        typed.setText(gallery.lastTitle==null?proposedTitle:gallery.lastTitle);
+        typed.setText(stage.lastCoverTitle==null?proposedTitle:stage.lastCoverTitle);
         form.addView(typed);
         galleryHeading(form,"Región de Libretro");
         android.widget.Spinner regions=new android.widget.Spinner(this);
         regions.setAdapter(new android.widget.ArrayAdapter<>(this,
             android.R.layout.simple_spinner_dropdown_item,RetailCoverCatalog.REGIONS));
         form.addView(regions);
-        regions.setSelection(gallery.lastRegion);
+        regions.setSelection(stage.lastCoverRegion);
         java.util.EnumMap<CoverProvider,android.widget.CheckBox> enabled=new java.util.EnumMap<>(CoverProvider.class);
         for(CoverProvider provider:CoverProvider.values()){
             android.widget.CheckBox option=new android.widget.CheckBox(this);
             option.setText(provider==CoverProvider.OPENVERSE?"Openverse · Fotos CC0":provider.label);
-            option.setChecked(gallery.lastSources.contains(provider));
+            option.setChecked(stage.lastCoverSources.contains(provider));
             form.addView(option);
             enabled.put(provider,option);
         }
@@ -656,7 +659,7 @@ public final class MakerActivity extends Activity {
         motif.setSingleLine(true);
         motif.setHint("Motivo para Openverse");
         motif.setFilters(new android.text.InputFilter[]{new android.text.InputFilter.LengthFilter(100)});
-        motif.setText(gallery.lastMotif);
+        motif.setText(stage.lastCoverMotif);
         form.addView(motif);
         TextView preview=new TextView(this);
         form.addView(preview);
@@ -713,8 +716,8 @@ public final class MakerActivity extends Activity {
                 }));
             }
             if(chosen.isEmpty())return;
-            gallery.lastSources=java.util.EnumSet.copyOf(chosen.keySet());
-            gallery.lastTitle=name;gallery.lastMotif=theme;gallery.lastRegion=region;
+            stage.lastCoverSources=java.util.EnumSet.copyOf(chosen.keySet());
+            stage.lastCoverTitle=name;stage.lastCoverMotif=theme;stage.lastCoverRegion=region;
             consent.dismiss();
             gallery.load(chosen);
         });
@@ -771,9 +774,7 @@ public final class MakerActivity extends Activity {
         final java.util.Set<CoverComparison.Batch<CoverCatalog.Cover>> loadingBatches=new java.util.HashSet<>();
         final java.util.Map<CoverComparison.Batch<CoverCatalog.Cover>,CoverTile[]> boundTiles=new java.util.HashMap<>();
         final java.util.Map<CoverComparison.Batch<CoverCatalog.Cover>,boolean[]> unavailableTiles=new java.util.HashMap<>();
-        java.util.EnumSet<CoverProvider> lastSources=java.util.EnumSet.of(CoverProvider.LIBRETRO);
-        String lastTitle,lastMotif="";
-        int lastRegion,searchEpoch,pendingSources;
+        int searchEpoch,pendingSources;
         boolean opened;
         CoverGallery(Prepared stage,String title,AlertDialog owner,Button search,CoverChoice result,
                      Runnable chooseOwnImage){
@@ -830,7 +831,7 @@ public final class MakerActivity extends Activity {
                 filters.setOnClickListener(v->chooseSuggestionSources(this));
                 ownImage.setOnClickListener(v->{gallery.dismiss();chooseOwnImage.run();});
                 launchbox.setOnClickListener(v->startLaunchBox(stage,owner,search,use,
-                    lastTitle==null?stage.coverIdentity.suggestedQuery(title,stage.patch!=null):lastTitle));
+                    stage.lastCoverTitle==null?stage.coverIdentity.suggestedQuery(title,stage.patch!=null):stage.lastCoverTitle));
             }
 
             galleryHeading(rows,compare?"Diseños sin internet":"Elige un diseño");
@@ -872,8 +873,10 @@ public final class MakerActivity extends Activity {
             cancelTasks();
             int epoch=searchEpoch;
             int[] remaining={queries.size()};
+            java.util.EnumMap<CoverProvider,String> requested=new java.util.EnumMap<>(CoverProvider.class);
             for(java.util.Map.Entry<CoverProvider,ProviderQuery> item:queries.entrySet())
-                stage.coverComparison.begin(item.getKey(),item.getValue().summary);
+                requested.put(item.getKey(),item.getValue().summary);
+            stage.coverComparison.beginSearch(requested);
             render(remaining[0]);
             for(java.util.Map.Entry<CoverProvider,ProviderQuery> item:queries.entrySet()){
                 CoverProvider provider=item.getKey();
@@ -1035,9 +1038,11 @@ public final class MakerActivity extends Activity {
         String source=batch.source==CoverProvider.OPENVERSE?cover.sourceLabel():batch.source.label;
         String status=cover.editionLabel.isEmpty()?source+" · "+cover.shortLicense():cover.editionLabel+" · "+source;
         String preview=cover.editionLabel.isEmpty()?cover.name():cover.editionLabel+" · "+cover.name();
+        tile.setRegion(cover.regionLabel);
         tile.show(png,status,
             ()->showCoverPreview(stage,owner,preview,cover.shortLicense(),
-                batch.source.label+" · Confirma que sea la edición que buscabas.\n"+cover.attribution(),
+                batch.source.label+(cover.regionLabel.isEmpty()?"":" · "+cover.regionLabel)
+                    +" · Confirma que sea la edición que buscabas.\n"+cover.attribution(),
                 png,cover.attribution(),use));
     }
 
@@ -1060,7 +1065,7 @@ public final class MakerActivity extends Activity {
 
     private final class CoverTile {
         final LinearLayout item;
-        final TextView label,meta;
+        final TextView label,meta,region;
         final android.widget.ImageView image;
         final String name;
         CoverTile(LinearLayout row,String name,String status){
@@ -1085,11 +1090,21 @@ public final class MakerActivity extends Activity {
             meta.setTextSize(12);
             meta.setGravity(android.view.Gravity.CENTER);
             item.addView(meta);
+            region=new TextView(MakerActivity.this);
+            region.setTextSize(12);
+            region.setGravity(android.view.Gravity.CENTER);
+            region.setVisibility(View.GONE);
+            item.addView(region);
+        }
+        void setRegion(String label){
+            region.setText(label);
+            region.setVisibility(label.isEmpty()?View.GONE:View.VISIBLE);
         }
         void show(byte[] png,String status,Runnable onClick){
             image.setImageBitmap(android.graphics.BitmapFactory.decodeByteArray(png,0,png.length));
             meta.setText(status);
-            item.setContentDescription(name+", "+status+", toca para ver y elegir");
+            item.setContentDescription(name+", "+status+(region.getText().length()==0?"":", "+region.getText())
+                +", toca para ver y elegir");
             item.setFocusable(true);
             item.setOnClickListener(v->onClick.run());
             android.util.TypedValue value=new android.util.TypedValue();
