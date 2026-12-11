@@ -406,6 +406,7 @@ public final class DirectActivity extends Activity implements InputManager.Input
     @Override public void onResume(){
         super.onResume();
         active=true;
+        if(bluetoothPanel!=null)bluetoothPanel.resume();
         rumble.running(true);
         motion.running(true);
         if(drawn)setSoundActive(true);
@@ -425,7 +426,7 @@ public final class DirectActivity extends Activity implements InputManager.Input
         setSoundActive(false);
         active=false; input.clear(); queue.removeCallbacks(tick);
         if(lanPanel!=null)lanPanel.stop();
-        if(bluetoothPanel!=null){bluetoothPanel.destroy();bluetoothPanel=null;}
+        if(bluetoothPanel!=null&&!bluetoothPanel.mayPauseForCopy()){bluetoothPanel.pause();}
         if(coopPanel!=null)coopPanel.stop();
         stopLink();
         super.onPause();
@@ -448,6 +449,7 @@ public final class DirectActivity extends Activity implements InputManager.Input
     }
     @Override public void onWindowFocusChanged(boolean focused){
         super.onWindowFocusChanged(focused);
+        if(focused && bluetoothPanel!=null)bluetoothPanel.resume();
         if(focused)refreshChatPresentation();else clearChatPresentation();
         if(!focused){input.clear();if(display!=null){display.cancelSpeed();display.clearStick();display.invalidate();}}
     }

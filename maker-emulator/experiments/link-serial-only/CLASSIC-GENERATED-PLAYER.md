@@ -74,3 +74,49 @@ markers are compiled out by the runtime fixture gate for ordinary games:
 they require the disposable debug manifest and one of the two exact role
 digests. The runner still measures the Android viewport and taps the
 actual touch control; it never synthesizes a game state.
+
+## Non-debug clipboard and stable-signing candidate
+
+`check-classic-player-stable-signing.sh` builds versions 201 and 202 with
+one dedicated QA certificate. It compares each role's package and signer
+digest, checks the monotonically increasing versionCode and requires
+the regular Bluetooth menu opt-in but rejects debug and automation
+manifest flags. This is a signature/update-identity comparison, not an
+Android in-place update result or a production signature. Never use a
+production release key in the lab.
+
+Repeat the journey on the same disposable AVD topology with **both
+non-debug** generated APKs (do not set `MAKER_BT_GENERATED_CI`):
+1. Pair through Android. Open the host invitation as usual, tap **Copiar
+   código**. Move the copy out of band, and return the host to the
+   foreground **before** connecting the guest. The pending invitation
+   survives a brief app switch only if copied deliberately and only until
+   the existing invitation deadline; a live cable still closes on pause.
+2. Paste on the guest using **Pegar código**, tap **Conectar**, and
+   verify a real, separately displayed host decision. Confirm reject,
+   then repeat with a fresh code and accept. Neither workflow should
+   re-use an earlier invitation. On either outcome the Player-owned
+   clipboard copy is cleared once foreground if still unchanged; another
+   app's replacement clipboard is not erased. Guest text is cleared in
+   the editor at use or dismissal. The guest does not delete a clip it
+   did not create.
+3. Repeat with Cancel on the host, with expiry, and with an unrelated
+   replacement text in the clipboard. Verify the Player-owned copy is
+   absent in the first two; expect the replacement preserved in the
+   last. Test radio reconnection separately; no background approvals.
+4. Verify actual install/update on the same emulated role retaining
+   its user data. Finish the synthetic blue/amber/green journey again.
+
+A standalone no-permission `classic-clipboard-relay` test peer may
+represent out-of-band messaging without changing either Player. It
+reads the operating system's sensitive host clipboard after the real
+button, transfers bytes through its own disposable sandbox (not through
+either Player's sandbox) and populates the guest OS clipboard. It
+only exposes fixed status labels. Use explicit foreground button actions;
+never print captured code, place it in an argument, dump a window showing
+the invitation, or include it in a screenshot. This helper is not a
+precondition for product sharing or part of any Player.
+
+Status: local SDK builds and certificate comparison cover the non-debug
+package. Clipboard ownership logic is host-tested. Clipboard copy/paste,
+platform cleanup and signed update delivery on AVDs remain unverified.

@@ -15,6 +15,10 @@ sed -e 's/android:versionName="\([^"]*\)"/android:versionName="\1-lab"/' \
     -e '/<uses-permission android:name="android.permission.VIBRATE"/a\    <uses-permission android:name="android.permission.BLUETOOTH_CONNECT"/>' \
     -e '/<activity android:name/i\        <meta-data android:name="app.gbamaker.LAB_CLASSIC_LINK" android:value="true"/>' \
     "$root/player/src/main/AndroidManifest.xml" > "$temp/manifest.xml"
+if [[ -n "${MAKER_BT_LAB_REVISION:-}" ]]; then
+    [[ "$MAKER_BT_LAB_REVISION" =~ ^[1-9][0-9]{0,7}$ ]] || exit 64
+    sed -i -e "s/android:versionCode=\"[0-9]*\"/android:versionCode=\"$MAKER_BT_LAB_REVISION\"/" "$temp/manifest.xml"
+fi
 if [[ "${MAKER_BT_GENERATED_CI:-0}" == 1 ]]; then
     [[ "${RUNNER_ENVIRONMENT:-}" == github-hosted && "${MAKER_BT_CLASSIC_DISPOSABLE:-0}" == 1 ]] || exit 64
     sed -i -e 's/<application /<application android:debuggable="true" /' \

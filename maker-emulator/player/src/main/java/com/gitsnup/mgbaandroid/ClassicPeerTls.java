@@ -41,7 +41,8 @@ final class ClassicPeerTls {
             SSLEngine engine=context.createSSLEngine();engine.setUseClientMode(false);
             ClassicTlsStream channel=new ClassicTlsStream(engine,in,out,socket);
             try {
-                channel.handshake();channel.host(token,approval);
+                try{channel.handshake();channel.host(token,approval);}
+                finally{Arrays.fill(token,(byte)0);}
                 return new ClassicAsyncChannel(channel);
             }catch(IOException | RuntimeException failed){try{channel.close();}catch(IOException e){failed.addSuppressed(e);}throw failed;}
         }

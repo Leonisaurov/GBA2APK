@@ -31,6 +31,8 @@ final class ClassicLinkPanel {
     private final HandlerThreadlessUi ui;
     private final BooleanSupplier live;
     private final Peer peer;
+    private final ClassicInviteClipboard clipboard;
+    private boolean copiedHost, deferredClipboardClear;
     private Attempt pending;
     private ClassicAsyncChannel current;
     private AlertDialog dialog;
@@ -73,6 +75,7 @@ final class ClassicLinkPanel {
     }
     ClassicLinkPanel(Activity activity,BooleanSupplier live,Peer peer){
         this.activity=activity;this.live=live;this.peer=peer;ui=new HandlerThreadlessUi(activity);
+        clipboard=new ClassicInviteClipboard(activity);
     }
     private boolean usable(){return !retired && live.getAsBoolean() && !activity.isDestroyed();}
     private boolean allowed(){return activity.checkSelfPermission(Manifest.permission.BLUETOOTH_CONNECT)==PackageManager.PERMISSION_GRANTED;}
@@ -132,6 +135,8 @@ final class ClassicLinkPanel {
         entry.setSingleLine(true);
         entry.setEnabled(!fixture());
         entry.setInputType(android.text.InputType.TYPE_CLASS_TEXT|android.text.InputType.TYPE_TEXT_FLAG_NO_SUGGESTIONS);
+        entry.setImeOptions(android.view.inputmethod.EditorInfo.IME_FLAG_NO_PERSONALIZED_LEARNING);
+        entry.setImportantForAutofill(android.view.View.IMPORTANT_FOR_AUTOFILL_NO);
         AlertDialog popup=new AlertDialog.Builder(activity).setTitle("Invitación Bluetooth")
             .setView(entry).setNegativeButton("Cancelar",null).setPositiveButton("Conectar",(d,w)->{
                 final String code;
@@ -142,8 +147,14 @@ final class ClassicLinkPanel {
                 catch(IllegalArgumentException bad){message("Invitación Bluetooth inválida.");return;}
                 start(device,false,code);
             }).create();
+        if(!fixture())popup.setButton(AlertDialog.BUTTON_NEUTRAL,"Pegar código",(d,w)->{});
         popup.setOnDismissListener(d->entry.setText(""));
         secureDialog(popup);
+        if(!fixture())popup.getButton(AlertDialog.BUTTON_NEUTRAL).setOnClickListener(v->{
+            String code=clipboard.paste();
+            if(code==null){entry.setError("No hay una invitación Bluetooth válida en el portapapeles.");return;}
+            entry.setText(code);entry.setSelection(entry.length());
+        });
     }
     private void start(BluetoothDevice selected,boolean host,String code){
         if(!usable()||!allowed()||pending!=null||current!=null&&!current.isClosed())return;
@@ -176,6 +187,7 @@ final class ClassicLinkPanel {
                 ui.post(()->{
                     if(pending!=a||!usable()||a.closed.get()){accepted.close();return;}
                     pending=null;
+                    clearInvitationCopy();
                     hideDialog();
                     current=accepted;
                     Toast.makeText(activity,"Bluetooth autorizado. Abre Link dentro del juego.",Toast.LENGTH_SHORT).show();
@@ -202,11 +214,19 @@ final class ClassicLinkPanel {
                 }catch(IOException fault){cancel();message("No se preparó la invitación de prueba.");return;}
                 text.setText("Invitación de laboratorio preparada.");
                 fixtureMark("PLAYER_CLASSIC_INVITE_READY");
-            }else{text.setText(code);text.setTextIsSelectable(true);}
+            }else{text.setText(code);}
             text.setPadding(22,22,22,22);
-            secureDialog(new AlertDialog.Builder(activity).setTitle("Comparte la invitación fuera de Bluetooth")
+            AlertDialog popup=new AlertDialog.Builder(activity).setTitle("Comparte la invitación fuera de Bluetooth")
                 .setView(text).setNegativeButton("Cancelar",(d,w)->cancel())
-                .setOnCancelListener(d->cancel()).create());
+                .setOnCancelListener(d->cancel()).create();
+            if(!fixture())popup.setButton(AlertDialog.BUTTON_POSITIVE,"Copiar código",(d,w)->{});
+            popup.setOnDismissListener(d->text.setText(""));
+            secureDialog(popup);
+            if(!fixture())popup.getButton(AlertDialog.BUTTON_POSITIVE).setOnClickListener(v->{
+                if(pending!=a||!usable()||!clipboard.copy(code))return;
+                copiedHost=true;
+                Toast.makeText(activity,"Código copiado. Regresa al juego antes de que tu amigo se conecte.",Toast.LENGTH_LONG).show();
+            });
         });
     }
     private boolean approve(Attempt a,BluetoothDevice selected){
@@ -217,6 +237,7 @@ final class ClassicLinkPanel {
             final String name;
             try{name=label(selected);}
             catch(SecurityException changed){completed.countDown();return;}
+            clearInvitationCopy();
             AlertDialog popup=new AlertDialog.Builder(activity).setTitle("Autorizar Link Bluetooth")
                 .setMessage("¿Conectar con "+name+"?")
                 .setNegativeButton("Rechazar",(d,w)->fixtureMark("PLAYER_CLASSIC_DENIED_TAP"))
@@ -236,15 +257,30 @@ final class ClassicLinkPanel {
         showDialog(next);
     }
     private void hideDialog(){if(dialog!=null){dialog.dismiss();dialog=null;}}
+    private void clearInvitationCopy(){
+        copiedHost=false;
+        clipboard.clearOwned();
+        deferredClipboardClear=!usable();
+    }
+    boolean mayPauseForCopy(){
+        return copiedHost && pending!=null && !ownsCable() && !retired;
+    }
+    void resume(){
+        if(deferredClipboardClear && activity.hasWindowFocus()){clipboard.clearOwned();deferredClipboardClear=false;}
+    }
     private void cancel(){
         Attempt a=pending;pending=null;hideDialog();
+        clearInvitationCopy();
         if(fixture())for(String name:new String[]{"ci-invite-out","ci-invite-in"})
             new File(activity.getFilesDir(),name).delete();
         if(a!=null)a.cancel();
     }
-    void destroy(){
-        retired=true;cancel();
+    void pause(){
+        cancel();
         if(current!=null){current.close();current=null;}
+    }
+    void destroy(){
+        retired=true;pause();
         ui.clear();
     }
     private static final class Attempt {

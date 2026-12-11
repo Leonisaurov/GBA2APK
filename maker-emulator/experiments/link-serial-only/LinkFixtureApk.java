@@ -20,7 +20,8 @@ public final class LinkFixtureApk {
         if(data.length!=size)throw new IOException("Fixture changed during packaging");
         String pkg=PackageId.forDigest(MessageDigest.getInstance("SHA-256").digest(data));
         KeyStore store=KeyStore.getInstance("PKCS12");
-        char[] pass="LocalQATestOnly".toCharArray();
+        String qaPass=System.getenv("MAKER_LINK_STABLE_QA_PASSWORD");
+        char[] pass=(qaPass==null?"LocalQATestOnly":qaPass).toCharArray();
         try(InputStream i=Files.newInputStream(Paths.get(args[2]))){store.load(i,pass);}
         File out=new File(args[3]),temp=File.createTempFile("link-fixture-", ".apk",out.getParentFile());
         try {
