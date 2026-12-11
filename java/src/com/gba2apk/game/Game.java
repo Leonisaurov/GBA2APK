@@ -2092,8 +2092,10 @@ public final class Game {
                 dest<q.base+QUEUED_TILE_ROWS*QUEUED_TILE_STRIDE&&q.base<dest+bytes)
                 revokeQueuedTileReceipts();
         }
+        // Publish the new owner only after retiring earlier proofs on these bytes.
+        if(fragmentedThumbCode!=null)fragmentedThumbCode.invalidate(dest,bytes);
+        clearTypedCrtCode(p,p+bytes);
         Arrays.fill(iwram,p,p+bytes,(byte)0);
-        if(missingIwram!=null)missingIwram.clear(p,p+bytes);
         lockedCrtBank.set(p,p+bytes);
         for(int i=0,at=p;i<targets.length;i++,at+=16){
             virtualCrtCode.set(at,at+12);

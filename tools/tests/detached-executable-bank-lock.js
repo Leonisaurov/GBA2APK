@@ -90,7 +90,30 @@ final class Check {
             catch(IllegalStateException ex){check(ex.getMessage().contains("lectura de cartucho no traducida"),name+" wrong source diagnostic");}
         }
     }
+    static void replace(int delta,boolean invalid)throws Exception{
+        int old=${f.dest},dest=old+delta,source=0x08000400,control=0x84000004;
+        Game g=new Game(new byte[0]);
+        g.installTypedIwramBank(old,4,new int[]{0,4},new int[0],new int[0]);
+        g.requireStartupCode(old,4);
+        byte[] before=g.iwram.clone();
+        g.R[0]=source;g.R[1]=dest;g.R[2]=control;
+        try{
+            g.installTypedCrtForwarders(source,dest,control,new int[]{invalid?0x08000400:0x08000401});
+            check(!invalid,"bad destination admitted");
+        }catch(IllegalStateException e){
+            if(!invalid||!e.getMessage().contains("destino del puente CRT"))throw e;
+            check(Arrays.equals(g.iwram,before),"invalid install wrote bytes");
+        }
+        if(!invalid)g.requireTypedCrtCode(dest,12);
+        boolean stale=false;
+        try{g.requireStartupCode(old,4);stale=true;}
+        catch(IllegalStateException e){
+            if(!e.getMessage().contains("rutina IWRAM todavía no preparada"))throw e;
+        }
+        check(stale==(delta!=0||invalid),"forwarder left stale IWRAM or revoked a valid owner");
+    }
     public static void main(String[] args)throws Exception{
+        replace(0,false);replace(-16,false);replace(4,false);replace(0,true);
         for(int offset:new int[]{-16,0,4,16,24,32})test(offset);
     }
 }`);
@@ -108,5 +131,5 @@ try{
         assert.deepEqual(p.entryPoints,[f.dest+Number(thumb)]);
         jvm(f,label);
     }
-    console.log("PASS 8 adjacent bank installs and 16 atomic executable-bank ownership refusals");
+    console.log("PASS 16 forwarder ownership and rejection controls, 8 adjacent bank installs and 16 atomic executable-bank ownership refusals");
 }finally{fs.rmSync(tmp,{recursive:true,force:true});}
