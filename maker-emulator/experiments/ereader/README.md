@@ -95,3 +95,13 @@ thread, ordinary cart, cancellation, invalid size, uniform strip or full
 pending queue. Closing and opening a new core leaves no queued prior data.
 JNI here is test-only, with no Android or Player JNI registration, no camera
 or network, no retail card decoding and no manifest changes.
+
+`EReaderPickerRequests` binds one Activity request code to the original core
+owner and token. Recreated Activities must restore only the highest consumed
+request code (save it in their instance state) and allocate a new request from
+the same disjoint range; they never restore the pending owner or URI. Failed
+launches retire their code; old, duplicate and wrong-owner callbacks cannot
+queue into a replacement core even when its import token has the same number.
+There is no wraparound. Retire the pending picker and close the old session on
+core replacement. This is a host-tested routing contract and SDK compile only,
+not a production Activity lifecycle claim.

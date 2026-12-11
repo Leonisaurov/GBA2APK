@@ -11,8 +11,29 @@ final class ExperimentalEReaderSaf {
         return new Intent(Intent.ACTION_OPEN_DOCUMENT).addCategory(Intent.CATEGORY_OPENABLE)
             .setType("*/*").putExtra(Intent.EXTRA_LOCAL_ONLY,true);
     }
-    /** Invoke from the Activity result handler with its original, session-local token. */
-    static void deliver(Activity activity, int resultCode, Intent result, long token,
+    /** Invoke on the Activity thread. The caller owns a non-overlapping range. */
+    static boolean launch(Activity activity, EReaderPickerRequests requests,
+                          EReaderImportOwner owner) {
+        EReaderPickerRequests.Request request=requests.begin(owner);
+        if(request==null)return false;
+        try {
+            activity.startActivityForResult(picker(),request.code);
+            return true;
+        } catch (android.content.ActivityNotFoundException | SecurityException ex) {
+            requests.cancel(request);
+            return false;
+        }
+    }
+    static boolean onResult(Activity activity, int requestCode, int resultCode, Intent result,
+                            EReaderPickerRequests requests, EReaderImportOwner currentOwner,
+                            java.util.concurrent.Executor reader) {
+        EReaderPickerRequests.Request request=requests.take(requestCode,currentOwner);
+        if(request==null)return false;
+        deliver(activity,resultCode,result,request.token,request.owner,reader);
+        return true;
+    }
+    /** The result handler calls this only with its original, session-local token. */
+    private static void deliver(Activity activity, int resultCode, Intent result, long token,
                         EReaderImportOwner handoff, java.util.concurrent.Executor reader) {
         if (resultCode != Activity.RESULT_OK) {
             handoff.cancel(token);
