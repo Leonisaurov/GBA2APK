@@ -15,24 +15,29 @@ extra=();if [[ -d "$JNI_HEADERS/linux" ]]; then extra=(-I"$JNI_HEADERS/linux");f
  -Wall -Wextra -Werror -I"$MGBA_SOURCE/include" -I"$MGBA_PIC/include" -I"$JNI_HEADERS" "${extra[@]}" \
  "$native/direct_link.c" "$native/direct_link_jni.c" "$native/tests/direct_link_host_jni.c" \
  "$MGBA_PIC/libmgba.a" -pthread -lm -o "$temp/link.so"
-for role in 0 1; do
+compile_cart() {
+    local role="$1" triple="$2" name="$3"
     if [[ -n "${GBA_LLVM:-}" ]]; then
         "$GBA_LLVM/clang" --target=arm-none-eabi -mcpu=arm7tdmi -marm -Os -Wall -Wextra -Werror \
             -ffreestanding -fno-builtin -nostdlib -fuse-ld=lld -Wl,-T,../rearm.ld \
-            -DLOCAL_ROLE="$role" ../rearm-header.s ../rearm-guest.c -o "$temp/role$role.elf"
-        "$GBA_LLVM/llvm-objcopy" -O binary "$temp/role$role.elf" "$temp/role$role.gba"
+            -DLOCAL_ROLE="$role" -DHOLDOUT_THREE_CABLES="$triple" ../rearm-header.s ../rearm-guest.c -o "$temp/$name.elf"
+        "$GBA_LLVM/llvm-objcopy" -O binary "$temp/$name.elf" "$temp/$name.gba"
     else
         : "${GBA_AGBCC_ARM:?}" "${GBA_BINUTILS:?}"
         printf '%s\n' 'typedef unsigned short uint16_t; typedef unsigned int uint32_t; typedef unsigned char uint8_t;' > "$temp/stdint.h"
-        "${CC:-cc}" -E -P -nostdinc -I"$temp" -DLOCAL_ROLE="$role" ../rearm-guest.c > "$temp/role$role.i"
-        "$GBA_AGBCC_ARM" -O2 -o "$temp/role$role.s" "$temp/role$role.i" >"$temp/agbcc.log" 2>&1 || { cat "$temp/agbcc.log"; exit 1; }
+        "${CC:-cc}" -E -P -nostdinc -I"$temp" -DLOCAL_ROLE="$role" -DHOLDOUT_THREE_CABLES="$triple" ../rearm-guest.c > "$temp/$name.i"
+        "$GBA_AGBCC_ARM" -O2 -o "$temp/$name.s" "$temp/$name.i" >"$temp/agbcc.log" 2>&1 || { cat "$temp/agbcc.log"; exit 1; }
         # Old GCC emits a hosted CRT hook at main; the fixture has no constructors.
-        printf '\n.global __gccmain\n__gccmain:\n bx lr\n' >> "$temp/role$role.s"
+        printf '\n.global __gccmain\n__gccmain:\n bx lr\n' >> "$temp/$name.s"
         "${GBA_BINUTILS}as" -mcpu=arm7tdmi -o "$temp/header.o" ../rearm-header.s
-        "${GBA_BINUTILS}as" -mcpu=arm7tdmi -o "$temp/body.o" "$temp/role$role.s"
-        "${GBA_BINUTILS}ld" -T ../rearm.ld -o "$temp/role$role.elf" "$temp/header.o" "$temp/body.o"
-        "${GBA_BINUTILS}objcopy" -O binary "$temp/role$role.elf" "$temp/role$role.gba"
+        "${GBA_BINUTILS}as" -mcpu=arm7tdmi -o "$temp/body.o" "$temp/$name.s"
+        "${GBA_BINUTILS}ld" -T ../rearm.ld -o "$temp/$name.elf" "$temp/header.o" "$temp/body.o"
+        "${GBA_BINUTILS}objcopy" -O binary "$temp/$name.elf" "$temp/$name.gba"
     fi
+}
+for role in 0 1; do
+    compile_cart "$role" 0 "role$role"
+    compile_cart "$role" 1 "triple$role"
     cp "$temp/role$role.gba" "$temp/unsafe$role.gba"
 done
 python3 -c 'import secrets,sys; sys.stdout.write(secrets.token_hex(32))' >"$temp/key.p12.pass"
@@ -72,11 +77,13 @@ sed -n 's/^.*\(PASS .*\)$/\1/p' "$temp/result"
 
 
 # Each worker is a distinct JVM/native core; only loopback invitations travel via the temp directory.
-for scenario in quiet expire leave first-cut-host first-cut-guest mode-cut-queued mode-cut-observed data-cut-answer data-cut-joint-unsealed; do
+for scenario in quiet expire leave first-cut-host first-cut-guest mode-cut-queued mode-cut-observed data-cut-answer data-cut-joint-unsealed data-cut-joint-sealed data-cut-joint-lost-receipt; do
   mkdir "$temp/$scenario"
   for role in 0 1; do
     mkdir "$temp/$scenario/owner$role"
-    cp "$temp/role$role.gba" "$temp/$scenario/owner$role/fixture.gba"
+    cart="role$role"
+    if [[ $scenario == data-cut-joint-sealed || $scenario == data-cut-joint-lost-receipt ]]; then cart="triple$role"; fi
+    cp "$temp/$cart.gba" "$temp/$scenario/owner$role/fixture.gba"
     timeout 22 "${j}java" -ea -cp "$temp" com.gitsnup.mgbaandroid.RecoveryProcessHoldout \
       "$temp/link.so" "$temp/$scenario/owner$role/fixture.gba" "$temp/key.p12" "$role" "$scenario" "$temp/$scenario" \
       >"$temp/$scenario/result$role" 2>&1 &

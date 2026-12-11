@@ -222,3 +222,18 @@ admission: equal counts cannot recreate a missing pre-cut seal, and the
 old grant is already consumed. No core is attached on the third
 connection. This is a test policy, not a production acknowledgment
 protocol or a proof of automatic recovery.
+
+The positive third-cable control builds a synthetic cart with 4, then
+1, then 3 native link transfers. On the second socket, the test verifies
+the one real OFFER and ANSWER, both fifth IRQs, and both actual exits from
+multiplayer mode. Before the cut, role/nonce/epoch/boundary/payload-bound
+receipts are exchanged over the authenticated test sidecar and both
+owners close the receipt exchange. Only each process's retained local
+seal can authorize a third TLS cable; three fresh words with distinct
+values/rounds produce IRQs 6–8 exactly once with single boot and unchanged
+local SRAM sentinels. A negative case lets the guest genuinely receive
+the host receipt but loses the reciprocal one on EOF. Both cores keep
+five IRQs and the exact data, but neither opens a third native cable;
+reconnecting the sidecar cannot create a seal. This is a deterministic
+host-side protocol fixture, not production authentication, Android, or
+a distributed consensus guarantee.

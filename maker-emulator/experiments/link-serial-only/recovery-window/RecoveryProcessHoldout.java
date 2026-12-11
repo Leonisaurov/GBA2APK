@@ -1,6 +1,8 @@
 package com.gitsnup.mgbaandroid;
 
 import java.net.InetAddress;
+import java.io.DataInputStream;
+import java.io.DataOutputStream;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.*;
 import java.security.SecureRandom;
@@ -322,6 +324,120 @@ public final class RecoveryProcessHoldout {
                   "no native serial traffic or game progress on refused reauthentication");
         }
     }
+    private static void sendTerminalReceipt(DirectLanTls.AuthorizedStream control,int role,long nonce,long priorEpoch)
+            throws Exception{
+        DataOutputStream out=new DataOutputStream(control.output());
+        out.writeInt(0x46494654);out.writeByte(role);out.writeLong(nonce);out.writeLong(priorEpoch);
+        out.writeLong(2);out.writeLong(5);out.writeInt(0x7210);out.writeInt(0x9110);out.flush();
+    }
+    private static boolean receiveTerminalReceipt(DirectLanTls.AuthorizedStream control,int role,long nonce,
+                                                  long priorEpoch)throws Exception{
+        DataInputStream in=new DataInputStream(control.input());
+        int first=in.read();
+        if(first<0)return false;
+        int magic=(first<<24)|(in.readUnsignedByte()<<16)|in.readUnsignedShort();
+        check(magic==0x46494654&&in.readUnsignedByte()==(role^1)&&in.readLong()==nonce&&in.readLong()==priorEpoch&&
+              in.readLong()==2&&in.readLong()==5&&in.readInt()==0x7210&&in.readInt()==0x9110,
+              "exact role-bound pre-cut terminal receipt");
+        return true;
+    }
+    private static final class ThirdCableChannel implements DirectLinkOwner.Channel {
+        final DirectLanChannel actual;
+        final int role;
+        int egress,ingress;
+        ThirdCableChannel(DirectLanWire wire,int role){actual=new DirectLanChannel(wire);this.role=role;}
+        private void word(DirectLinkOwner.Packet p,int sender,int index){
+            check(index>=0&&index<3&&p.kind==(sender==0?DirectLinkOwner.OFFER:DirectLinkOwner.ANSWER)&&
+                  p.epoch==1&&p.round==index+1&&p.baud==index&&p.word==((sender==0?0x7220:0x9120)|index),
+                  "only current third-session word is allowed; no older payload or repeat");
+        }
+        public boolean send(DirectLinkOwner.Packet p){
+            if(p.kind!=DirectLinkOwner.MODE)word(p,role,egress++);
+            return actual.send(p);
+        }
+        public DirectLinkOwner.Packet poll(){
+            DirectLinkOwner.Packet p=actual.poll();
+            if(p!=null&&p.kind!=DirectLinkOwner.MODE)word(p,role^1,ingress++);
+            return p;
+        }
+        public boolean isClosed(){return actual.isClosed();}
+        public void close(){actual.close();}
+    }
+    private static void sealThenThirdCable(Side fresh,DirectLinkOwner owner,long core,int role,int[] pixels,
+            boolean lost,long nonce,long nativeEpoch,long oldBoundary,long frozen,SafeRecoveryWindow admission,
+            long now,String session,String peer,Path retryInvite,String key)throws Exception{
+        FirstDataChannel second=new FirstDataChannel(fresh.serial,role,false);
+        check(owner.start(core,role,second)&&cycles(core)==frozen,"both bind second cable");
+        check(witness(fresh.control,role,4,2,nonce,nativeEpoch,oldBoundary)==2,"ready for sole second-session word");
+        long began=System.nanoTime();
+        boolean idle=false;
+        while(since(began)<8000){
+            int frame=owner.render(core,0,pixels,since(began));
+            check(frame!=DirectLinkOwner.SOLO&&stat(core,4)==0,"second session completes and exits cleanly");
+            if(stat(core,2)==5&&stat(core,3)==3&&!DirectLinkNative.multi(core)&&DirectLinkNative.transfer(core)==0){
+                idle=true;break;
+            }
+            Thread.sleep(frame>=0?15:1);
+        }
+        check(idle&&cycles(core)>frozen&&stat(core,6)==31&&read(core,0x0e00000c,1)==0x10&&
+              (role==0?second.sentOffer==1&&second.receivedAnswer==1:
+                       second.receivedOffer==1&&second.transmittedAnswer==1),
+              "two independent cores complete fifth IRQ and actually leave multi mode");
+        long last=cycles(core);
+        check(witness(fresh.control,role,5,5,nonce,nativeEpoch,5)==5,"both cores stopped at the next idle point");
+        boolean sent=!lost||role==0;
+        if(sent)sendTerminalReceipt(fresh.control,role,nonce,nativeEpoch);
+        boolean received=receiveTerminalReceipt(fresh.control,role,nonce,nativeEpoch);
+        if(lost&&role==1){
+            check(received,"guest reads the real host receipt before losing its own");
+            fresh.control.close(); // No reciprocal receipt: separate socket EOF at host.
+        }
+        check(received==(!lost||role==1),"lost receipt is actually one-directional");
+        boolean sealed=sent&&received;
+        if(sealed)
+            check(witness(fresh.control,role,6,5,nonce,nativeEpoch,5)==5,"both positively close receipt exchange before cut");
+        long opened=since(began);
+        SafeRecoveryWindow next=SafeRecoveryWindow.open(2,5,opened,5000,session,peer,
+                                        sealed,false,false,cycles(core)!=last);
+        check((next!=null)==!lost,"record the second seal before the old cable closes, never afterward");
+        second.close();
+        check(owner.render(core,0,pixels,now)==DirectLinkOwner.SOLO&&!owner.running()&&cycles(core)==last&&stat(core,2)==5,
+              "closing second cable preserves the fifth transfer");
+        check(admission.fresh(now,2,oldBoundary,session,peer,true,true,true,true)==SafeRecoveryWindow.Result.REFUSED,
+              "first grant never reusable");
+        try(Side third=role==0?Side.host(retryInvite,key,nonce):Side.guest(retryInvite)){
+            check(third.nonce==nonce&&witness(third.control,role,7,3,nonce,nativeEpoch,5)==3,
+                  "fresh third cable presents only the proposed successor");
+            boolean local=next!=null&&next.fresh(since(began),3,5,session,peer,true,true,
+                       cycles(core)==last&&stat(core,2)==5,true)==SafeRecoveryWindow.Result.NEW_CLEAN_EPOCH;
+            long other=witness(third.control,role,8,local?3:0,nonce,nativeEpoch,5);
+            check(other==(lost?0:3)&&local==!lost,"absent pre-cut reciprocal receipt cannot be recreated");
+            if(lost){
+                check(!owner.running()&&third.serial.poll()==null&&cycles(core)==last&&stat(core,2)==5&&
+                      stat(core,6)==31&&read(core,0x0e00000c,1)==0x10,
+                      "both refuse third attach, no rollback after the asymmetric receipt");
+                return;
+            }
+            ThirdCableChannel newest=new ThirdCableChannel(third.serial,role);
+            check(owner.start(core,role,newest),"third empty cable begins only with surviving authentic seal");
+            long thirdStarted=System.nanoTime();
+            while(since(thirdStarted)<8000){
+                int frame=owner.render(core,0,pixels,since(thirdStarted));
+                check(frame!=DirectLinkOwner.SOLO&&stat(core,4)==0,"no prior traffic replayed on third cable");
+                if(stat(core,7)==1){
+                    check(stat(core,2)==8&&stat(core,6)==0x71f&&stat(core,1)==1&&newest.egress==3&&newest.ingress==3&&
+                          read(core,0x0e00000c,1)==0x22&&read(core,0x0e000008,1)==(role==0?0x62:0xae),
+                          "both get exactly three later IRQs/words, one boot and persistent local SRAM");
+                    check(next.fresh(since(began),3,5,session,peer,true,true,true,true)==SafeRecoveryWindow.Result.REFUSED,
+                          "second grant is one-shot too");
+                    check(witness(third.control,role,9,8,nonce,nativeEpoch,8)==8,"both finished before closing");
+                    return;
+                }
+                Thread.sleep(frame>=0?15:1);
+            }
+            throw new AssertionError("sealed third cable did not complete");
+        }
+    }
     private static void run(String[] args)throws Exception{
         final int role=Integer.parseInt(args[3]);
         final String scenario=args[4],session="independent-native-seal",peer="fixture-pair";
@@ -329,7 +445,9 @@ public final class RecoveryProcessHoldout {
         int revokeRole=scenario.equals("first-cut-host")?0:scenario.equals("first-cut-guest")?1:-1;
         boolean modeCut=scenario.equals("mode-cut-queued")||scenario.equals("mode-cut-observed");
         boolean jointCut=scenario.equals("data-cut-joint-unsealed");
-        boolean dataCut=scenario.equals("data-cut-answer")||jointCut;
+        boolean lostReceipt=scenario.equals("data-cut-joint-lost-receipt");
+        boolean thirdCable=lostReceipt||scenario.equals("data-cut-joint-sealed");
+        boolean dataCut=scenario.equals("data-cut-answer")||jointCut||thirdCable;
         check(scenario.equals("quiet")||scenario.equals("expire")||scenario.equals("leave")||revokeRole>=0||modeCut||dataCut,
               "valid scenario");
         boolean host=role==0;
@@ -406,12 +524,16 @@ public final class RecoveryProcessHoldout {
                     return;
                 }
                 if(dataCut){
-                    if(jointCut)
+                    if(thirdCable)
+                        sealThenThirdCable(fresh,owner,core,role,pixels,lostReceipt,old.nonce,nativeEpoch,boundary,frozen,
+                                           admission,now,session,peer,rendezvous.resolve("retry"),args[2]);
+                    else if(jointCut)
                         cutAfterJointFirstData(fresh,owner,core,role,pixels,old.nonce,nativeEpoch,boundary,frozen,admission,
                                               now,session,peer,rendezvous.resolve("retry"),args[2]);
                     else
                         cutAfterFirstData(fresh,owner,core,role,pixels,old.nonce,nativeEpoch,boundary,frozen,admission,now,session,peer);
-                    System.out.println("INDEPENDENT_LINK_OK "+scenario+" role="+role+" paused after first data at IRQs="+stat(core,2));
+                    System.out.println("INDEPENDENT_LINK_OK "+scenario+" role="+role+
+                        (thirdCable&&!lostReceipt?" finished third cable at IRQs=":" retired after cut at IRQs=")+stat(core,2));
                     return;
                 }
                 check(owner.start(core,role,new DirectLanChannel(fresh.serial)),"start new empty independent cable");

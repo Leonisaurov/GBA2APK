@@ -15,6 +15,9 @@ typedef uint32_t u32;
 #define READY 0x08
 #define IRQ 0x4000
 #define MULTI 0x2000
+#ifndef HOLDOUT_THREE_CABLES
+#define HOLDOUT_THREE_CABLES 0
+#endif
 
 static void frame(void) {
     while (VCOUNT>=160) {}
@@ -35,14 +38,14 @@ void main(void) {
     ++STAT[1];         // boot exactly once, even after guest re-enters Link
     STAT[2]=0; STAT[3]=0; STAT[4]=0; STAT[5]=0; STAT[6]=0; STAT[7]=0;
     SRAM=(uint8_t)(LOCAL_ROLE?0xae:0x62);
-    for (session=0;session<2;++session) {
+    for (session=0;session<(HOLDOUT_THREE_CABLES?3:2);++session) {
         STAT[3]=session+1;
         RCNT=0x8000;
         for (f=0;f<(session?4:2);++f) frame();
         RCNT=0;
         CNT=MULTI|IRQ;
         STAT[3]=0x100 + session;
-        for (baud=0;baud<4;++baud) {
+        for (baud=0;baud<(HOLDOUT_THREE_CABLES?(session==1?1:session==2?3:4):4);++baud) {
             frame();
             IF=0x80;
             SEND=word(LOCAL_ROLE,session,baud);
