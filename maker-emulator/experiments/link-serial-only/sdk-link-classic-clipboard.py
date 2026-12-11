@@ -140,8 +140,11 @@ def save_row(nodes,app,label):
         x1,y1,x2,y2=map(int,actual.groups())
         if x2-x1<20 or y2-y1<28:
             return None,viewport
+        # The first row has zero top margin in the sticky-header layout.
+        # A flush edge is valid if its visible height and center are safe.
         if viewport and not (viewport[0]<=x1<x2<=viewport[2] and
-                             viewport[1]+1<y1<y2<viewport[3]-1):
+                             viewport[1]<=y1<y2<=viewport[3] and
+                             viewport[1]+12 < (y1+y2)//2 < viewport[3]-12):
             return None,viewport
     return row,viewport
 
@@ -251,10 +254,16 @@ def selftest():
     row,pane=save_row(nodes(xml),app,"Desactivar reanudación")
     assert row is not None and pane==(10,50,280,250)
     assert gen.unique(gen.pick(nodes(xml),app,"Desactivar reanudación")) is None # old failure
+    first=xml.replace("[20,151][270,218]","[10,50][280,110]").replace(
+        "Desactivar reanudación&#10;Reanuda el último estado al abrir","Guardar rápido")
+    # Header is sticky and rows have a literal zero top margin.
+    row,pane=save_row(nodes(first),app,"Guardar rápido")
+    assert row is not None and lab.center(row)==("145","80") and pane==(10,50,280,250)
+    assert save_row(nodes(first.replace("[10,50][280,110]","[10,50][280,72]")),app,"Guardar rápido")[0] is None
     assert save_row(nodes(xml.replace("[20,151][270,218]","[20,228][270,250]")),app,"Desactivar reanudación")[0] is None
     assert save_row(nodes(xml.replace("Cerrar Partidas","Cerrar otro diálogo")),app,"Desactivar reanudación")[0] is None
     assert save_row(nodes(xml.replace('text="Desactivar','text="Activar')),app,"Desactivar reanudación")[0] is None
-    print("PASS same-signer gate: multiline preference labels and clipped rows")
+    print("PASS same-signer gate: multiline labels, clipped rows, and flush first quick-save row")
 
 
 if __name__=="__main__":
