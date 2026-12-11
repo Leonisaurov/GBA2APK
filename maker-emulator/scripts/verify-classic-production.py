@@ -23,7 +23,7 @@ def require(check, message):
 
 def versions(maker, player):
     require(maker == player, 'Maker/Player version mismatch')
-    expected = {'0.1.32': '33', '0.1.33': '34'}.get(maker[1])
+    expected = {'0.1.32': '33', '0.1.33': '34', '0.1.34': '35'}.get(maker[1])
     if expected is not None:
         require(maker[0] == expected, f'{maker[1]} must have versionCode {expected}')
 
