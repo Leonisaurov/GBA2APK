@@ -625,6 +625,21 @@ function classify(rom,bank,details=false){
                     // MOV PC,PC with S clear reads the relocated +8 PC
                     // and preserves ARM. Keep the false predicate edge.
                     edge(p+8,false,null,true,"branch");
+                }else if((op&0x0ffffff0)===0x01a0f000&&(op&15)<13&&prev===p-4){
+                    const reg=op&15,producer=w(prev);
+                    // Unlike BX, ARM MOV PC through a local literal keeps
+                    // ARM even if the live word has its low tag set.
+                    const at=p+4+((producer&0x800000)?1:-1)*(producer&4095);
+                    const value=at>=start&&at+4<=end&&!(at&3)?w(at):0,
+                        addr=value&~3,target=start+addr-bank.dest;
+                    if(((producer&0xff7ff000)>>>0)===((0xe51f0000|(reg<<12))>>>0)&&
+                        !(value&2)&&target>=start&&target+4<=end&&
+                        (at+4<=prev||at>=p+4)&&(target+4<=prev||target>=p+4)&&
+                        (target+4<=at||target>=at+4)){
+                        links.set(key,prev);pool(at);edge(target,false);
+                        guardedCalls.push({offset:p-start,reg,targets:[addr,addr|1],
+                            ...(cond===14?{}:{condition:cond})});
+                    }else findings.add("control ARM indirecto");
                 }else if(!ret)findings.add("control ARM indirecto");
                 next=cond!==14;
             }else if((instr&0x0e100000)===0x08100000&&((instr&0x8000)||!(instr&65535))){
