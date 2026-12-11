@@ -1,4 +1,4 @@
-package com.gitsnup.mgbaandroid.linklab;
+package com.gitsnup.mgbaandroid;
 
 final class SafeRecoveryWindowTest {
     static final long NOW=100, EXPIRY=600;

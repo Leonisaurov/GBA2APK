@@ -22,3 +22,21 @@ Independent next holdout: tie the decision to two exact paused native
 owners with a fresh pinned TLS capability, old socket severed, and
 assert the first genuinely new serial transaction uses only fresh-epoch
 bytes. Prove the final-READY cut cannot pass that same entry point.
+
+`bash check-native.sh` reuses the pinned host mGBA static build and exact
+two Player JNI owners. It closes an initially unstepped, authenticated
+loopback cable at a synthetic idle fence, attaches a second pinned socket
+with a fresh invitation, provokes a delayed typed callback with a legacy
+payload epoch/round that numerically matches the new connection, and
+attests the experimental outer lease's provenance rejects it before the
+native owner. Both unchanged cores then complete eight authentic serial
+transfers. The independent negative retains the real guest's first
+ANSWER before it can reach the host, observes a pending first native
+round, and proves the pending flag refuses admission and no result is
+invented during teardown. The older final-READY cut evidence is covered
+by the separate native receipt lab, not emitted by this v1 socket test.
+
+The new socket really authenticates with certificate pin/new token and
+approval callback. The shared session/fence identity and aged callback
+delivery are controlled fixtures, not new negotiated protocol fields.
+No Player enablement, radio or Android evidence follows.

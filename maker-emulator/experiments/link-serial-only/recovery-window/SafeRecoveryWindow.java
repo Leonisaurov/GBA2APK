@@ -1,4 +1,4 @@
-package com.gitsnup.mgbaandroid.linklab;
+package com.gitsnup.mgbaandroid;
 
 /** Pure owner policy. All identities must be checked by a future authenticated transport. */
 final class SafeRecoveryWindow {
