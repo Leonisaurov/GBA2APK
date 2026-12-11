@@ -117,3 +117,23 @@ supply the missing earlier seal, and the policy also refuses when pending
 work is independently declared. A wrong pin is rejected before the approval
 callback. The witnesses are test values, not a negotiated or shipped
 commit protocol; both results being visible is insufficient for game resume.
+
+The native holdout also exercises a retained bilateral idle boundary, not just
+observations after a lost one. Both stock synthetic cores finish four cable
+IRQ/payload checks and leave multiplayer mode. Each owner freezes on the next
+idle stage, verifies the same complete four OFFER/ANSWER pairs in order, and
+exchanges fixed, role-tagged witnesses over a separate pinned/authenticated
+TLS sidecar *before* the original serial sockets are cut. The lab binds both
+sidecar phases to a fresh per-pair nonce and to the exact observed transcript
+boundary. It requires both witnesses to finish before inducing the cut. Each
+owner retains its own one-shot recovery window. No detached queue may be
+imported or replayed; retained serial work is refused by the policy check.
+
+In independent runs, a fresh but wrong lease leaves both cores paused with
+four IRQs; a matching next lease permits the same two owner/core instances to
+start an empty cable and exchange exactly four additional words (eight total,
+single boot, no extra IRQs, local SRAM unchanged). The witness wire and
+coordinator are test-only, unrelated to the released serial wire format.
+The synthetic transcript tracks the exact transfer payloads, not arbitrary
+pending socket messages or a distributed consensus protocol. It does not
+prove Android, physical radio behavior, or resumability during a transfer.

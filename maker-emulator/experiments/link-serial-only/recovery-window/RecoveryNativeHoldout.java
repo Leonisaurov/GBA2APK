@@ -1,10 +1,13 @@
 package com.gitsnup.mgbaandroid;
 
 import java.io.InputStream;
+import java.io.DataInputStream;
+import java.io.DataOutputStream;
 import java.net.InetAddress;
 import java.nio.file.Files;
 import java.nio.file.Paths;
 import java.security.KeyStore;
+import java.security.SecureRandom;
 import java.security.cert.X509Certificate;
 import java.util.concurrent.*;
 import java.util.concurrent.atomic.AtomicInteger;
@@ -217,6 +220,154 @@ public final class RecoveryNativeHoldout {
         }
         System.out.println("PASS both native IRQs survive cut; fresh TLS witnesses do not replace lost idle seal or clear pending work");
     }
+    /** Records the exact four completed words in each direction, without replacing the owner. */
+    private static final class Transcript implements DirectLinkOwner.Channel {
+        final DirectLanChannel wire;
+        final DirectLinkOwner.Packet[] offer=new DirectLinkOwner.Packet[4],answer=new DirectLinkOwner.Packet[4];
+        int offers,answers;
+        Transcript(DirectLanWire w){wire=new DirectLanChannel(w);}
+        private void record(DirectLinkOwner.Packet p){
+            if(p==null||p.kind==DirectLinkOwner.MODE)return;
+            if(p.kind==DirectLinkOwner.OFFER){check(offers<4,"unexpected old offer");offer[offers++]=p;}
+            else {check(answers<4,"unexpected old answer");answer[answers++]=p;}
+        }
+        public boolean send(DirectLinkOwner.Packet p){
+            if(!wire.send(p))return false;
+            record(p);return true;
+        }
+        public DirectLinkOwner.Packet poll(){DirectLinkOwner.Packet p=wire.poll();record(p);return p;}
+        public boolean isClosed(){return wire.isClosed();}
+        public void close(){wire.close();}
+        long epoch(){
+            check(offers==4&&answers==4,"all old serial payloads were delivered");
+            final long epoch=offer[0].epoch;
+            for(int i=0;i<4;i++){
+                check(offer[i].epoch==epoch&&answer[i].epoch==epoch&&offer[i].round==i+1&&answer[i].round==i+1,
+                      "exact old serial phase and order");
+                check(offer[i].word==(0x7200|i)&&answer[i].word==(0x9100|i)&&offer[i].baud==i&&answer[i].baud==i,
+                      "exact canonical old serial transcript");
+            }
+            return epoch;
+        }
+    }
+    private static final class ControlPair implements AutoCloseable {
+        final DirectLanTls.Host listen;
+        final DirectLanTls.AuthorizedStream host,guest;
+        ControlPair(KeyManagerFactory km,X509Certificate cert,ExecutorService jobs)throws Exception{
+            listen=new DirectLanTls.Host(InetAddress.getLoopbackAddress(),km.getKeyManagers(),cert,true);
+            Future<DirectLanTls.AuthorizedStream> accepted=jobs.submit(()->listen.acceptChannel(()->true));
+            guest=DirectLanTls.joinChannel(DirectLanTls.parse(listen.invite.encode(),true));
+            host=accepted.get(5,TimeUnit.SECONDS);
+        }
+        DirectLanTls.AuthorizedStream at(int role){return role==0?host:guest;}
+        public void close()throws Exception{host.close();guest.close();listen.close();}
+    }
+    private static final class SealedCut {
+        final long nonce=new SecureRandom().nextLong();
+        final boolean wrongEpoch;
+        SealedCut(boolean wrongEpoch){this.wrongEpoch=wrongEpoch;}
+        final CyclicBarrier sealed=new CyclicBarrier(3),newBound=new CyclicBarrier(2),newDone=new CyclicBarrier(2);
+        final CountDownLatch resume=new CountDownLatch(1);
+        volatile Pair fresh;
+        volatile ControlPair freshControl;
+    }
+    /* Test sidecar only: never feed witness bytes to DirectLanWire or to released framing. */
+    private static long witness(DirectLanTls.AuthorizedStream stream,int role,int phase,long epoch,long nonce,
+                                long transcriptEpoch,long boundary)throws Exception{
+        DataOutputStream out=new DataOutputStream(stream.output());
+        out.writeInt(0x5345414c);out.writeInt(phase);out.writeInt(role);
+        out.writeLong(nonce);out.writeLong(transcriptEpoch);out.writeLong(boundary);out.writeLong(epoch);out.flush();
+        DataInputStream in=new DataInputStream(stream.input());
+        check(in.readInt()==0x5345414c&&in.readInt()==phase&&in.readInt()==(role^1)&&in.readLong()==nonce&&
+              in.readLong()==transcriptEpoch&&in.readLong()==boundary,"old transcript identifies opposite fresh owner");
+        return in.readLong();
+    }
+    private static void sealedPlayer(String rom,int role,Pair old,ControlPair control,SealedCut cut)throws Exception{
+        DirectLinkOwner owner=new DirectLinkOwner();
+        long core=open(rom);
+        check(core!=0,"seal native core open");
+        Transcript transcript=new Transcript(role==0?old.host:old.guest);
+        try{
+            check(owner.start(core,role,transcript),"seal old owner starts");
+            int[] pixels=new int[LEN];
+            long start=System.nanoTime();
+            boolean idle=false;
+            while(System.nanoTime()-start<TimeUnit.SECONDS.toNanos(8)){
+                int frame=owner.render(core,0,pixels,TimeUnit.NANOSECONDS.toMillis(System.nanoTime()-start));
+                check(frame!=DirectLinkOwner.SOLO&&stat(core,4)==0,"old native cable succeeded before idle");
+                if(stat(core,3)==2&&stat(core,2)==4&&!DirectLinkNative.multi(core)&&DirectLinkNative.transfer(core)==0){
+                    idle=true;break;
+                }
+                Thread.sleep(frame>=0?15:1);
+            }
+            check(idle&&stat(core,6)==15&&stat(core,1)==1,"first four native IRQs, out of multi mode");
+            long serialEpoch=transcript.epoch(),boundary=stat(core,2),frozen=cycles(core);
+            check(witness(control.at(role),role,1,1,cut.nonce,serialEpoch,boundary)==1,"both peers seal old boundary before cut");
+            check(cycles(core)==frozen&&stat(core,2)==4&&!DirectLinkNative.multi(core)&&DirectLinkNative.transfer(core)==0,
+                  "no later actions before seal");
+            long opened=TimeUnit.NANOSECONDS.toMillis(System.nanoTime()-start);
+            SafeRecoveryWindow admission=SafeRecoveryWindow.open(1,boundary,opened,5000,SESSION,PEER,true,false,false,false);
+            check(admission!=null,"old witness retained by this owner");
+            check(SafeRecoveryWindow.open(1,boundary,opened,5000,SESSION,PEER,true,false,true,false)==null,
+                  "pending queued work cannot be authorized even with this seal");
+            cut.sealed.await(8,TimeUnit.SECONDS);
+            check(cut.resume.await(8,TimeUnit.SECONDS),"fresh channels ready");
+            check(owner.render(core,0,pixels,opened)==DirectLinkOwner.SOLO&&cycles(core)==frozen&&stat(core,2)==4,
+                  "old socket EOF does not repeat or advance native game");
+            long newEpoch=witness(cut.freshControl.at(role),role,2,cut.wrongEpoch?3:2,cut.nonce,serialEpoch,boundary);
+            long now=TimeUnit.NANOSECONDS.toMillis(System.nanoTime()-start);
+            check(cycles(core)==frozen,"no native work during fresh agreement");
+            SafeRecoveryWindow.Result result=admission.fresh(now,newEpoch,boundary,SESSION,PEER,true,true,true,true);
+            if(cut.wrongEpoch){
+                check(newEpoch==3&&result==SafeRecoveryWindow.Result.REFUSED&&
+                      admission.fresh(now,2,boundary,SESSION,PEER,true,true,true,true)==SafeRecoveryWindow.Result.REFUSED&&
+                      !owner.running()&&cycles(core)==frozen&&stat(core,2)==4,
+                      "wrong authenticated epoch retires both attempts without rebinding or advancing");
+                return;
+            }
+            check(newEpoch==2&&result==SafeRecoveryWindow.Result.NEW_CLEAN_EPOCH,
+                  "matching successor authorizes an empty lease");
+            check(admission.fresh(now,newEpoch,boundary,SESSION,PEER,true,true,true,true)==SafeRecoveryWindow.Result.REFUSED,
+                  "clean lease authorization is one shot");
+            check(owner.start(core,role,new DirectLanChannel(role==0?cut.fresh.host:cut.fresh.guest)),"same owner, new pinned cable");
+            cut.newBound.await(5,TimeUnit.SECONDS);
+            start=System.nanoTime();
+            while(System.nanoTime()-start<TimeUnit.SECONDS.toNanos(8)){
+                int frame=owner.render(core,0,pixels,TimeUnit.NANOSECONDS.toMillis(System.nanoTime()-start));
+                check(frame!=DirectLinkOwner.SOLO&&stat(core,4)==0,"no stale results after sealed epoch");
+                if(stat(core,7)==1){
+                    check(stat(core,2)==8&&stat(core,6)==255&&stat(core,1)==1,"exactly four further IRQs with no reboot/replay");
+                    check(read(core,0x0e000008,1)==(role==0?0x62:0xae),"original local SRAM preserved");
+                    cut.newDone.await(5,TimeUnit.SECONDS);return;
+                }
+                Thread.sleep(frame>=0?15:1);
+            }
+            throw new AssertionError("did not complete after sealed reconnect");
+        } finally {owner.stop();close(core);}
+    }
+    private static void sealedRecovery(String[] args,KeyManagerFactory km,X509Certificate cert,ExecutorService jobs,boolean wrongEpoch)throws Exception{
+        SealedCut cut=new SealedCut(wrongEpoch);
+        try(Pair old=new Pair(km,cert,jobs);ControlPair control=new ControlPair(km,cert,jobs)){
+            Future<?> a=jobs.submit(()->{sealedPlayer(args[2],0,old,control,cut);return null;});
+            Future<?> b=jobs.submit(()->{sealedPlayer(args[3],1,old,control,cut);return null;});
+            try{
+                cut.sealed.await(10,TimeUnit.SECONDS);
+                old.host.close();old.guest.close();
+                try(Pair fresh=new Pair(km,cert,jobs);ControlPair freshControl=new ControlPair(km,cert,jobs)){
+                    cut.fresh=fresh;cut.freshControl=freshControl;cut.resume.countDown();
+                    a.get(12,TimeUnit.SECONDS);b.get(12,TimeUnit.SECONDS);
+                }
+            }catch(Exception failure){
+                cut.resume.countDown();
+                if(a.isDone())a.get();
+                if(b.isDone())b.get();
+                throw failure;
+            }
+        }
+        System.out.println(wrongEpoch?
+            "PASS wrong fresh epoch after a real bilateral idle seal: both native cores remain paused at four IRQs":
+            "PASS sealed four old native IRQs and transcript before cut; same cores receive four new IRQs exactly once");
+    }
     public static void main(String[] args)throws Exception{
         System.load(args[0]);
         KeyStore store=KeyStore.getInstance("PKCS12");
@@ -227,6 +378,8 @@ public final class RecoveryNativeHoldout {
         X509Certificate certificate=(X509Certificate)store.getCertificate("test");
         ExecutorService jobs=Executors.newFixedThreadPool(4);
         jointCutoff(args,km,certificate,jobs);
+        sealedRecovery(args,km,certificate,jobs,true);
+        sealedRecovery(args,km,certificate,jobs,false);
         Cut c=new Cut();
         try(Pair old=new Pair(km,certificate,jobs)){
             Future<?> a=jobs.submit(()->{player(args[2],0,old,c);return null;});
