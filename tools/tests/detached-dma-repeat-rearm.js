@@ -1,6 +1,6 @@
 "use strict";
 // A repeat DMA must continue its source while reloading the destination;
-// disable it before the next edge, then rearm with new addresses.
+// disable/rearm or change the destination register while it is still armed.
 const assert=require("node:assert/strict"),fs=require("node:fs"),os=require("node:os"),
     path=require("node:path"),{execFileSync}=require("node:child_process");
 const root=path.resolve(__dirname,"../.."),tmp=fs.mkdtempSync(path.join(os.tmpdir(),"gba-dma-repeat-")),
@@ -52,32 +52,34 @@ public final class DmaRepeatRearmProbe {
             for(String line;(line=rows.readLine())!=null;){
                 String[] s=line.split(" ");
                 int[] v=new int[s.length];
-                for(int i=0;i<s.length;i++)v[i]=Integer.parseUnsignedInt(s[i],i<5?10:16);
+                for(int i=0;i<s.length;i++)v[i]=Integer.parseUnsignedInt(s[i],i<6?10:16);
                 Game g=new Game(new byte[0]);
                 if(g.rom.length!=0)throw new AssertionError("ROM still attached");
-                int t=v[0],ch=v[1],w=v[2],mode=v[3],timing=v[4],start=v[5],base=v[6],newDst=v[7];
+                int t=v[0],ch=v[1],w=v[2],mode=v[3],timing=v[4],change=v[5],start=v[6],base=v[7],newDst=v[8];
                 int reg=0x040000b0+ch*12,irq=1<<(8+ch),site=p+8*t;
                 g.wh(0x04000000,0x80|mode);
-                for(int i=0;i<12;i++)write(g,w,base+i*w,0x53110007+i*0x12bc1);
+                for(int i=0;i<16;i++)write(g,w,base+i*w,0x53110007+i*0x12bc1);
                 for(int i=0;i<4;i++){
-                    write(g,w,v[8+i],0x83445181+i*0x3311);
+                    write(g,w,v[9+i],0x83445181+i*0x3311);
                     write(g,w,newDst+w*i,0x76334312+i*0x1122);
                 }
-                int ctl=0xc260|(timing<<12)|(w==4?0x400:0);
+                int ctl=0xc200|(change==2?0x40:0x60)|(timing<<12)|(w==4?0x400:0);
                 store(g,site,t,reg,base);store(g,site,t,reg+4,start);
                 store(g,site,t,reg+8,4|(ctl<<16));
                 for(int phase=0;phase<4;phase++){
-                    if(phase==2)store(g,site,t,reg+8,4|((ctl&0x7fff)<<16));
-                    if(phase==3){
+                    if(change!=0&&phase==1)store(g,site,t,reg+4,newDst);
+                    boolean canceled=change==0&&phase==2;
+                    if(canceled)store(g,site,t,reg+8,4|((ctl&0x7fff)<<16));
+                    if(change==0&&phase==3){
                         store(g,site,t,reg,base+8*w);store(g,site,t,reg+4,newDst);
                         store(g,site,t,reg+8,4|(ctl<<16));
                     }
-                    int control=phase==2?ctl&0x7fff:ctl;
+                    int control=canceled?ctl&0x7fff:ctl;
                     String label=line+" phase "+phase;
                     if(g.rh(reg+10)!=control||(g.rh(IF)&irq)!=0)
                         throw new AssertionError("invalid armed state "+label);
-                    next(g,timing,reg,irq,phase!=2,label);
-                    for(int i=0;i<4;i++)System.out.printf("%08x ",read(g,w,v[8+i]));
+                    next(g,timing,reg,irq,!canceled,label);
+                    for(int i=0;i<4;i++)System.out.printf("%08x ",read(g,w,v[9+i]));
                     for(int i=0;i<4;i++)System.out.printf("%08x ",read(g,w,newDst+w*i));
                     System.out.printf("%04x %04x%n",g.rh(reg+10),g.rh(IF)&irq);
                     g.wh(IF,irq);
@@ -90,22 +92,26 @@ public final class DmaRepeatRearmProbe {
 function fixtures(layout){
     const rows=[],expected=[];
     for(let thumb=0;thumb<2;thumb++)for(let ch=0;ch<4;ch++)for(const mode of [0,2,3,5])
-    for(const w of [2,4])for(const timing of [1,2]){
+    for(const w of [2,4])for(const timing of [1,2])for(const change of [0,1,2]){
         const center=layout?0x1c000:0x18000,off=center-2*w,aliases=Array.from({length:4},(_,i)=>off+w*i),
             canon=aliases.map(a=>0x06000000+(a>=0x18000?a-0x8000:a)),
             base=layout?0x03002200:0x02003100,addr=0x06000000+layout*0x60000+off,newDst=0x06000060+layout*0x30;
-        rows.push([thumb,ch,w,mode,timing,hex(addr),hex(base),hex(newDst),...canon.map(a=>hex(a))].join(" "));
+        rows.push([thumb,ch,w,mode,timing,change,hex(addr),hex(base),hex(newDst),...canon.map(a=>hex(a))].join(" "));
         const cut=aliases.map(a=>mode>=3&&a>=0x18000&&a<0x1c000),mask=w===4?-1:0xffff,
             video=aliases.map((_,i)=>(0x83445181+i*0x3311)&mask),
             rearm=aliases.map((_,i)=>(0x76334312+i*0x1122)&mask),
-            source=i=>(0x53110007+i*0x12bc1)&mask,ctl=0xc260|(timing<<12)|(w===4?0x400:0);
+            source=i=>(0x53110007+i*0x12bc1)&mask,ctl=0xc200|(change===2?0x40:0x60)|(timing<<12)|(w===4?0x400:0);
         for(let phase=0;phase<4;phase++){
             for(let i=0;i<4;i++){
-                if(phase<2&&!cut[i])video[i]=source(i+4*phase);
-                if(phase===3)rearm[i]=source(i+8);
+                if(change===2){
+                    if(i===0&&!cut[i])video[i]=source(3+4*phase);
+                }else{
+                    if(phase<2&&!cut[i])video[i]=source(i+4*phase);
+                    if(change===0?phase===3:phase>=2)rearm[i]=source(i+(change===0?8:4*phase));
+                }
             }
             expected.push([...video.map(x=>hex(x)),...rearm.map(x=>hex(x)),
-                hex(phase===2?ctl&0x7fff:ctl,4),hex(phase===2?0:1<<(8+ch),4)].join(" "));
+                hex(change===0&&phase===2?ctl&0x7fff:ctl,4),hex(change===0&&phase===2?0:1<<(8+ch),4)].join(" "));
         }
     }
     return {rows,expected};
@@ -134,5 +140,5 @@ try{
             "-d",classes,...src(gen),...src(path.join(root,"java/src/com/gba2apk/game")),check]);
         verify(run(java,["-Xmx96m","-cp",classes,"com.gba2apk.game.DmaRepeatRearmProbe",p.toString(16),matrix]),expected,rows,"JVM "+off);
     }
-    console.log("256 detached DMA repeat/cancel/rearm scenarios, 1024 phase receipts"+(oracle?", 1024 exact mGBA comparisons":""));
+    console.log("768 detached DMA repeat scenarios (cancel/rearm, live reload, live fixed), 3072 phase receipts"+(oracle?", 3072 exact mGBA comparisons":""));
 }finally{fs.rmSync(tmp,{recursive:true,force:true});}

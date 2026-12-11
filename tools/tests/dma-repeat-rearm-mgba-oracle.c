@@ -55,28 +55,30 @@ int main(int argc,char **argv) {
     const uint32_t p=(uint32_t)strtoul(argv[2],NULL,16);
     FILE *rows=fopen(argv[3],"r");
     if(!rows)return 5;
-    unsigned t,ch,w,mode,timing;
+    unsigned t,ch,w,mode,timing,change;
     uint32_t start,base,phys[4],newDst;
-    while(fscanf(rows,"%u %u %u %u %u %x %x %x",&t,&ch,&w,&mode,&timing,&start,&base,&newDst)==8){
+    while(fscanf(rows,"%u %u %u %u %u %u %x %x %x",&t,&ch,&w,&mode,&timing,&change,&start,&base,&newDst)==9){
         c->reset(c);
         uint32_t reg=0x040000b0+ch*12,irq=1u<<(ch+8),site=p+8*t;
         for(unsigned i=0;i<4;i++)if(fscanf(rows,"%x",&phys[i])!=1)return 6;
         c->busWrite16(c,0x04000000,0x80|mode);
-        for(unsigned i=0;i<12;i++)put(c,w,base+w*i,0x53110007u+i*0x12bc1u);
+        for(unsigned i=0;i<16;i++)put(c,w,base+w*i,0x53110007u+i*0x12bc1u);
         for(unsigned i=0;i<4;i++){
             put(c,w,phys[i],0x83445181u+i*0x3311u);
             put(c,w,newDst+w*i,0x76334312u+i*0x1122u);
         }
-        uint32_t ctl=0xc260|(timing<<12)|(w==4?0x400:0);
+        uint32_t ctl=0xc200|(change==2?0x40:0x60)|(timing<<12)|(w==4?0x400:0);
         if(!store(c,site,t,reg,base)||!store(c,site,t,reg+4,start)||
            !store(c,site,t,reg+8,4|(ctl<<16)))return 7;
         for(unsigned phase=0;phase<4;phase++){
-            if(phase==2&&!store(c,site,t,reg+8,4|((ctl&0x7fff)<<16)))return 8;
-            if(phase==3&&(!store(c,site,t,reg,base+8*w)||!store(c,site,t,reg+4,newDst)||
+            if(change&&phase==1&&!store(c,site,t,reg+4,newDst))return 11;
+            int canceled=!change&&phase==2;
+            if(canceled&&!store(c,site,t,reg+8,4|((ctl&0x7fff)<<16)))return 8;
+            if(!change&&phase==3&&(!store(c,site,t,reg,base+8*w)||!store(c,site,t,reg+4,newDst)||
                !store(c,site,t,reg+8,4|(ctl<<16))))return 9;
-            uint16_t expected=phase==2?ctl&0x7fff:ctl;
+            uint16_t expected=canceled?ctl&0x7fff:ctl;
             if(c->busRead16(c,reg+10)!=expected||(c->busRead16(c,0x04000202)&irq)||
-               !next(c,timing,reg,irq,phase!=2)){
+               !next(c,timing,reg,irq,!canceled)){
                 fprintf(stderr,"native phase %u, timing %u, mode %u, ch %u\n",phase,timing,mode,ch);return 10;
             }
             for(unsigned i=0;i<4;i++)printf("%08x ",get(c,w,phys[i]));

@@ -136,15 +136,23 @@ function classify(rom,bank,details=false){
         }
     }
     function thumbLocalLiteralTarget(p,rm,prev,keepThumb=false){
-        if(rm>=8||prev!==p-2||((start^bank.dest)&3)!==0||
-            (h(prev)&0xff00)!==(0x4800|(rm<<8)))return null;
-        const at=((prev+4)&~3)+4*(h(prev)&255);
+        if(rm>=13||prev!==p-2||((start^bank.dest)&3)!==0)return null;
+        let producer=prev,source=rm;
+        if(rm>=8){
+            const copy=h(prev),dst=(copy&7)|(copy>>>4&8);
+            source=(copy>>>3)&15;producer-=2;
+            if(producer<start||(copy&0xff00)!==0x4600||dst!==rm||source>=8||
+                origins.get(prev*2+1)?.size!==1||!origins.get(prev*2+1).has(producer))return null;
+        }
+        if((h(producer)&0xff00)!==(0x4800|(source<<8)))return null;
+        const at=((producer+4)&~3)+4*(h(producer)&255);
         if(at<start||at+4>end)return null;
         const value=w(at),thumb=keepThumb||!!(value&1),width=thumb?2:4,address=(value&~1)>>>0,
             target=start+address-bank.dest;
         if((address&(width-1))!==0||target<start||target+width>end||
-            target<at+4&&target+width>at)return null;
-        return {value,target,thumb};
+            target<at+4&&target+width>at||
+            (rm>=8&&(at<p+2&&at+4>producer||target<p+2&&target+width>producer)))return null;
+        return {value,target,thumb,producer};
     }
     function armLocalLiteralTarget(p,rm,producer){
         if(rm>=13||((producer&0xff7ff000)>>>0)!==((0xe51f0000|(rm<<12))>>>0))return null;
@@ -327,6 +335,7 @@ function classify(rom,bank,details=false){
                 }else if(localLiteral){
                     // A variable RAM literal is not a runtime guarantee:
                     // keep the guest load and guard the live BX register.
+                    if(localLiteral.producer!==prev)links.set(prev*2+1,localLiteral.producer);
                     links.set(key,prev);edge(localLiteral.target,localLiteral.thumb);
                     if(!localLiteral.thumb)stateChanges.add(bank.dest+p-start);
                     guardedCalls.push({offset:p-start,reg:rm,target:localLiteral.value});
@@ -389,12 +398,13 @@ function classify(rom,bank,details=false){
                 const delta=(h(p-4)&255)<<((h(prev)>>>6)&31);
                 links.set(prev*2+1,p-4);links.set(key,prev);
                 edge(p+4+(delta&~1),true);next=false;
-            }else if((instr&0xffc7)===0x4687){
-                const rm=(instr>>>3)&7,local=thumbLocalLiteralTarget(p,rm,prev,true);
+            }else if((instr&0xff87)===0x4687&&instr!==0x46ff){
+                const rm=(instr>>>3)&15,local=thumbLocalLiteralTarget(p,rm,prev,true);
                 if(local){
                     // Unlike BX, MOV PC ignores bit 0 and never switches ISA.
                     // Keep the live RAM load and permit only the same address.
                     const addr=local.value&~1;
+                    if(local.producer!==prev)links.set(prev*2+1,local.producer);
                     links.set(key,prev);edge(local.target,true);
                     guardedCalls.push({offset:p-start,reg:rm,targets:[addr,addr|1]});
                 }else findings.add("control Thumb indirecto");

@@ -2513,7 +2513,14 @@ public final class Game {
                     }else if(unit==4)ww(d,value);else wh(d,value);
                 }
             }
-            dmaSrc[i]=s;if(dm!=3)dmaDst[i]=d;
+            dmaSrc[i]=s;
+            if(dm!=3)dmaDst[i]=d;
+            else if((c&0x200)!=0&&((c&0x3000)==0x1000||(c&0x3000)==0x2000)){
+                // A video repeat issues this burst from its already latched
+                // address. Only on completion does increment/reload sample
+                // DAD again, affecting the following trigger.
+                dmaDst[i]=(raw16(io,ch+4)|(raw16(io,ch+6)<<16))&(i==3?0xfffffff:0x7ffffff);
+            }
             if((c&0x4000)!=0)flag(8+i);
             if((c&0x200)==0||(c&0x3000)==0)put16(io,ch+10,c&0x7fff);
             if(receipt!=null){

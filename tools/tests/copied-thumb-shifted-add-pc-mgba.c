@@ -1,4 +1,4 @@
-// Observe a cold CpuSet install and a real thumb dispatch in the installed RAM.
+// Observe a cold CpuSet install and a real ARM/Thumb dispatch in the installed RAM.
 #include <mgba/flags.h>
 #include <mgba/gba/core.h>
 #include <mgba/core/core.h>
@@ -27,7 +27,7 @@ int main(int argc,char **argv) {
         c->step(c);
         if(!c->readRegister(c,"pc",&pc)||!c->readRegister(c,"cpsr",&ps)||
             !c->readRegister(c,"r7",&done))return 5;
-        if((ps&32)&&(pc-2)==expected)seen=1;
+        if((pc-((ps&32)?2:4))==expected)seen=1;
         if(done==0x49)break;
     }
     if(!seen||done!=0x49||!c->readRegister(c,"r0",&marker)||
