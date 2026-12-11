@@ -237,3 +237,23 @@ five IRQs and the exact data, but neither opens a third native cable;
 reconnecting the sidecar cannot create a seal. This is a deterministic
 host-side protocol fixture, not production authentication, Android, or
 a distributed consensus guarantee.
+
+`check-owner-activation.sh` is a host-only proposal for the Player's
+UI-to-owner activation boundary. The existing `DirectActivity` callback
+only opens a *new* cable after panel approval and a transport reservation;
+it has no separate recovery entry or corresponding decision token.
+The proposed entry treats an authenticated remote offer as a prompt,
+not permission to start. It binds the locally reviewed candidate and
+channel to the sealed peer/session/role/next epoch/boundary. It then uses
+the real `DirectCableAttempt` reservation and checks the exact
+foreground Activity, owner, core generation, transport, pause state,
+and current capability/permission generations again in the owner queue
+before calling the real `DirectLinkOwner.start` with a synthetic native
+core. Stale aliases cannot close an already accepted channel; a stale
+callback cannot retire a newer reservation. Expiry, mixed owner,
+disabled or revoked-and-restored capabilities/permissions, replacement
+Activity, transport, failure to enqueue, and local rejection prevent
+activation. No send/poll/frame happens on this path. The test uses
+synthetic identity and lifecycle observations: it does not assert
+races inside Android, hardware transport, effective native permission
+listeners, or a currently shipped recovery flow.
