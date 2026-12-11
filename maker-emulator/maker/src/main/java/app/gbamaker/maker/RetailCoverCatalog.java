@@ -79,7 +79,7 @@ final class RetailCoverCatalog {
         List<Entry> result=new ArrayList<>();
         Set<String> seen=new HashSet<>();
         for(Card c:candidates){
-            if(!seen.add(c.kind+"\t"+c.region+"\t"+c.artVariant))continue;
+            if(!seen.add(c.kind+"\t"+c.region+"\t"+c.version+"\t"+c.artVariant))continue;
             result.add(c.entry());
             if(result.size()==CoverSearchPlan.MAX_RESULTS)break;
         }
