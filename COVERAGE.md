@@ -91,6 +91,9 @@ La matriz no requiere un emulador externo. Para cotejar también los
 24 casos válidos con el BIOS emulado de mGBA, se puede pasar la ruta
 de un núcleo libretro confiable como argumento a
 `node tools/tests/dynamic-bios-delta-differential.js`.
+Para exigir coincidencia también en los punteros y no depender de
+libretro, `bash tools/tests/check-bios-delta-mgba.sh FUENTES_MGBA BUILD_MGBA`
+usa una compilación estática de mGBA 0.10.5 para ejecutar las dos matrices.
 No certifica temporización de hardware ni la admisión estática de
 recursos equivalentes cuando la fuente procede de la ROM.
 

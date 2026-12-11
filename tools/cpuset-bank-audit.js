@@ -542,8 +542,34 @@ function classify(rom,bank,details=false){
                     next=cond!==14;
                 }
             }else if((instr&0x0c10f000)===0x0410f000){
-                findings.add("lectura ARM indirecta al PC");
-                unresolved.add(bank.dest+p-start);next=cond!==14;
+                // ADR Rn; LDR{cc} PC,[Rn,#±imm]: one local live word,
+                // no writeback or register indexing. A second entry
+                // may not bypass the ADR producer.
+                const rn=(instr>>>16)&15,prior=prev===p-4?w(prev):0,alu=(prior&0xfff00000)>>>0;
+                let admitted=false;
+                if(rn<13&&(instr&0x0f70f000)===0x0510f000&&
+                    ((prior>>>16)&15)===15&&((prior>>>12)&15)===rn&&
+                    (alu===0xe2800000||alu===0xe2400000)){
+                    const byte=prior&255,rotate=(prior>>>8&15)*2,d=((byte>>>rotate)|(byte<<(32-rotate)))>>>0,
+                        base=prev+8+(alu===0xe2800000?d:-d),
+                        at=base+((instr&0x00800000)?1:-1)*(instr&4095);
+                    if(base>=start&&base<end&&at>=start&&at+4<=end&&((at|base)&3)===0&&
+                        (at+4<=prev||at>=p+4)){
+                        const target=w(at),site=start+target-bank.dest;
+                        if(!(target&3)&&site>=start&&site+4<=end&&site!==at&&
+                            (site+4<=prev||site>=p+4)){
+                            links.set(key,prev);pool(at);edge(site,false);
+                            guardedCalls.push({offset:p-start,reg:rn,baseAddress:bank.dest+base-start,
+                                literalOffset:at-start,target,...(cond===14?{}:{condition:cond})});
+                            admitted=true;
+                        }
+                    }
+                }
+                if(!admitted){
+                    findings.add("lectura ARM indirecta al PC");
+                    unresolved.add(bank.dest+p-start);
+                }
+                next=cond!==14;
             }else if((instr&0x0e1ff070)===0x000ff000&&((instr>>>21&15)===2||(instr>>>21&15)===4)&&
                 (instr&15)<13&&prev===p-4&&
                 (w(prev)&0xfffff000)===((0xe3a00000|((instr&15)<<12))|0)){

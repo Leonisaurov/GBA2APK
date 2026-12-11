@@ -1,13 +1,16 @@
 "use strict";
 
 // Original ARM/Thumb SWIs 0x16–0x18 with ROM-owned original assets and WRAM outputs.
-// Optional independent HLE byte comparison: pass a trusted mGBA libretro core.
+// Optional independent HLE comparison: pass a trusted mGBA libretro core or
+// --native-oracle with the compiled delta-mgba-oracle runner.
 // The optional trusted mGBA HLE must match output, guards and pointer effects.
 // Malformed and unowned routes are compiler-policy controls, not hardware tests.
 const assert=require("node:assert/strict"), fs=require("node:fs"), os=require("node:os"),
     path=require("node:path"), {spawnSync}=require("node:child_process");
+const nativeFlag=process.argv[2]==="--native-oracle";
+if(nativeFlag&&!process.argv[3])throw new Error("pass the compiled native mGBA runner");
 const root=path.resolve(__dirname,"../.."), java=process.env.JAVA_HOME?
-    path.join(process.env.JAVA_HOME,"bin/java"):"java", oracle=process.argv[2]&&path.resolve(process.argv[2]);
+    path.join(process.env.JAVA_HOME,"bin/java"):"java", oracle=process.argv[2]&&path.resolve(process.argv[nativeFlag?3:2]);
 const temp=fs.mkdtempSync(path.join(os.tmpdir(),"gba-static-delta-"));
 const MARK=0x7c592ab1, GUARD=0x13579bdf;
 function run(cmd,args){
@@ -167,7 +170,7 @@ try{
         const answer=[GUARD,GUARD,GUARD,f.src+4+c.bytes.length,f.dst+c.bytes.length,MARK,
             words[0],words[1],GUARD,0].map(hex).join(" ");
         if(oracle){
-            assert.equal(run("python3",["java/tests/holdout/snapshot_mgba.py",oracle,cart]),answer,
+            assert.equal((nativeFlag?run(oracle,[cart]):run("python3",["java/tests/holdout/snapshot_mgba.py",oracle,cart])),answer,
                 `mGBA HLE mode=${thumb} layout=${swap} case=${idx}`);
             oraclePass++;
         }

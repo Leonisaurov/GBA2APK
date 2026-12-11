@@ -3615,7 +3615,15 @@ if (javaDir) {
     const lines=[`g.requireStartupCode(${address},${ins.width});`,
         `/* 0x${address.toString(16)}: instrucción trasladada */`];
     const guard=bank.guardedCalls?.find(c=>c.offset===ins.offset);
-    if(guard){
+    if(guard?.baseAddress!==undefined){
+      // Mutable installed literal: validate the live base first, read
+      // the actual bus exactly once, then allow only the owned ARM target.
+      // False predication neither evaluates the guard nor reads the bus.
+      const taken=`{ if(R[${guard.reg}]!=${guard.baseAddress}u)g.unsupported("base de salto RAM no comprobada"); `+
+        `int target=g.rw(${bank.dest+guard.literalOffset}u); `+
+        `if(target!=${guard.target}u)g.unsupported("destino de llamada RAM no comprobado"); R[15]=target; return; }`;
+      lines.push(guard.condition===undefined?taken:`if(g.cond(${guard.condition}))${taken}`);
+    }else if(guard){
       const value=guard.literalOffset===undefined?`R[${guard.reg}]`:`g.rw(${bank.dest+guard.literalOffset}u)`;
       const notTarget=targets=>targets.map(t=>`${value}!=${t}u`).join("&&");
       const sceneOrigins=ins.thumb&&guard.reg===3&&guard.literalOffset===undefined&&
@@ -3628,8 +3636,10 @@ if (javaDir) {
       const failure=guard.condition===undefined?denied:`g.cond(${guard.condition})&&(${denied})`;
       lines.push(`if(${failure})g.unsupported("destino de llamada RAM no comprobado");`);
     }
-    if(!ins.thumb)lines.push(`R[15]=${address+8}u;`);
-    lines.push(emitted.replace(/goto gba_dispatch;/g,"return;"));
+    if(guard?.baseAddress===undefined){
+      if(!ins.thumb)lines.push(`R[15]=${address+8}u;`);
+      lines.push(emitted.replace(/goto gba_dispatch;/g,"return;"));
+    }
     if(!flow.term)lines.push(`R[15]=${address+ins.width}u;`);
     const byteCopyCycles=!ins.thumb?bankByteCopyCosts.get(bank)?.get(key):undefined;
     if(byteCopyCycles!==undefined)iwramByteCopyTimedSites++;

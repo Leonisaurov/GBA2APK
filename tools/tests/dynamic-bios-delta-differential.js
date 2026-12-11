@@ -1,13 +1,17 @@
 "use strict";
 
 // Original ARM/Thumb SWIs 0x16–0x18 with guest-initialized WRAM.
-// Optional independent HLE byte comparison: pass a trusted mGBA libretro core.
-// Its post-SWI R0/R1 are reported separately; only the Java contract governs refusals.
+// Optional independent HLE comparison: pass a trusted mGBA libretro core or
+// --native-oracle with the compiled delta-mgba-oracle runner.
+// Native mode is exact including R0/R1; legacy libretro remains diagnostic.
+// Only the Java contract governs refusals.
 // ROM-owned static lowering and cycles on a physical GBA are outside this test.
 const assert=require("node:assert/strict"), fs=require("node:fs"), os=require("node:os"),
     path=require("node:path"), {spawnSync}=require("node:child_process");
+const nativeFlag=process.argv[2]==="--native-oracle";
+if(nativeFlag&&!process.argv[3])throw new Error("pass the compiled native mGBA runner");
 const root=path.resolve(__dirname,"../.."), java=process.env.JAVA_HOME?
-    path.join(process.env.JAVA_HOME,"bin/java"):"java", oracle=process.argv[2]&&path.resolve(process.argv[2]);
+    path.join(process.env.JAVA_HOME,"bin/java"):"java", oracle=process.argv[2]&&path.resolve(process.argv[nativeFlag?3:2]);
 const temp=fs.mkdtempSync(path.join(os.tmpdir(),"gba-delta-"));
 const MARK=0x7c592ab1, GUARD=0x13579bdf;
 function run(cmd,args){
@@ -128,7 +132,9 @@ try{
         const answer=[GUARD,GUARD,GUARD,f.src+4+c.bytes.length,f.dst+c.bytes.length,MARK,
             words[0],words[1],GUARD,0].map(hex).join(" ");
         if(oracle&&!c.reject){
-            const native=run("python3",["java/tests/holdout/snapshot_mgba.py",oracle,cart]);
+            const native=(nativeFlag?run(oracle,[cart]):run("python3",["java/tests/holdout/snapshot_mgba.py",oracle,cart]));
+            if(nativeFlag)assert.equal(native,answer,
+                `mGBA HLE mode=${thumb} bank=${swap} case=${idx}`);
             const p=native.split(" "), q=answer.split(" ");
             if(p.some((v,i)=>i!==3&&i!==4&&v!==q[i])){
                 console.log(`mGBA HLE byte mismatch mode=${thumb} bank=${swap} case=${idx}: ${native} != ${answer}`);
@@ -145,5 +151,5 @@ try{
         else assert.equal(actual,answer,`detached JVM mode=${thumb} bank=${swap} case=${idx}`);
     }
     console.log("Delta SWIs: 24 detached ARM/Thumb cases with exact guards and register effects; 20 atomic policy refusals");
-    if(oracle) console.log(`mGBA HLE (diagnostic only): ${oraclePass} matching byte outputs, ${oracleMismatch} byte mismatches, ${oracleRegisterMismatch} post-call pointer differences`);
+    if(oracle) console.log(`mGBA HLE (${nativeFlag?"exact native reference":"libretro diagnostic"}): ${oraclePass} matching byte outputs, ${oracleMismatch} byte mismatches, ${oracleRegisterMismatch} post-call pointer differences`);
 }finally{fs.rmSync(temp,{recursive:true,force:true});}
