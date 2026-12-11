@@ -52,6 +52,7 @@
         "bus-oracle",
         "block-oracle",
         "arm-block-runtime-parity",
+        "detached-empty-ldm-source-lanes",
         "arm-spsr-adr-return",
         "arm-spsr-ldm-stack-return",
         "architectural-pc-dispatch",
@@ -812,6 +813,9 @@
     "bus-oracle": {
       "bash": "java/check-detached-bus.sh",
       "quick": true
+    },
+    "detached-empty-ldm-source-lanes": {
+      "node": "tools/tests/detached-empty-ldm-source-lanes.js"
     },
     "arm-block-runtime-parity": {
       "bash": "java/check-arm-block-runtime-parity.sh",

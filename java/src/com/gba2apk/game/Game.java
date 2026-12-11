@@ -735,8 +735,10 @@ public final class Game {
         // Ordinary block transfers align. The byte-wide save bus instead
         // selects the original byte address, including for word-shaped loads.
         // An ascending empty store adjusts the base by 64 but writes
-        // only the PC word. Leave empty loads and descending empties as-is.
-        if((empty&&(load||!up))||address<0x0e000000||
+        // only the PC word. An ascending empty load likewise reads a
+        // single PC word, so SRAM must retain its raw byte address.
+        // The descending empty addressing model is unchanged here.
+        if((empty&&!up)||address<0x0e000000||
                 address>0x0fffffff-(empty?0:4*(n-1)))address&=~3;
         boolean pc=(mask&0x8000)!=0,user=s&&(!load||!pc);
         int pcValue=0,index=0;

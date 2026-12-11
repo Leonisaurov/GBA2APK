@@ -543,7 +543,7 @@ function translateThumb(half, addr, nextHalf) {
     const L = (h >> 11) & 1, rb = (h >> 8) & 7, list = h & 0xff;
     const n = listBitsCount(list);
     if(!n){
-      if(L) return `R[15] = gba_rw(R[${rb}] & ~3u) & ~1u; R[${rb}] += 64u; goto gba_dispatch;`;
+      if(L) return `R[15] = gba_rw(${thumbBlockBusBase(`R[${rb}]`,1)}) & ~1u; R[${rb}] += 64u; goto gba_dispatch;`;
       return `gba_ww(${thumbBlockBusBase(`R[${rb}]`,1)}, ${tpc(addr)+2}u); R[${rb}] += 64u;`;
     }
     let s = `{ uint32_t _b=R[${rb}]; ${L?`uint32_t _from=${thumbBlockBusBase("_b",n)}; `:""}int _i, _k=0;`;
