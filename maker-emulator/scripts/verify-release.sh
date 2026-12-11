@@ -36,6 +36,7 @@ with zipfile.ZipFile(sys.argv[1]) as outer:
     with open(sys.argv[2], 'wb') as out:
         out.write(payload)
 PY
+python3 "$(dirname "$0")/verify-classic-production.py" --apk "$bt/aapt2" "$apk" "$template/player.apk"
 player_badging="$("$bt/aapt2" dump badging "$template/player.apk")"
 grep -Fq "package: name='app.gbamaker.game.g0000000000000000' versionCode='$version' versionName='${GITHUB_REF_NAME#maker-v}' " <<< "$player_badging"
 player_signature="$("$bt/apksigner" verify --verbose --print-certs "$template/player.apk")"

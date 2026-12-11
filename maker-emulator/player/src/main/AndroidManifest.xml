@@ -1,5 +1,7 @@
-<manifest xmlns:android="http://schemas.android.com/apk/res/android" package="app.gbamaker.game.g0000000000000000" android:versionCode="32" android:versionName="0.1.31">
+<manifest xmlns:android="http://schemas.android.com/apk/res/android" package="app.gbamaker.game.g0000000000000000" android:versionCode="33" android:versionName="0.1.32">
     <uses-permission android:name="android.permission.VIBRATE"/>
+    <uses-permission android:name="android.permission.BLUETOOTH_CONNECT"/>
+    <uses-feature android:name="android.hardware.bluetooth" android:required="false"/>
     <uses-permission android:name="android.permission.INTERNET"/>
     <uses-permission android:name="android.permission.ACCESS_NETWORK_STATE"/>
     <uses-permission android:name="android.permission.CHANGE_WIFI_MULTICAST_STATE"/>
@@ -10,6 +12,7 @@
     <application android:label="Juego GBA" android:icon="@drawable/maker_game_icon" android:allowBackup="false" android:usesCleartextTraffic="false"
         android:extractNativeLibs="true" android:hardwareAccelerated="true"
         android:theme="@android:style/Theme.NoTitleBar.Fullscreen">
+        <meta-data android:name="app.gbamaker.LINK_BLUETOOTH_EXPERIMENTAL" android:value="true"/>
         <activity android:name="com.gitsnup.mgbaandroid.DirectActivity" android:exported="true"
             android:screenOrientation="sensorLandscape"
             android:configChanges="keyboard|keyboardHidden|orientation|screenSize|screenLayout|uiMode|density">

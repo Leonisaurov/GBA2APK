@@ -2,6 +2,7 @@
 set -euo pipefail
 cd "$(dirname "$0")/.."
 ROOT="$PWD"
+python3 scripts/verify-classic-production.py
 W="${APKC_BUILD_DIR:-$ROOT/build/apkc-runs}"
 if [ -e "$W" ]; then
   if [ "$W" != "$ROOT/build/apkc-runs" ] || [ ! -f "$W/.maker-apkc-output" ]; then
@@ -51,4 +52,5 @@ for part in player maker; do
   if [ "$part" = player ]; then cp "$W/player/build/app.apk" "$W/maker/assets/player.apk"; fi
 done
 cp "$W/maker/build/app.apk" "$W/GBA2APK-Maker.apk"
+python3 scripts/verify-classic-production.py --apk "$BT/aapt2" "$W/GBA2APK-Maker.apk" "$W/player/build/app.apk"
 echo "$W/GBA2APK-Maker.apk"

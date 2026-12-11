@@ -2,6 +2,7 @@
 set -euo pipefail
 cd "$(dirname "$0")/.."
 ROOT="$PWD"
+python3 scripts/verify-classic-production.py
 SDK="${ANDROID_SDK_ROOT:?Set ANDROID_SDK_ROOT}"
 UPSTREAM="${MGBA_ANDROID_SRC:?Set MGBA_ANDROID_SRC to exact pinned checkout}"
 ABI_LIBS="${PLAYER_LIBRARIES:?Set PLAYER_LIBRARIES to directory with ABI/libmain.so}"
@@ -62,4 +63,5 @@ python3 scripts/zip-append.py "$WORK/maker-unsigned.apk" "$WORK/maker-dex" "$WOR
 "$JAVA" -jar "$APK_SIG" verify --verbose "$WORK/GBA2APK-Maker.apk"
 "$BT/zipalign" -c 4 "$WORK/GBA2APK-Maker.apk"
 "$BT/aapt2" dump badging "$WORK/GBA2APK-Maker.apk" | grep -E 'package:|launchable-activity:|sdkVersion:|targetSdkVersion:'
+python3 scripts/verify-classic-production.py --apk "$BT/aapt2" "$WORK/GBA2APK-Maker.apk" "$WORK/player-unsigned.apk"
 printf 'Maker: %s\n' "$WORK/GBA2APK-Maker.apk"
