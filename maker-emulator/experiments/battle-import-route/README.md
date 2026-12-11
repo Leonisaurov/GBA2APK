@@ -1,5 +1,5 @@
 # Opt-in 2v2 import gate (no runtime, no release)
- 
+
 Maker recognizes the purpose from the BPS metadata bytes, not its filename.
 The existing Android file picker and history remain the only route: pick the
 base ROM and BPS, then use the regular name/icon/export flow. Plain BPS or UPS
@@ -27,3 +27,52 @@ picker → prepared output → generated Player → native handshake and match
 in Android with approved inputs. Keep the output off the public feed until
 that passes. Host tests generate invented bytes and two ephemeral signers;
 the ZIP fixture is not an installable Player.
+
+## Disposable Android 35 integration control
+
+This control runs the **actual Maker APK** and a tiny, no-native-code
+Player replacement. It reuses the already authored GBA-header fixture
+from the public co-op SAF lab, does not read commercial inputs, and generates
+two one-use P-256 capability authorities on the runner. No fixture binaries,
+profiles or keys are tracked. In a **fresh disposable API 35 AOSP AVD**:
+
+```bash
+w=$(mktemp -d)
+trap 'rm -rf -- "$w"' EXIT
+bash build.sh "$w"                       # JAVA_HOME / ANDROID_HOME with SDK 35
+python3 smoke.py --disposable-avd --serial emulator-5558 \
+  --sdk "$ANDROID_HOME" --staging "$w"
+```
+
+The helper does not create, boot or erase an AVD. Supply a dedicated local
+AVD with no personal data or existing Maker/generated package installed.
+Do not use a physical device with this helper. It disconnects the
+disposable AVD from Wi-Fi/mobile data, requires the stock shell user,
+and checks the authored bytes before staging them through the existing
+hash-verified Downloads and SAF control. No runtime data is uploaded.
+
+Checks intended on-device:
+
+1. Choose the authored cart and individually a damaged/valid one-file
+   patch in the real picker. The CRC-valid damaged signature must show the
+   2v2 refusal. The valid patch reaches Maker's customize/export flow.
+2. Export and verify v2 signature and exact generated synthetic cart and
+   capability. The signer must differ from the host bootstrap Maker key:
+   Maker's production export method signs this path with AndroidKeyStore.
+3. Enable install app-op on the disposable AVD only, tap Maker's
+   **Instalar** and tap the Android-owned confirmation. This tests Maker's
+   provider handoff and installation, not the Unknown Sources settings
+   UX. Start the generated APK and read the verifier's acceptance label.
+4. Replace only the copied verifier APK's capability signature byte,
+   locally re-sign the enclosing negative APK, and install it separately
+   on the disposable AVD to prove the Player's refusal independent of
+   the APK signature. No cartridge instructions or gameplay are executed.
+
+The build also runs the generated BPS against real Maker JVM classes and
+checks acceptance plus refusal of CRC-valid damaged metadata. Running
+`python3 smoke.py --self-test` uses no adb and only checks the scoped
+mutation helper. The Android driver remains unexecuted until a permitted
+AVD is available. The verifier APK deliberately has no emulator/JNI or
+browser/transport feature; a passing job would not establish native 2v2,
+Link, Android support of the real candidate or actual gameplay. No CI
+workflow was launched or published.
