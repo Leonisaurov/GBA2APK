@@ -137,6 +137,7 @@
         "nullable-crt-slot",
         "crt-forwarder",
         "detached-crt-copy-output-lock",
+        "detached-executable-bank-lock",
         "thumb-crt-callbacks",
         "constructor-arrays",
         "world-layout",
@@ -450,6 +451,9 @@
     },
     "detached-bios-affine-store-lock": {
       "node": "tools/tests/detached-bios-affine-store-lock.js"
+    },
+    "detached-executable-bank-lock": {
+      "node": "tools/tests/detached-executable-bank-lock.js"
     },
     "detached-crt-copy-output-lock": {
       "node": "tools/tests/detached-crt-copy-output-lock.js"

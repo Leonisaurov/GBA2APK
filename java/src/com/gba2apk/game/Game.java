@@ -1833,6 +1833,10 @@ public final class Game {
             for(int i=0;i<code.length;i+=2)
                 if(off<code[i+1]&&off+4>code[i])unsupported("literal IWRAM solapado con código");
         }
+        // An installation replaces ownership for the full bank, not
+        // just the physical words used for literals. Reject before
+        // changing provenance or writing any literal into a CRT veneer.
+        requireUnlockedBiosOutput(dest,bytes);
         // The existing validity maps use separate cells for EWRAM and
         // IWRAM, preserving the JVM checkpoint schema for old runs.
         int p=ext?0x8000+(dest&0x3ffff):dest&0x7fff;
