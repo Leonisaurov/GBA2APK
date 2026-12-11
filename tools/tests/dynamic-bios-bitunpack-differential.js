@@ -1,11 +1,15 @@
 "use strict";
 
 // Original ARM/Thumb SWI 0x10 with a descriptor in guest WRAM.
-// Optional independent HLE: pass the path to a trusted mGBA libretro core.
+// Optional independent HLE: trusted mGBA libretro core, or --native
+// followed by the path to a linked bitunpack-mgba-oracle executable.
 const assert=require("node:assert/strict"), fs=require("node:fs"), os=require("node:os"),
     path=require("node:path"), {spawnSync}=require("node:child_process");
 const root=path.resolve(__dirname,"../.."), java=process.env.JAVA_HOME?
-    path.join(process.env.JAVA_HOME,"bin/java"):"java", oracle=process.argv[2]&&path.resolve(process.argv[2]);
+    path.join(process.env.JAVA_HOME,"bin/java"):"java";
+const native=process.argv[2]==="--native", oraclePath=process.argv[native?3:2],
+    oracle=oraclePath&&path.resolve(oraclePath);
+if(process.argv.length>(native?4:3)||(native&&!oracle))throw Error("expected an oracle path");
 const temp=fs.mkdtempSync(path.join(os.tmpdir(),"gba-bitunpack-"));
 const MARK=0x7c592ab1, GUARD=0x13579bdf;
 function run(cmd,args){
@@ -14,8 +18,9 @@ function run(cmd,args){
     assert.equal(r.status,0,r.stdout+r.stderr);
     return r.stdout.trim();
 }
-function fixture(thumb,swap,{srcWidth,dstWidth,bias,bytes}){
-    const src=swap?0x03001221:0x02001731, dst=swap?0x020025d0:0x030019a0,
+function fixture(thumb,swap,{srcWidth,dstWidth,bias,bytes,overlapDistance}){
+    const dst=swap?0x020025d0:0x030019a0,
+        src=overlapDistance===undefined?(swap?0x03001221:0x02001731):dst-overlapDistance,
         info=swap?0x02002770:0x03001de0, sink=0x02000400, rom=Buffer.alloc(0x40100);
     const boot=swap?0x240:0xc0, thumbEntry=0x362, post=0x400, pool=0x500;
     let pc=boot, lp=pool;
@@ -28,9 +33,9 @@ function fixture(thumb,swap,{srcWidth,dstWidth,bias,bytes}){
     ldr(0,src); ldr(1,dst); ldr(2,info); ldr(4,sink);
     ldr(3,bytes.length|(srcWidth<<16)|(dstWidth<<24)); store(2,3,0);
     ldr(3,bias); store(2,3,4);
-    bytes.forEach((b,i)=>{ins(0xe3a03000|b); ins(0xe5c03000|i);});
     ldr(3,GUARD);
     for(const offset of [-4,0,4,8,12,16])store(1,3,offset);
+    bytes.forEach((b,i)=>{ins(0xe3a03000|b); ins(0xe5c03000|i);});
     if(thumb){
         ldr(3,0x08000001+thumbEntry); ins(0xe12fff13);
         [0xdf10,0x4b00,0x4718].forEach((op,i)=>rom.writeUInt16LE(op,thumbEntry+2*i));
@@ -57,19 +62,39 @@ const cases=[
         bytes:[0x5d,0x81,0xa4,0xd2,0xe3,0x77,0x69].slice(0,n)})),
     {srcWidth:4,dstWidth:8,bias:0x30,bytes:[0x59,0x87,0x34]},
     {srcWidth:2,dstWidth:4,bias:0x80000003,bytes:[0x8a]},
-    {srcWidth:2,dstWidth:2,bias:1,bytes:[0x54,0x11,0x22,0x40,0xc6,0x39,0xea,0x00],reject:"valor"}
+    {srcWidth:2,dstWidth:2,bias:1,bytes:[0x54,0x11,0x22,0x40,0xc6,0x39,0xea,0x00],reject:"valor"},
+    // Destination is reached while still consuming input. These two
+    // fixtures differ in whether there is an uncommitted output tail.
+    {srcWidth:8,dstWidth:32,bias:1,bytes:[0x12,0x66],overlapDistance:1},
+    {srcWidth:8,dstWidth:8,bias:1,bytes:[0x12,0x21,0x32,0x44,0x55,0x66,0x77,0x88,0x99],overlapDistance:4},
+    // First word's first lane becomes 255; the subsequent byte load reads
+    // it and would overflow. The detached safety policy must publish none.
+    {srcWidth:8,dstWidth:8,bias:1,bytes:[0xfe,0x11,0x22,0x33,0x44,0x55,0x66,0x77],overlapDistance:4,
+        reject:"valor"}
 ];
-function expected({srcWidth,dstWidth,bias,bytes}){
-    // Accumulate individual fields in a big integer, then split complete words.
-    // Unmasked addition is the HLE observation for the diagnostic overflow case.
-    let bits=0n, offset=0n;
+function expected({srcWidth,dstWidth,bias,bytes,overlapDistance}){
+    // Independent byte array for the public bus. Commit a little-endian
+    // word whenever the accumulated fields reach 32 bits.
+    const ram=Buffer.alloc(24);
+    for(let off=0;off<24;off+=4)ram.writeUInt32LE(GUARD,off);
+    const overlap=overlapDistance!==undefined;
+    if(overlap)Buffer.from(bytes).copy(ram,4-overlapDistance);
+    const initial=Array.from({length:6},(_,i)=>ram.readUInt32LE(i*4));
+    let acc=0n, shift=0n, words=0;
     const mask=(1<<srcWidth)-1;
-    for(const b of bytes)for(let bit=0;bit<8;bit+=srcWidth){
-        const n=(b>>bit)&mask;
-        bits|=BigInt(n+((n||(bias>>>31))?(bias&0x7fffffff):0))<<offset;
-        offset+=BigInt(dstWidth);
+    for(let i=0;i<bytes.length;i++){
+        const b=overlap?ram[4-overlapDistance+i]:bytes[i];
+        for(let bit=0;bit<8;bit+=srcWidth){
+            const n=(b>>bit)&mask;
+            acc|=BigInt(n+((n||(bias>>>31))?(bias&0x7fffffff):0))<<shift;
+            shift+=BigInt(dstWidth);
+            if(shift===32n){
+                ram.writeUInt32LE(Number(acc&0xffffffffn),4+words++*4);
+                shift=acc=0n;
+            }
+        }
     }
-    return Array.from({length:Number(offset/32n)},(_,i)=>Number((bits>>BigInt(32*i))&0xffffffffn));
+    return {initial,words,actual:Array.from({length:6},(_,i)=>ram.readUInt32LE(i*4))};
 }
 const javaSource=`
 package com.gba2apk.game;
@@ -86,7 +111,7 @@ final class UnpackProbe {
             System.out.print(e.getMessage()+"\\n");
             int to=Integer.parseInt(args[0],16);
             for(int off=-4;off<=16;off+=4)
-                if(raw(game,to>>>24,(to&0xffffff)+off)!=0x13579bdf)
+                if(raw(game,to>>>24,(to&0xffffff)+off)!=(int)Long.parseLong(args[4+(off+4)/4],16))
                     throw new AssertionError("refusal already changed destination "+off);
             for(int i=0;i<3;i++)if(game.R[i]!=Integer.parseInt(args[i+1],16))
                 throw new AssertionError("refusal already changed R"+i);
@@ -103,25 +128,36 @@ try{
     const probe=path.join(temp,"UnpackProbe.java");
     fs.writeFileSync(probe,javaSource);
     const jvm=["-Xmx320m","-XX:ActiveProcessorCount=1","-m","jdk.compiler/com.sun.tools.javac.Main","-source","8","-target","8"];
+    let exact=0, refused=0, hle=0;
     for(const thumb of [false,true])for(const swap of [false,true])for(const [idx,c] of cases.entries()){
         const d=fs.mkdtempSync(path.join(temp,"case-")), cart=path.join(d,"synth.gba"),
             out=path.join(d,"generated"), classes=path.join(d,"classes");
         fs.mkdirSync(classes);
         const f=fixture(thumb,swap,c);
         fs.writeFileSync(cart,f.rom);
-        const words=expected(c);
+        const {initial,words,actual:bus}=expected(c);
         const hex=n=>(n>>>0).toString(16).padStart(8,"0");
-        const answer=[GUARD,GUARD,GUARD,f.src+c.bytes.length,f.dst+words.length*4,MARK,
-            words[0]??GUARD,words[1]??GUARD,GUARD,0].map(hex).join(" ");
-        if(oracle)assert.equal(run("python3",["java/tests/holdout/snapshot_mgba.py",oracle,cart]),answer,
-            `mGBA mode=${thumb} bank=${swap} case=${idx}`);
+        const answer=[bus[0],bus[3],bus[5],f.src+c.bytes.length,f.dst+words*4,MARK,
+            bus[1],bus[2],bus[4],0].map(hex).join(" ");
+        if(oracle&&(!c.reject||c.overlapDistance===undefined)){
+            const reference=native?run(oracle,[cart]):
+                run("python3",["java/tests/holdout/snapshot_mgba.py",oracle,cart]);
+            assert.equal(reference,answer,
+                `mGBA mode=${thumb} bank=${swap} case=${idx}`);
+            hle++;
+        }
         run(process.execPath,["tools/recompiler.js",cart,"160","--profile","tools/profile-empty.json",
             "--java-dir",out,"--no-cartridge"]);
         fs.unlinkSync(cart);
         run(java,[...jvm,"-d",classes,...sources(out),...sources(path.join(root,"java/src/com/gba2apk/game")),probe]);
-        const actual=run(java,["-Xmx120m","-cp",classes,"com.gba2apk.game.UnpackProbe",...[f.dst,f.src,f.dst,f.info].map(hex)]);
-        if(c.reject)assert.match(actual,c.reject==="tamaño"?/^tamaño BitUnPack BIOS fuera de rango PC=/:/^valor BitUnPack BIOS fuera de ancho PC=/);
-        else assert.equal(actual,answer,`detached JVM mode=${thumb} bank=${swap} case=${idx}`);
+        const actual=run(java,["-Xmx120m","-cp",classes,"com.gba2apk.game.UnpackProbe",...[f.dst,f.src,f.dst,f.info,...initial].map(hex)]);
+        if(c.reject){
+            assert.match(actual,/^valor BitUnPack BIOS fuera de ancho PC=/,`bank=${swap} case=${idx}`);
+            refused++;
+        }else{
+            assert.equal(actual,answer,`detached JVM mode=${thumb} bank=${swap} case=${idx}`);
+            exact++;
+        }
     }
-    console.log(`BitUnPack SWI10: 48 exact detached ARM/Thumb cross-bank cases (32 partial), 4 atomic refusals${oracle?", plus 52 mGBA HLE comparisons":""}`);
+    console.log(`BitUnPack SWI10: ${exact} exact detached ARM/Thumb outcomes (8 overlapping), ${refused} atomic refusals${oracle?", plus "+hle+" mGBA HLE comparisons":""}`);
 }finally{fs.rmSync(temp,{recursive:true,force:true});}

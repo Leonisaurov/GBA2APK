@@ -1325,8 +1325,12 @@ public final class Game {
                 (dstWidth&(dstWidth-1))!=0)
             unsupported("ancho BitUnPack BIOS fuera de rango");
         int expandedBytes=count*dstWidth/srcWidth,bytes=expandedBytes&~3;
+        int ramEnd=packedWorkRamEnd(from);
+        // Canonical WRAM has byte-exact reads of the earlier complete words.
+        // Do not extend the overlay to other buses (e.g. VRAM or aliases).
+        boolean feedback=ramEnd!=0&&ramEnd==packedWorkRamEnd(to);
         if(count==0||count>sourceEnd-from||expandedBytes>0x40000||bytes>destEnd-to||
-                (bytes!=expandedBytes&&bytes!=0&&
+                (!feedback&&bytes!=expandedBytes&&bytes!=0&&
                  ((from<to+bytes&&to<from+count)||(info<to+bytes&&to<info+8))))
             unsupported("tamaño BitUnPack BIOS fuera de rango");
         // The BIOS consumes the source byte count but only stores complete
@@ -1335,7 +1339,12 @@ public final class Game {
         int at=0,bit=0,mask=(1<<srcWidth)-1,word=0;
         long bias=encodedBias&0x7fffffffL,limit=1L<<dstWidth;
         for(int i=0;i<count;i++){
-            int v=rb(from+i);
+            int offset=from+i-to;
+            // Read once per source byte, not once per field. The current
+            // partial word is not yet visible, and the descriptor is latched
+            // before the first source byte. Commit only after validation.
+            int v=feedback&&offset>=0&&(offset>>>2)<at?
+                    decoded[offset>>>2]>>>((offset&3)*8)&255:rb(from+i);
             for(int k=0;k<8;k+=srcWidth){
                 int index=(v>>>k)&mask;
                 long value=index+((index!=0||encodedBias<0)?bias:0);
