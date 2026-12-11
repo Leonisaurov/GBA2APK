@@ -1798,7 +1798,8 @@ function buildBlockTop(addr, thumb, queue, auditRoot, rootedSwitchRoot=false,poi
   let auditExit=null,auditUnsupported=null,auditUndefinedTaken=null,auditSpsrAdrReturn=null,
       auditSpsrStackReturn=null,auditArmCopiedAdr=null,exactArmTail=0;
   const auditShiftedPc=[];
-  let previousArmWordLiteral=null;
+  let previousArmWordLiteral=null,exactThumbTail=0;
+  let thumbKnownLiteralWords=null;
   // A genuine reset B and an uninterrupted immediate-ALU prefix are a small,
   // independent proof. In particular this is not available to profile
   // seeds, pointer guesses, or relocated/copied blocks.
@@ -1860,7 +1861,11 @@ function buildBlockTop(addr, thumb, queue, auditRoot, rootedSwitchRoot=false,poi
       }
       if(noCartridge && (half&0xf800)===0x4800){
         const address=((a+4)&~3)+((half&255)*4),lowered=lowerWordLiteral(address,(half>>>8)&7,14);
-        if(lowered){c=lowered.code;if(auditPath)auditLiteralReads.push(lowered.aligned);}
+        if(lowered){
+          c=lowered.code;
+          (thumbKnownLiteralWords??=new Set()).add(lowered.aligned);
+          if(auditPath)auditLiteralReads.push(lowered.aligned);
+        }
       }
       if(noCartridge&&n>0&&prevAddr===a-2)c=lowerThumbLiteralField(off,half)||lowerThumbDivisorField(off,half)||c;
       if(half===0xdf0b&&cpuSetSites.has(a)){
@@ -2208,6 +2213,37 @@ function buildBlockTop(addr, thumb, queue, auditRoot, rootedSwitchRoot=false,poi
          (guardedThumbTransfers.has(a)||half===0x46f7&&localThumbHelperLoads.has(a-8))))
         auditExit={site:a,kind:half===0x4770||(half&0xff00)===0xbd00?"return":"dynamic",
           family:biosTransfer?"bios-soft-reset":translationAudit?.indirectFamily(true,half)};
+      // PIC Thumb local jump: MOVS (optionally LSLS) produces a bounded
+      // byte displacement, then ADD PC,Rm uses the instruction's PC+4.
+      // No literal or jump table ownership is inferred from this pattern.
+      if(javaDir&&noCartridge&&hostEmptyProfile&&relocKey==="[]"&&!pointerGuess&&
+          (half&0xff87)===0x4487&&c===original&&exactThumbTail&&prevAddr===a-2&&off>=0xc2){
+        const rm=(half>>>3)&15,prior=romU16(off-2);
+        let producer=a-2,immediate=null;
+        if(rm<8&&(prior&0xff00)===(0x2000|(rm<<8)))immediate=prior&255;
+        else if(rm<8&&off>=0xc4&&exactThumbTail>=2&&(prior&0xf807)===rm){
+          const source=(prior>>>3)&7,move=romU16(off-4),shift=(prior>>>6)&31;
+          if(shift<8&&(move&0xff00)===(0x2000|(source<<8))){
+            producer-=2;
+            immediate=(move&255)<<shift;
+          }
+        }
+        if(immediate!==null){
+          const end=a+2,target=((a+4+immediate)&~1)>>>0;
+          const inRomCode=(p,w)=>p>=ROM_BASE+0xc0&&p-ROM_BASE+w<=erasedTail&&
+            !closedDataFence?.intersects(p,w)&&!overlapsTypedName(p,w)&&!overlapsVerifiedBattleDescriptor(p,w);
+          const otherEntry=succs.some(e=>e.addr>=producer&&e.addr<end&&(e.addr!==producer||!e.thumb));
+          let distinguished=!otherEntry;
+          for(let p=producer;p<end&&distinguished;p+=2)
+            distinguished=(p===producer||!branchTargets.has(keyAt(p,true)))&&
+              !branchTargets.has(keyAt(p&~3,false));
+          if(distinguished&&!thumbKnownLiteralWords?.has(target&~3)&&target>=end&&
+              inRomCode(producer,end-producer)&&inRomCode(target,2)){
+            succs.push(directEdge(target,true,a,false,"thumb-add-pc-immediate"));
+            if(auditExit?.site===a)auditExit=null;
+          }
+        }
+      }
       if(localThumbModule&&prevAddr===a-2&&(fl.link||(half&0xf800)===0xe000)){
         const proof=localThumbModule.splitThumbLink(rom,off,seenLocal)||
           (fl.link?localThumbModule.literalThumbLink(rom,off,seenLocal):null);
@@ -2442,6 +2478,7 @@ function buildBlockTop(addr, thumb, queue, auditRoot, rootedSwitchRoot=false,poi
           adjacent&&seenLocal.has(a-4)?romU16(off-4):null);
         if(context)auditExit.targetContext=context;
       }
+      exactThumbTail=!fl.pair&&c===original&&original!==null?exactThumbTail+1:0;
       prevAddr = a;
       const adv = fl.pair ? 4 : 2;
       a = (a + adv) >>> 0;
