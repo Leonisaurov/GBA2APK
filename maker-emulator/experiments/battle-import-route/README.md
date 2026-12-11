@@ -47,9 +47,13 @@ python3 smoke.py --disposable-avd --serial emulator-5558 \
 The helper does not create, boot or erase an AVD. Supply a dedicated local
 AVD with no personal data or existing Maker/generated package installed.
 Do not use a physical device with this helper. It disconnects the
-disposable AVD from Wi-Fi/mobile data, requires the stock shell user,
-and checks the authored bytes before staging them through the existing
-hash-verified Downloads and SAF control. No runtime data is uploaded.
+disposable AVD from Wi-Fi/mobile data. A separate no-permission
+instrumentation APK publishes exactly the three build-generated inputs as
+the owner of their official MediaStore Downloads rows. It uses
+`IS_PENDING`, checks independent provider size/SHA-256 readback before
+the real DocumentsUI selector and rechecks all three after the test.
+No app, patch or cart is written into Downloads by shell. No runtime
+data is uploaded.
 
 Checks intended on-device:
 
@@ -70,8 +74,8 @@ Checks intended on-device:
 
 The build also runs the generated BPS against real Maker JVM classes and
 checks acceptance plus refusal of CRC-valid damaged metadata. Running
-`python3 smoke.py --self-test` uses no adb and only checks the scoped
-mutation helper. The Android driver remains unexecuted until a permitted
+`python3 smoke.py --self-test` uses no adb and checks the MediaStore
+size/hash witness parsing and scoped mutation helper. The Android driver remains unexecuted until a permitted
 AVD is available. The verifier APK deliberately has no emulator/JNI or
 browser/transport feature; a passing job would not establish native 2v2,
 Link, Android support of the real candidate or actual gameplay. No CI

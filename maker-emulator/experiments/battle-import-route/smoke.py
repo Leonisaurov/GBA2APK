@@ -13,6 +13,9 @@ import zipfile
 
 ROOT=Path(__file__).resolve().parents[2]
 CAP="assets/private-battle.cap"
+HELPER="app.gbamaker.lab.battledownloads"
+INSTRUMENT=HELPER+"/"+HELPER+".StageDownloads"
+AUTHORED=("BattleLabCart.gba","BattleLabDenied.bps","BattleLabSigned.bps")
 INST={"com.android.packageinstaller","com.google.android.packageinstaller","com.android.permissioncontroller"}
 
 def module(name,path):
@@ -70,6 +73,33 @@ def check_staging(w):
             assert [n for n in player.namelist() if n.startswith(("assets/","lib/"))]==["assets/lab-runtime.spki"]
             assert b"FixturePlayer;" in player.read("classes.dex")
 
+def expected_media(inputs):
+    return [(name,str((inputs/name).stat().st_size),hashlib.sha256((inputs/name).read_bytes()).hexdigest())
+            for name in AUTHORED]
+
+def media_witness(text,expected):
+    rows=re.findall(r"(?m)^(?:INSTRUMENTATION_RESULT: stream=)?MAKER_AUTHORED_DOWNLOAD_OK ([a-zA-Z.]+) (\d+) ([a-f0-9]{64})\r?$",text)
+    results=re.findall(r"(?m)^INSTRUMENTATION_CODE: (-?\d+)\r?$",text)
+    return rows==expected and results==["-1"] and "MAKER_AUTHORED_DOWNLOAD_FAILED" not in text
+
+def stage_media(d,w,tools,mode):
+    assert mode in ("write","verify")
+    helper=w/"downloads-helper.apk"; inputs=w/"inputs"
+    expected=expected_media(inputs)
+    if mode=="write":
+        assert not d.run("shell","pm","list","packages",HELPER)
+        subprocess.run([str(tools/"apksigner"),"verify",str(helper)],check=True)
+        permissions=subprocess.check_output([str(tools/"aapt2"),"dump","permissions",str(helper)],text=True)
+        assert "uses-permission:" not in permissions
+        with zipfile.ZipFile(helper) as z:
+            assert sorted(n for n in z.namelist() if n.startswith(("assets/","lib/")))==sorted("assets/"+name for name in AUTHORED)
+            for name,_,sha in expected:
+                assert hashlib.sha256(z.read("assets/"+name)).hexdigest()==sha
+        assert "Success" in d.run("install","--no-streaming",str(helper),timeout=90)
+    outcome=d.run("shell","am","instrument","-w","-r","-e","mode",mode,INSTRUMENT,timeout=55)
+    assert media_witness(outcome,expected),"MediaStore did not read back all three exact authored fixtures"
+    print("PASS MediaStore Downloads: three fixed fixtures, exact size/hash ("+mode+")",flush=True)
+
 def run(args):
     if not args.disposable_avd or not re.fullmatch(r"emulator-\d+",args.serial):
         raise ValueError("explicit disposable local AVD required")
@@ -90,8 +120,8 @@ def run(args):
     assert not d.run("shell","pm","list","packages",player)
     d.run("shell","svc","wifi","disable");d.run("shell","svc","data","disable")
     d.run("shell","wm","size","400x720");d.run("shell","wm","density","160")
-    rom="BattleLabCart.gba"; denied="BattleLabDenied.bps"; valid="BattleLabSigned.bps"
-    for filename in (rom,denied,valid):retail.deliver_rom(d,inputs/filename)
+    rom,denied,valid=AUTHORED
+    stage_media(d,w,tools,"write")
     d.run("install","--no-streaming",str(maker),timeout=90)
     def select(patch):
         d.open_maker()
@@ -148,8 +178,18 @@ def run(args):
         d.run("shell","am","start","-W","-n",player+"/app.gbamaker.maker.FixturePlayer")
         d.finds(d.exact("Perfil sintético rechazado",player),label="runtime bad-cap denial")
         print("PASS synthetic Player rejects corrupted capability even with valid APK signature; no ROM execution/Link",flush=True)
+        stage_media(d,w,tools,"verify")
 
 def self_test():
+    test_rows=[(name,str(i+16),"a"*64) for i,name in enumerate(AUTHORED)]
+    raw="INSTRUMENTATION_RESULT: stream="+''.join("MAKER_AUTHORED_DOWNLOAD_OK "+" ".join(row)+"\n" for row in test_rows)
+    marker="INSTRUMENTATION_CODE: -1"
+    assert media_witness(raw+marker,test_rows)
+    assert not media_witness(raw+marker.replace("-1","0"),test_rows)
+    assert not media_witness(raw.replace(" 16 "," 15 ")+marker,test_rows)
+    assert not media_witness(raw.replace("a"*64,"b"*64,1)+marker,test_rows)
+    assert not media_witness(raw+raw+marker,test_rows)
+    assert not media_witness(raw+marker+"\nMAKER_AUTHORED_DOWNLOAD_FAILED IOException",test_rows)
     with tempfile.TemporaryDirectory() as raw:
         p=Path(raw);valid=p/"valid.zip";bad=p/"bad.zip"
         with zipfile.ZipFile(valid,"w") as z:

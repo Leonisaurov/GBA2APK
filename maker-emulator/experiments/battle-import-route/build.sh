@@ -78,3 +78,5 @@ mkdir "$work/host-c"
 "$bt/aapt2" dump xmltree --file AndroidManifest.xml "$work/maker.apk" > "$work/maker.xml"
 ! grep -q 'android.permission.INTERNET' "$work/maker.xml"
 echo 'PASS signed offline synthetic Maker with authored-only verifier template; no Android run'
+
+bash build-downloads-helper.sh "$work"
