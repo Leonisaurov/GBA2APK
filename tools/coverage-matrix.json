@@ -207,6 +207,7 @@
         "detached-bios-static-destination",
         "detached-bios-static-typed-store",
         "detached-bios-dynamic-copy-lock",
+        "detached-bios-dynamic-copy-source",
         "detached-bios-affine-store-lock",
         "detached-video-dma-immediate",
         "detached-video-dma-blanking",
@@ -450,6 +451,9 @@
     },
     "detached-bios-static-typed-store": {
       "node": "tools/tests/detached-bios-static-typed-store.js"
+    },
+    "detached-bios-dynamic-copy-source": {
+      "node": "tools/tests/detached-bios-dynamic-copy-source.js"
     },
     "detached-bios-dynamic-copy-lock": {
       "node": "tools/tests/detached-bios-dynamic-copy-lock.js"

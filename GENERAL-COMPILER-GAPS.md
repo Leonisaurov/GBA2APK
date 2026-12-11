@@ -308,7 +308,7 @@ equivale a un rango fijo de BIOS ni a error de escritura del hardware.
 | --- | --- | --- |
 | BIOS dinámica de recursos: BitUnPack, LZ77, RLE, Huffman y Delta | Rechazo previo ante colisión con bytes o relleno que efectivamente se escribirían; resultado permitido no cambia. | Semántica y cronología BIOS completa; escrituras a IO no tratadas como IWRAM. |
 | BIOS estática de recursos | LZ77/RLE/Diff16 en el escritor común, BitUnPack parcial y FastFill en sus rutas separadas. | No implica admisión estática de todos los argumentos o recursos. |
-| CpuSet/CpuFastSet dinámicos, BgAffineSet y ObjAffineSet | Destino físico, cruces de espejo y orden de solapamientos legales; los huecos entre coeficientes dispersos no bloquean. | Lectura tardía de ROM no materializada y otras excepciones de fuente; no se convierten en transacciones. |
+| CpuSet/CpuFastSet dinámicos, BgAffineSet y ObjAffineSet | Destino físico, cruces de espejo y orden de solapamientos legales; los huecos entre coeficientes dispersos no bloquean. | CpuSet/CpuFastSet comprueban fuentes WRAM físicamente disjuntas y lineales antes de escribir. Quedan fuentes ROM, espejos con wrap, excepciones de fuente con solapamiento y los otros servicios; no se convierten en transacciones. |
 | CRT estático de datos y relleno | La fila materializada valida toda la salida antes del pase a cero o de cualquier relleno; admite puentes adyacentes. | Ruta parcial que sustituye marcas de código; no verifica IRQ ni DMA. |
 
 La fila parcial del catálogo llama a `clearTypedCrtCode` como parte de la

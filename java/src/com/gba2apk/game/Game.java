@@ -875,6 +875,8 @@ public final class Game {
                     unsupported("BIOS SWI "+Integer.toHexString(no)+" origen alto no modelado: 0x"+Integer.toHexString(R[0]));
                 int step=word?4:2,s=R[0]&~(step-1),d=R[1]&~(step-1);
                 requireUnlockedBiosOutput(d,count*step);
+                if(Program.NO_CARTRIDGE&&count!=0)
+                    requireReadableDisjointBiosSource(s,fill?step:count*step,d,count*step);
                 // For admitted copies retain bus order, including forward
                 // overlap only visible through a physical RAM mirror.
                 for(int i=0;i<count;i++,d+=step){
@@ -1347,6 +1349,25 @@ public final class Game {
         requireUnlockedBiosOutput(to,bytes);
         for(int i=0;i<bytes;i+=4)ww(to+i,(data[i]&255)|((data[i+1]&255)<<8)|((data[i+2]&255)<<16)|(data[i+3]<<24));
         R[0]=stream;R[1]=to+bytes;
+    }
+    private void requireReadableDisjointBiosSource(int source,int sourceBytes,int dest,int destBytes){
+        if(missingIwram==null&&virtualCrtCode==null)return;
+        int sr=(source>>>24)&15,dr=(dest>>>24)&15;
+        if((sr!=2&&sr!=3)||(dr!=2&&dr!=3))return;
+        int sm=sr==2?0x3ffff:0x7fff,dm=dr==2?0x3ffff:0x7fff;
+        int s=source&sm,d=dest&dm;
+        if(sourceBytes>sm+1-s||destBytes>dm+1-d||
+            (sr==dr&&s<d+destBytes&&d<s+sourceBytes))return;
+        // Only physically disjoint, non-wrapping WRAM is preflighted.
+        // With overlap a previous write can materialize a later source
+        // lane, so preserve real bus order and the ordinary read guard.
+        int index=s+(sr==2?0x8000:0);
+        int first=missingIwram==null?-1:missingIwram.nextSetBit(index);
+        if(sr==3&&virtualCrtCode!=null){
+            int op=virtualCrtCode.nextSetBit(index);
+            if(op>=0&&(first<0||op<first))first=op;
+        }
+        if(first>=index&&first-index<sourceBytes)rb(source+first-index);
     }
     // Inspect the physical lanes that store() would reach, without ever
     // staging the data or changing the read/write ordering of a legal copy.
