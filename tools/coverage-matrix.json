@@ -138,6 +138,7 @@
         "crt-forwarder",
         "detached-crt-copy-output-lock",
         "detached-executable-bank-lock",
+        "detached-irq-bootstrap-ownership",
         "thumb-crt-callbacks",
         "constructor-arrays",
         "world-layout",
@@ -460,6 +461,9 @@
     },
     "detached-bios-affine-store-lock": {
       "node": "tools/tests/detached-bios-affine-store-lock.js"
+    },
+    "detached-irq-bootstrap-ownership": {
+      "node": "tools/tests/detached-irq-bootstrap-ownership.js"
     },
     "detached-executable-bank-lock": {
       "node": "tools/tests/detached-executable-bank-lock.js"

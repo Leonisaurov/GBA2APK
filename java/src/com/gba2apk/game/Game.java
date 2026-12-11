@@ -2380,6 +2380,9 @@ public final class Game {
                 return;
             }
             if(i==3&&c==0x8400&&s==bootIrqSrc&&d==bootIrqDst&&count*4==bootIrqBytes){
+                // The sparse IRQ installer owns the whole proved range,
+                // including translated code with no physical opcode bytes.
+                requireUnlockedBiosOutput(d,bootIrqBytes);
                 int pos=d&0x7fff;
                 if(preparedIwram==null)preparedIwram=new java.util.BitSet(0x8000);
                 if(missingIwram==null)missingIwram=new java.util.BitSet(0x8000);

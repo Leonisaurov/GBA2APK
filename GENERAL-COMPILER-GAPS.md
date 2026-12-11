@@ -317,5 +317,6 @@ La instalación tipada de bancos ejecutables que viene de CpuSet/CpuFastSet se
 prueba por separado: rechaza el tramo completo antes de alterar sus marcas
 o literales, incluso si en el área protegida no hay un literal físico.
 La prueba JVM usa ARM y Thumb, dirección canónica y espejo, y compara
-las marcas y bytes antes/después del rechazo. No declara que todas las
-rutas de instalación por IRQ y DMA compartan este contrato.
+las marcas y bytes antes/después del rechazo. La rama IRQ de arranque legado por DMA3 también comprueba su tramo antes de
+publicar bytes o marcas; no se revierten las escrituras anteriores de MMIO o
+de la tabla de callbacks. La prueba no abarca otras rutas IRQ/DMA.
