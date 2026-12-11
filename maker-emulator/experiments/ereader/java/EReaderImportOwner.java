@@ -24,6 +24,7 @@ final class EReaderImportOwner {
         state = State.PICKING;
         return ++token;
     }
+    synchronized boolean picking(long id) { return id>0 && id==token && state==State.PICKING; }
     synchronized State state() { return state; }
     synchronized void cancel(long id) {
         if (id == 0 || token != id) return;

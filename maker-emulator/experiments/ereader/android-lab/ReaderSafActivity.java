@@ -28,6 +28,7 @@ public final class ReaderSafActivity extends Activity {
     private Handler coreHandler;
     private long nativeSession; // emulation-owner thread only
     private EReaderImportOwner owner;
+    private EReaderPlayerBoundary player;
     private EReaderPickerRequests requests;
     private int generation;
     // A real successful DocumentsUI callback, deliberately delivered to the
@@ -58,6 +59,7 @@ public final class ReaderSafActivity extends Activity {
             marker("NATIVE_OPEN "+generation+" "+nativeSession);
         });
         owner = new EReaderImportOwner(core);
+        player = new EReaderPlayerBoundary(owner);
         LinearLayout layout = new LinearLayout(this);
         layout.setOrientation(LinearLayout.VERTICAL);
         layout.setPadding(30,100,30,30);
@@ -98,7 +100,7 @@ public final class ReaderSafActivity extends Activity {
     }
 
     private void launch(boolean delayed) {
-        if (!ExperimentalEReaderSaf.launch(this,requests,owner)) {
+        if (!ExperimentalEReaderSaf.launch(this,requests,owner,player)) {
             marker("LAUNCH_REFUSED "+generation);
             return;
         }
@@ -149,7 +151,7 @@ public final class ReaderSafActivity extends Activity {
     }
 
     private void dispatchResult(int request,int result,Intent data) {
-        boolean accepted=ExperimentalEReaderSaf.onResult(this,request,result,data,requests,owner,io);
+        boolean accepted=ExperimentalEReaderSaf.onResult(this,request,result,data,requests,owner,player,io);
         marker("RESULT "+generation+" "+request+" "+result+" "+accepted+" "+(data!=null&&data.getData()!=null));
         if (!accepted) return;
         if (result==RESULT_CANCELED) {
@@ -160,7 +162,7 @@ public final class ReaderSafActivity extends Activity {
         target.post(new Runnable() {
             int count;
             @Override public void run() {
-                EReaderImportOwner.Result status=owner.drain(bytes -> {
+                EReaderImportOwner.Result status=player.drain(bytes -> {
                     try {
                         StringBuilder hash = new StringBuilder();
                         for (byte b : MessageDigest.getInstance("SHA-256").digest(bytes))
@@ -187,9 +189,17 @@ public final class ReaderSafActivity extends Activity {
         state.putInt("generation",generation);
         super.onSaveInstanceState(state);
     }
+    @Override protected void onResume() {
+        super.onResume();
+        player.foreground(true);
+    }
+    @Override protected void onPause() {
+        player.foreground(false);
+        super.onPause();
+    }
     @Override protected void onDestroy() {
         requests.retire();
-        owner.close();
+        player.close();
         io.shutdownNow();
         coreHandler.post(() -> {
             int count=NativeReaderLab.completed(nativeSession);

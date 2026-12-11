@@ -13,5 +13,5 @@ cc -shared -fPIC -std=gnu11 -D_GNU_SOURCE -DENABLE_VFS -DENABLE_DIRECTORIES -DM_
   -I"$MGBA_SOURCE/include" -I"$MGBA_PIC/include" -I"$JNI_HEADERS" "${extra[@]}" android-lab/native-reader-lab.c \
   "$temp/ereader-hardened.c" "$MGBA_PIC/libmgba.a" -pthread -lm -o "$temp/libereader_saf_lab.so"
 java -m jdk.compiler/com.sun.tools.javac.Main -source 8 -target 8 -d "$temp" \
-   java/{EReaderRaw,EReaderImportOwner,EReaderPickerRequests}.java android-lab/{NativeReaderLab,NativeReaderLabTest}.java
+   java/{EReaderRaw,EReaderImportOwner,EReaderPickerRequests,EReaderPlayerBoundary}.java android-lab/{NativeReaderLab,NativeReaderLabTest}.java
 java -Xcheck:jni -Djava.library.path="$temp" -cp "$temp" com.gitsnup.mgbaandroid.NativeReaderLabTest

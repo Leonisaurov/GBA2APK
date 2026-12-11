@@ -13,22 +13,28 @@ final class ExperimentalEReaderSaf {
     }
     /** Invoke on the Activity thread. The caller owns a non-overlapping range. */
     static boolean launch(Activity activity, EReaderPickerRequests requests,
-                          EReaderImportOwner owner) {
+                          EReaderImportOwner owner, EReaderPlayerBoundary player) {
+        if (!player.mayOpen()) return false;
         EReaderPickerRequests.Request request=requests.begin(owner);
         if(request==null)return false;
+        if(!player.opened(request.token)){
+            requests.cancel(request); return false;
+        }
         try {
             activity.startActivityForResult(picker(),request.code);
             return true;
         } catch (android.content.ActivityNotFoundException | SecurityException ex) {
             requests.cancel(request);
+            player.cancelled(request.token);
             return false;
         }
     }
     static boolean onResult(Activity activity, int requestCode, int resultCode, Intent result,
                             EReaderPickerRequests requests, EReaderImportOwner currentOwner,
-                            java.util.concurrent.Executor reader) {
+                            EReaderPlayerBoundary player,java.util.concurrent.Executor reader) {
         EReaderPickerRequests.Request request=requests.take(requestCode,currentOwner);
-        if(request==null)return false;
+        if(request==null||!player.acceptsResult(request.token))return false;
+        if(resultCode!=Activity.RESULT_OK) player.cancelled(request.token);
         deliver(activity,resultCode,result,request.token,request.owner,reader);
         return true;
     }

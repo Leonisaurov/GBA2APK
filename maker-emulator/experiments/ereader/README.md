@@ -134,3 +134,21 @@ Only the Android job may report
 `EREADER_REAL_DOCUMENTSUI_NATIVE_SCAN_OK`. The job uses a throwaway
 test APK and an isolated AOSP API 35 emulator; it produces no release or
 workflow artifacts.
+
+The Player boundary prototype distinguishes a pause while the same system
+picker is open from starting Link or another operation that owns the core.
+The former keeps a valid pending result but will not drain it into the
+scanner until foreground again. The latter synchronously retires the
+pending/read/ready ticket even if the busy flag clears before it returns.
+The isolated Android Activity exercises the real lifecycle hooks; the host
+JNI test drives the Link reservation signal in the seam, checks zero native
+scans while ineligible, and one native scan after a fresh eligible import.
+
+Actual Player integration must bind that signal from the first reservation
+through transport release (LAN, Bluetooth and co-op), not just while packets
+are flowing. The real game must decide when native SCAN occurs; the lab's
+synthetic guest-bus test writes must never be called from Player. The Player
+also needs a conditional native endpoint for the existing Direct core and
+must define whether a native queued strip blocks Link or is cleared safely
+before admitting it. This prototype adds no Player menu, native product
+endpoint, camera or new permissions.

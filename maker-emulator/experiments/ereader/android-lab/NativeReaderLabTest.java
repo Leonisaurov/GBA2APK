@@ -50,6 +50,70 @@ final class NativeReaderLabTest {
               "delayed old edge consumed the current strip, or fresh edge failed");
         System.out.println("PASS close with real native strip queued, old edge cannot consume fresh owner strip, SRAM intact");
     }
+    private static void playerLinkBoundary() throws Exception {
+        final long nativeSession=onCore(() -> NativeReaderLab.open(true));
+        final EReaderImportOwner handoff=onCore(() -> new EReaderImportOwner(Thread.currentThread()));
+        EReaderPlayerBoundary player=new EReaderPlayerBoundary(handoff);
+        EReaderImportOwner.Queue scan=raw->NativeReaderLab.queueAndScan(nativeSession,raw);
+        player.foreground(true);
+        check(player.mayOpen(),"foreground player should admit picker");
+        long first=handoff.beginPicker();
+        check(player.opened(first),"initial picker not bound");
+        player.foreground(false);
+        check(player.acceptsResult(first),"same inactive picker callback rejected");
+        handoff.selected(first,ui,() -> new ByteArrayInputStream(exact),io);
+        io.submit(() -> {}).get(5,TimeUnit.SECONDS);
+        check(handoff.state()==EReaderImportOwner.State.READY &&
+              onCore(() -> player.drain(scan))==EReaderImportOwner.Result.NONE,
+              "picker-induced pause scanned or lost bytes");
+        player.busy(true); // Link reservation begins, even if no transfer lands.
+        check(!player.mayOpen() && handoff.state()==EReaderImportOwner.State.IDLE,
+              "starting Link did not retire ready bytes");
+        player.busy(false);
+        player.foreground(true);
+        check(onCore(() -> player.drain(scan))==EReaderImportOwner.Result.NONE &&
+              onCore(() -> NativeReaderLab.completed(nativeSession)==0),
+              "Link false→true→false resurrected retired picker");
+
+        long late=handoff.beginPicker();
+        check(player.opened(late),"pending selection should admit");
+        player.busy(true);
+        player.busy(false);
+        check(!player.acceptsResult(late),"old picker survived Link after launch");
+        check(player.mayOpen(),"old callback should not block fresh local admission");
+
+        final CountDownLatch entered=new CountDownLatch(1), release=new CountDownLatch(1);
+        long blocked=handoff.beginPicker();
+        check(player.opened(blocked),"retry should admit");
+        handoff.selected(blocked,ui,() -> {
+            entered.countDown(); await(release); return new ByteArrayInputStream(exact);
+        },io);
+        await(entered);
+        player.busy(true); player.busy(false);
+        check(!player.mayOpen() && handoff.state()==EReaderImportOwner.State.CANCELLED_READING,
+              "retired read was not isolated until provider returns");
+        release.countDown();
+        io.submit(() -> {}).get(5,TimeUnit.SECONDS);
+        check(player.mayOpen() && onCore(() -> player.drain(scan))==EReaderImportOwner.Result.NONE &&
+              onCore(() -> NativeReaderLab.completed(nativeSession)==0),
+              "retired provider result reached mGBA");
+
+        long control=handoff.beginPicker();
+        check(player.opened(control),"fresh picker should admit");
+        player.foreground(false);
+        handoff.selected(control,ui,() -> new ByteArrayInputStream(exact),io);
+        io.submit(() -> {}).get(5,TimeUnit.SECONDS);
+        check(onCore(() -> player.drain(scan))==EReaderImportOwner.Result.NONE,"background scan");
+        player.foreground(true);
+        check(onCore(() -> player.drain(scan))==EReaderImportOwner.Result.QUEUED &&
+              onCore(() -> player.drain(scan))==EReaderImportOwner.Result.NONE &&
+              onCore(() -> NativeReaderLab.completed(nativeSession)==1),
+              "same picker result did not cross only once");
+        player.close();
+        check(!player.mayOpen() && onCore(() -> NativeReaderLab.close(nativeSession)),
+              "closing Player boundary left an offer or changed SRAM");
+        System.out.println("PASS Player seam: pause preserves, Link reservation invalidates pending/reading picker, fresh exact native scan once");
+    }
     public static void main(String[] argv) throws Exception {
         try {
             final long retired=onCore(() -> NativeReaderLab.open(true));
@@ -94,6 +158,7 @@ final class NativeReaderLabTest {
                   NativeReaderLab.completed(ordinary)==0 && NativeReaderLab.close(ordinary)),
                   "ordinary cartridge accepted an e-Reader card");
             closeWhileNativeQueued();
+            playerLinkBoundary();
             System.out.println("PASS real mGBA JNI scan, closed owner/read race, foreign and stale handles, duplicate and ordinary cart refusal");
         } finally {
             io.shutdownNow(); core.shutdownNow();
