@@ -23,6 +23,8 @@ public final class ReaderSafActivity extends Activity {
     private static final String TAG = "EReaderSafLab";
     private static final String NAME = "gba2apk-saf-qa-dots.raw";
     private static final int FIRST = 0x7301;
+    private static final java.util.concurrent.atomic.AtomicBoolean fixtureStarted=
+        new java.util.concurrent.atomic.AtomicBoolean();
     private final ExecutorService io = Executors.newSingleThreadExecutor();
     private HandlerThread core;
     private Handler coreHandler;
@@ -33,14 +35,14 @@ public final class ReaderSafActivity extends Activity {
     private int generation;
     // A real successful DocumentsUI callback, deliberately delivered to the
     // adapter one Activity later by the lab. Never persisted or shared.
-    private boolean recreateAfterResult;
+    private boolean recreateAfterResult, heldRecreationUsed;
     private static Pending pendingForRecreatedActivity;
 
     private static final class Pending {
-        final int request, result;
+        final int generation, request, result;
         final Intent data;
-        Pending(int request, int result, Intent data) {
-            this.request=request; this.result=result; this.data=data;
+        Pending(int generation, int request, int result, Intent data) {
+            this.generation=generation; this.request=request; this.result=result; this.data=data;
         }
     }
     private static void marker(String text) { Log.i(TAG,text); }
@@ -48,6 +50,7 @@ public final class ReaderSafActivity extends Activity {
     @Override public void onCreate(Bundle state) {
         super.onCreate(state);
         generation = state == null ? 1 : state.getInt("generation") + 1;
+        heldRecreationUsed=state!=null && state.getBoolean("heldRecreationUsed");
         requests = new EReaderPickerRequests(FIRST, FIRST+20,
                 state == null ? FIRST-1 : state.getInt("highest"));
         core = new HandlerThread("DisposableReaderQueue");
@@ -66,8 +69,9 @@ public final class ReaderSafActivity extends Activity {
         Button fixture = new Button(this);
         fixture.setText("Create synthetic dots");
         fixture.setAllCaps(false);
-        fixture.setEnabled(generation == 1);
+        fixture.setEnabled(!fixtureStarted.get());
         fixture.setOnClickListener(v -> {
+            if (!fixtureStarted.compareAndSet(false,true)) return;
             v.setEnabled(false);
             io.execute(this::createFixture);
         });
@@ -78,7 +82,7 @@ public final class ReaderSafActivity extends Activity {
         Button delayedPicker = new Button(this);
         delayedPicker.setText("Open then recreate host");
         delayedPicker.setAllCaps(false);
-        delayedPicker.setEnabled(generation == 1);
+        delayedPicker.setEnabled(!heldRecreationUsed && pendingForRecreatedActivity==null);
         delayedPicker.setOnClickListener(v -> launch(true));
         layout.addView(fixture);
         layout.addView(picker);
@@ -90,11 +94,12 @@ public final class ReaderSafActivity extends Activity {
         layout.addView(finish);
         setContentView(layout);
         marker("CREATE "+generation+" "+requests.highestUsed()+" "+owner.state());
-        if (generation == 2 && pendingForRecreatedActivity != null) {
+        if (pendingForRecreatedActivity != null) {
             Pending pending = pendingForRecreatedActivity;
             pendingForRecreatedActivity = null;
-            if (requests.highestUsed() != pending.request)
+            if (generation!=pending.generation+1 || requests.highestUsed()!=pending.request)
                 throw new IllegalStateException("wrong recreated request");
+            heldRecreationUsed=true;
             dispatchResult(pending.request,pending.result,pending.data);
         }
     }
@@ -142,7 +147,8 @@ public final class ReaderSafActivity extends Activity {
             recreateAfterResult = false;
             if (result!=RESULT_OK || data==null || data.getData()==null)
                 throw new IllegalStateException("expected a real selected document");
-            pendingForRecreatedActivity = new Pending(request,result,data);
+            heldRecreationUsed=true;
+            pendingForRecreatedActivity = new Pending(generation,request,result,data);
             marker("CAPTURED_BEFORE_RECREATE "+generation+" "+request);
             recreate();
             return;
@@ -187,6 +193,7 @@ public final class ReaderSafActivity extends Activity {
     @Override protected void onSaveInstanceState(Bundle state) {
         state.putInt("highest",requests.highestUsed());
         state.putInt("generation",generation);
+        state.putBoolean("heldRecreationUsed",heldRecreationUsed);
         super.onSaveInstanceState(state);
     }
     @Override protected void onResume() {

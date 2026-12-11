@@ -29,30 +29,62 @@ def tap_point(xml, labels, picker=False):
     raise LookupError(str(labels))
 
 
-def validate_trace(logs):
-    expected = [
-        f"CREATE 1 {FIRST-1} IDLE", "FIXTURE_READY",
-        f"LAUNCHED 1 {FIRST}", f"RESULT 1 {FIRST} 0 true false", "CANCEL_IDLE 1 IDLE",
-        f"LAUNCHED 1 {FIRST+1}", f"CAPTURED_BEFORE_RECREATE 1 {FIRST+1}", f"DESTROY 1 {FIRST+1}",
-        f"CREATE 2 {FIRST+1} IDLE", f"RESULT 2 {FIRST+1} -1 false true",
-        f"LAUNCHED 2 {FIRST+2}", f"RESULT 2 {FIRST+2} -1 true true",
-        f"NATIVE_SCANNED 2 {FIRST+2} 1872 {DIGEST}", f"DRAIN_DONE 2 {FIRST+2} QUEUED",
+def events(logs):
+    return [re.sub(r"^I/EReaderSafLab\(\s*\d+\): ", "", line)
+            for line in logs.splitlines() if line and not line.startswith("---------")]
+
+
+def cancelled_picker_generation(logs):
+    found = [m.group(1) for event in events(logs)
+             if (m := re.fullmatch(rf"LAUNCHED ([1-9][0-9]*) {FIRST}", event))]
+    if len(found) > 1:
+        raise AssertionError("first picker request launched more than once")
+    return int(found[0]) if found else None
+
+
+def exact_trial(base):
+    new = base+1
+    return [
+        f"LAUNCHED {base} {FIRST}", f"RESULT {base} {FIRST} 0 true false", f"CANCEL_IDLE {base} IDLE",
+        f"LAUNCHED {base} {FIRST+1}", f"CAPTURED_BEFORE_RECREATE {base} {FIRST+1}",
+        f"DESTROY {base} {FIRST+1}", f"CREATE {new} {FIRST+1} IDLE",
+        f"RESULT {new} {FIRST+1} -1 false true", f"LAUNCHED {new} {FIRST+2}",
+        f"RESULT {new} {FIRST+2} -1 true true",
+        f"NATIVE_SCANNED {new} {FIRST+2} 1872 {DIGEST}", f"DRAIN_DONE {new} {FIRST+2} QUEUED",
     ]
-    for line in expected:
-        if logs.count(line) != 1:
-            raise AssertionError(f"Missing or repeated trace event: {line}")
-    if logs.count("NATIVE_SCANNED ") != 1:
-        raise AssertionError("Stale or duplicate result reached the queue")
-    # Consecutive app and worker log entries may interleave, but the worker
-    # completion and visible marker are fenced by the exact request code.
-    # The first owner's closure reports zero native scans, and the sole
-    # scan must originate from the fresh callback on the second owner.
-    if logs.count("NATIVE_CLOSED 1 0") != 1 or logs.count("NATIVE_CLOSED 2 1") != 1:
-        raise AssertionError("native owners did not close with the expected scan counts")
-    begin, cancelled, old_launch, held, retired, new, stale, fresh = [
-        logs.index(expected[i]) for i in (0,4,5,6,7,8,9,10)]
-    if not begin < cancelled < old_launch < held < retired < new < stale < fresh:
+
+
+def validate_trace(logs):
+    trace = events(logs)
+    base = cancelled_picker_generation(logs)
+    if base is None:
+        raise AssertionError("no actual cancellation picker opened")
+    expected = exact_trial(base)
+    def index(event):
+        if trace.count(event)!=1:
+            raise AssertionError("Missing or repeated trace event: "+event)
+        return trace.index(event)
+    # An emulator may change configuration before the scenario. Accept only
+    # empty prelude owners, never a relaunch between any picker assertions.
+    # Worker open/close logs may interleave.
+    order = [index(f"CREATE {base} {FIRST-1} IDLE")] + [index(x) for x in expected]
+    if any(a>=b for a,b in zip(order,order[1:])):
         raise AssertionError("Unexpected picker/lifecycle order")
+    if index("FIXTURE_READY") >= order[1]:
+        raise AssertionError("initial picker launched before its fixture was ready")
+    lifecycle = [x for x in trace if x.startswith(("CREATE ","DESTROY "))]
+    want_lifecycle = []
+    for earlier in range(1,base):
+        want_lifecycle += [f"CREATE {earlier} {FIRST-1} IDLE", f"DESTROY {earlier} {FIRST-1}"]
+    want_lifecycle += [f"CREATE {base} {FIRST-1} IDLE", f"DESTROY {base} {FIRST+1}",
+                       f"CREATE {base+1} {FIRST+1} IDLE", f"DESTROY {base+1} {FIRST+2}"]
+    if lifecycle != want_lifecycle:
+        raise AssertionError("Unexpected owner recreation or request high-water mark")
+    for generation in range(1,base+2):
+        index(f"NATIVE_CLOSED {generation} {int(generation==base+1)}")
+    if sum(x.startswith("NATIVE_SCANNED ") for x in trace)!=1:
+        raise AssertionError("Stale or duplicate result reached the queue")
+    return base
 
 
 def run(serial, apk):
@@ -113,22 +145,29 @@ def run(serial, apk):
         tap("Create synthetic dots")
         mark("FIXTURE_READY")
         tap("Open dot picker")
+        base=require(lambda: cancelled_picker_generation(logs()),"first real picker launch")
+        new=base+1
         documents()
         adb("shell","input","keyevent","4")
-        mark("CANCEL_IDLE 1 IDLE")
+        mark(f"RESULT {base} {FIRST} 0 true false")
+        mark(f"CANCEL_IDLE {base} IDLE")
         tap("Open then recreate host")
         documents()
         pick_fixture()
-        mark(f"CAPTURED_BEFORE_RECREATE 1 {FIRST+1}")
-        mark(f"RESULT 2 {FIRST+1} -1 false true")
+        mark(f"CAPTURED_BEFORE_RECREATE {base} {FIRST+1}")
+        mark(f"RESULT {new} {FIRST+1} -1 false true")
         tap("Open dot picker")
         documents()
         pick_fixture()
-        mark(f"DRAIN_DONE 2 {FIRST+2} QUEUED")
-        mark("NATIVE_CLOSED 1 0")
+        mark(f"DRAIN_DONE {new} {FIRST+2} QUEUED")
+        mark(f"NATIVE_CLOSED {base} 0")
         tap("Close lab core")
-        mark("NATIVE_CLOSED 2 1")
+        mark(f"DESTROY {new} {FIRST+2}")
+        mark(f"NATIVE_CLOSED {new} 1")
+        for earlier in range(1,base):
+            mark(f"NATIVE_CLOSED {earlier} 0")
         validate_trace(logs())
+        print(f"Validated picker owners {base} → {new}")
         print("EREADER_REAL_DOCUMENTSUI_NATIVE_SCAN_OK")
     finally:
         # The workflow discards the entire AVD after diagnostics.
@@ -145,18 +184,28 @@ def self_test():
         pass
     else:
         raise AssertionError("non-picker node passed picker-gated selection")
-    clean = "\n".join(("NATIVE_CLOSED 1 0", "NATIVE_CLOSED 2 1",
-        f"CREATE 1 {FIRST-1} IDLE", "FIXTURE_READY", f"LAUNCHED 1 {FIRST}",
-        f"RESULT 1 {FIRST} 0 true false", "CANCEL_IDLE 1 IDLE", f"LAUNCHED 1 {FIRST+1}",
-        f"CAPTURED_BEFORE_RECREATE 1 {FIRST+1}", f"DESTROY 1 {FIRST+1}", f"CREATE 2 {FIRST+1} IDLE", f"RESULT 2 {FIRST+1} -1 false true",
-        f"LAUNCHED 2 {FIRST+2}", f"RESULT 2 {FIRST+2} -1 true true",
-        f"NATIVE_SCANNED 2 {FIRST+2} 1872 {DIGEST}", f"DRAIN_DONE 2 {FIRST+2} QUEUED",
-    ))
-    validate_trace(clean)
-    for bad in (clean.replace("NATIVE_CLOSED 2 1","NATIVE_CLOSED 2 0"),clean.replace(" -1 false true"," -1 true true"),
-                clean+f"\nNATIVE_SCANNED 2 {FIRST+1} 1872 {DIGEST}",
-                clean.replace(f"CREATE 2 {FIRST+1}",f"CREATE 2 {FIRST-1}"),
-                clean.replace(f"NATIVE_SCANNED 2 {FIRST+2} 1872 {DIGEST}",f"NATIVE_SCANNED 2 {FIRST+2} 1872 "+64*"f")):
+    def fixture(base):
+        lines=[]
+        for generation in range(1,base):
+            lines += [f"CREATE {generation} {FIRST-1} IDLE",f"DESTROY {generation} {FIRST-1}",
+                      f"NATIVE_CLOSED {generation} 0"]
+        lines += [f"CREATE {base} {FIRST-1} IDLE","FIXTURE_READY", *exact_trial(base),
+                  f"NATIVE_CLOSED {base} 0", f"DESTROY {base+1} {FIRST+2}", f"NATIVE_CLOSED {base+1} 1"]
+        return "\n".join(lines)
+
+    # Reproduce the exact early-recreation CI trace shape and retain the
+    # original generation-one scenario.
+    assert validate_trace(fixture(1))==1
+    clean=fixture(2)
+    assert validate_trace(clean)==2
+    assert validate_trace("\n".join("I/EReaderSafLab( 1636): "+x for x in clean.splitlines()))==2
+    for bad in (clean.replace("NATIVE_CLOSED 3 1","NATIVE_CLOSED 3 0"),
+                clean.replace(" 0 true false"," 0 false false"),
+                clean.replace(" -1 false true"," -1 true true"),
+                clean+f"\nNATIVE_SCANNED 3 {FIRST+1} 1872 {DIGEST}",
+                clean.replace(f"CREATE 3 {FIRST+1}",f"CREATE 3 {FIRST-1}"),
+                clean.replace(f"LAUNCHED 2 {FIRST+1}",f"LAUNCHED 1 {FIRST+1}"),
+                clean.replace(f"NATIVE_SCANNED 3 {FIRST+2} 1872 {DIGEST}",f"NATIVE_SCANNED 3 {FIRST+2} 1872 "+64*"f")):
         try:
             validate_trace(bad)
         except AssertionError:
