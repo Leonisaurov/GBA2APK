@@ -173,10 +173,9 @@ def assert_case(dev, case):
     dev.tap_player("Buscar")
     dev.finds(dev.word("Buscar trucos"),label="provider picker")
     dev.tap_player("Libretro")
-    dev.finds(dev.word("¿Buscar trucos en Libretro?"),label="provider consent")
-    dev.tap_player("Buscar")
     node=dev.finds(lambda n:dev.word(CASES[case])(n) and lab.fully_visible(n),label=case+" status")
     assert lab.rect(node)[3]-lab.rect(node)[1]>=16
+    assert not any(dev.word("¿Buscar trucos en Libretro?")(n) for n in dev.dump())
     if case=="correct":
         dev.finds(lambda n:n.get("package")==dev.player and
                   "Formato no admitido: 1" in n.get("text","") and lab.fully_visible(n),
@@ -185,6 +184,10 @@ def assert_case(dev, case):
         nodes=dev.dump()
         assert not any(dev.word("QA allowed row")(n) or
                        (dev.word("Guardar apagados")(n) and n.get("enabled")=="true") for n in nodes)
+    dev.tap_player("Actualizar")
+    dev.finds(dev.word("¿Actualizar desde Libretro?"),label="explicit online refresh consent")
+    dev.tap_player("Cancelar")
+    dev.finds(dev.word(CASES[case]),label="saved catalog after cancelling online refresh")
     print("PASS Android cheat catalog UI "+case,flush=True)
 
 

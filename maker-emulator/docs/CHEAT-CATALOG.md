@@ -35,8 +35,10 @@ códigos sean seguros para una partida, ni permite descargarlos/activarlos.
 ### Caché local del catálogo
 
 El almacenamiento del catálogo conserva bytes de la última respuesta válida
-para la ROM exacta, por separado de los trucos guardados. Mostrarla no
-requiere Internet. Los códigos se analizan otra vez y se someten al motor
+para la ROM exacta, por separado de los trucos guardados. Al abrir Libretro se muestra primero la copia guardada,
+sin conexión ni confirmación. Solo se solicita permiso de conexión si no
+hay copia o si pulsas **Actualizar**. Los resultados nuevos no sustituyen
+una selección en curso hasta pulsar **Ver nuevos**. Los códigos se analizan otra vez y se someten al motor
 actual: no persistimos el resultado de la validación ni su activación.
 Tras consentimiento, una actualización consulta primero la referencia de
 Libretro con `If-None-Match`; un `304` o la misma revisión evita volver

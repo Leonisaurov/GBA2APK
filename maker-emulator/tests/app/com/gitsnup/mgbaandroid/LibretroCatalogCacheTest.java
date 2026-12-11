@@ -38,17 +38,21 @@ public final class LibretroCatalogCacheTest {
         try{
             Network net=new Network();
             LibretroCatalogCache cache=new LibretroCatalogCache(dir,net);
-            check(cache.read(BPEE)==null&&net.refTags.isEmpty());
+            check(CheatProviders.libretroCatalog(cache,BPEE,CheatProviders.CacheAccess.OFFLINE)==null&&net.refTags.isEmpty());
             LibretroCatalogCache.Snapshot first=cache.refresh(BPEE);
             check(first.match.rows.size()==1&&first.match.edition.equals(EN_TITLE)&&first.match.revision.equals(OLD)&&first.checkedAtMillis>0);
             check(net.refTags.equals(Collections.singletonList(null))&&net.indexes==1&&net.collections==1);
-            check(CheatProviders.cachedLibretro(dir,BPEE).rows.get(0).codes.startsWith("82000000"));
+            LibretroCatalogCache after=new LibretroCatalogCache(dir,(address,bound,tag)->{
+                throw new AssertionError("Opening a saved catalog must not ask the network for "+address);
+            });
+            check(CheatProviders.libretroCatalog(after,BPEE,CheatProviders.CacheAccess.OFFLINE).rows.get(0).codes.startsWith("82000000"));
+            check(CheatProviders.libretroCatalog(after,BPES,CheatProviders.CacheAccess.OFFLINE)==null);
             CheatIndex.Cart forged=new CheatIndex.Cart("BPEE",1,16777216,CheatCatalog.US,EN,0x1f1c08fbL);
             check(cache.read(forged)==null&&cache.read(BPES)==null);
 
             // A process restart still performs only the conditional reference request.
-            LibretroCatalogCache after=new LibretroCatalogCache(dir,net);
-            check(after.refresh(BPEE).match.rows.size()==1);
+            after=new LibretroCatalogCache(dir,net);
+            check(CheatProviders.libretroCatalog(after,BPEE,CheatProviders.CacheAccess.CONSENTED_REFRESH).rows.size()==1);
             check(net.indexes==1&&net.collections==1&&net.refTags.get(1).equals("\"first\""));
             check(after.refresh(BPES).match.rows.isEmpty());
             check(after.read(BPES).match.edition.equals(ES_TITLE)&&net.indexes==1&&net.collections==4);
