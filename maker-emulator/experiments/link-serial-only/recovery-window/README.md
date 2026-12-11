@@ -92,3 +92,18 @@ round and gets only its own word. Outstanding old serial work is supplied
 to the experimental admission policy as fixture evidence and declines
 continuation. A received wire event is not a native IRQ or a remote
 commit acknowledgement. No resume or fragment migration is enabled.
+
+The stronger asymmetric native cutoff drives both actual owners until the
+guest program observes and clears the first serial IRQ and verifies all
+four multiplayer registers. Its first ANSWER is retained at the
+sender's channel boundary and is never given to the old TLS wire.
+The host remains natively pending with zero completions while the guest
+has committed exactly once. After local cut neither the native teardown
+nor the conservative recovery policy invent a host completion, roll back
+the guest completion, or allow reentry across the uncertain boundary.
+Neither side's observation is a new peer-commit protocol.
+
+The synthetic firmware can also be compiled using the project ARM
+`agbcc_arm` (`GBA_AGBCC_ARM`) and GNU ARM binutils (set `GBA_BINUTILS`
+to the full executable prefix, e.g. `/usr/bin/arm-none-eabi-`) when the
+Android NDK's LLVM is unavailable. The default LLVM path is unchanged.

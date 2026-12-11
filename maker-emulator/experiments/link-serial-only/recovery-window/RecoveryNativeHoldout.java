@@ -93,7 +93,7 @@ public final class RecoveryNativeHoldout {
         } finally {owner.stop();close(core);}
     }
     private static void uncertain(String rom,int role,Pair old,CountDownLatch began,CountDownLatch held,
-                                  CountDownLatch stopped)throws Exception{
+                                  CountDownLatch committed,CountDownLatch stopped)throws Exception{
         DirectLinkOwner owner=new DirectLinkOwner();
         long core=open(rom);
         check(core!=0,"negative native core open");
@@ -120,15 +120,24 @@ public final class RecoveryNativeHoldout {
                           "connection closed before uncertainty fence");
                     return;
                 }
-                if(held.getCount()==0){
-                    if(role==0){
-                        check(frame==DirectLinkOwner.PENDING&&stat(core,2)==0,"first native round is unresolved");
-                        check(SafeRecoveryWindow.open(1,0,10,500,SESSION,PEER,true,true,false,false)==null,
-                              "an uncertain native serial result cannot authorize a new lease");
-                        old.host.close();old.guest.close();stopped.countDown();
-                    }else check(stopped.await(3,TimeUnit.SECONDS),"host did not observe pending answer");
-                    check(owner.render(core,0,pixels,10)==DirectLinkOwner.SOLO,"cut nears safe solo boundary");
-                    if(role==0)check(stat(core,2)==0,"late answer never manufactured completion");
+                if(held.getCount()==0 && role==0){
+                    check(frame==DirectLinkOwner.PENDING&&stat(core,2)==0,"host waits before answer is delivered");
+                    check(committed.await(4,TimeUnit.SECONDS),"guest never committed the offered word");
+                    check(stat(core,2)==0,"host never saw a cable acknowledgement from guest");
+                    check(SafeRecoveryWindow.open(1,0,10,500,SESSION,PEER,true,true,false,false)==null,
+                          "guest IRQ does not prove remote commit; recovery must refuse");
+                    old.host.close();old.guest.close();stopped.countDown();
+                    check(owner.render(core,0,pixels,10)==DirectLinkOwner.SOLO && stat(core,2)==0,
+                          "cut retires host without manufacturing a result");
+                    return;
+                }
+                if(role==1&&stat(core,2)==1){
+                    check(held.getCount()==0&&stat(core,6)==1&&stat(core,4)==0,
+                          "guest consumed actual offered word/native IRQ before ANSWER leaves");
+                    committed.countDown();
+                    check(stopped.await(4,TimeUnit.SECONDS),"host did not cut at the asymmetric barrier");
+                    check(owner.render(core,0,pixels,10)==DirectLinkOwner.SOLO&&stat(core,2)==1,
+                          "teardown preserves one already committed guest result, not replay or rollback");
                     return;
                 }
                 Thread.sleep(frame>=0?15:1);
@@ -157,11 +166,11 @@ public final class RecoveryNativeHoldout {
             }
             System.out.println("PASS two unchanged JNI owners: fresh pinned TLS and eight exact transfers; prior lease bytes fenced before core");
             try(Pair negative=new Pair(km,certificate,jobs)){
-                CountDownLatch began=new CountDownLatch(2),held=new CountDownLatch(1),stopped=new CountDownLatch(1);
-                Future<?> a2=jobs.submit(()->{uncertain(args[4],0,negative,began,held,stopped);return null;});
-                Future<?> b2=jobs.submit(()->{uncertain(args[5],1,negative,began,held,stopped);return null;});
+                CountDownLatch began=new CountDownLatch(2),held=new CountDownLatch(1),committed=new CountDownLatch(1),stopped=new CountDownLatch(1);
+                Future<?> a2=jobs.submit(()->{uncertain(args[4],0,negative,began,held,committed,stopped);return null;});
+                Future<?> b2=jobs.submit(()->{uncertain(args[5],1,negative,began,held,committed,stopped);return null;});
                 a2.get(9,TimeUnit.SECONDS);b2.get(9,TimeUnit.SECONDS);
-                System.out.println("PASS actual withheld native ANSWER refuses fresh lease; no fabricated serial completion");
+                System.out.println("PASS guest commits native IRQ while ANSWER stays off wire; no false host IRQ or recovery");
             }
         }finally{jobs.shutdownNow();}
     }

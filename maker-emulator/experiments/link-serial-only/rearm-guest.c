@@ -29,27 +29,29 @@ static u16 word(unsigned role,unsigned session,unsigned baud) {
     return (u16)((role ? 0x9100 : 0x7200) | (session<<4) | baud);
 }
 void main(void) {
+    unsigned session, f, baud, limit;
+    volatile unsigned settle;
     STAT[0]=0x52424e4c; // LNBR
     ++STAT[1];         // boot exactly once, even after guest re-enters Link
     STAT[2]=0; STAT[3]=0; STAT[4]=0; STAT[5]=0; STAT[6]=0; STAT[7]=0;
     SRAM=(uint8_t)(LOCAL_ROLE?0xae:0x62);
-    for (unsigned session=0;session<2;++session) {
+    for (session=0;session<2;++session) {
         STAT[3]=session+1;
         RCNT=0x8000;
-        for (unsigned f=0;f<(session?4:2);++f) frame();
+        for (f=0;f<(session?4:2);++f) frame();
         RCNT=0;
         CNT=MULTI|IRQ;
         STAT[3]=0x100 + session;
-        for (unsigned baud=0;baud<4;++baud) {
+        for (baud=0;baud<4;++baud) {
             frame();
             IF=0x80;
             SEND=word(LOCAL_ROLE,session,baud);
             CNT=MULTI|IRQ|baud;
-            unsigned limit=200000;
+            limit=200000;
             while (!(CNT&READY) && --limit) {}
             if (!limit || (((CNT>>4)&3)!=LOCAL_ROLE)) fail(1);
             if (!LOCAL_ROLE) {
-                for (volatile unsigned settle=0;settle<1024;++settle) { __asm__ volatile("nop"); }
+                for (settle=0;settle<1024;++settle) { __asm__ volatile("nop"); }
                 CNT=MULTI|IRQ|baud|BUSY;
             }
             limit=200000;
