@@ -40,3 +40,18 @@ The new socket really authenticates with certificate pin/new token and
 approval callback. The shared session/fence identity and aged callback
 delivery are controlled fixtures, not new negotiated protocol fields.
 No Player enablement, radio or Android evidence follows.
+
+### Final READY: actual owner barrier and native interrupt evidence
+
+`bash check-final-ready.sh` reuses the native cut test and links its
+sanitized measurements to the Java admission rule. The experimental
+in-memory host mailbox loses the final READY after the guest's local
+write succeeds. One cut is just before the guest serial interrupt and
+the other just after its native commit. In both cases the old host
+remains behind its release barrier with no IRQ. The same-peer,
+same-position retry is refused in both cases from these measurements;
+the C test additionally proves the guest's already-applied IRQ is
+left intact, no new IRQ is invented on the host, and old READY cannot
+enter a fresh native generation. This is real host mGBA with diagnostic
+RECEIPT/READY, not a released v1 wire feature, authenticated READY
+transport, phone test or radio proof.

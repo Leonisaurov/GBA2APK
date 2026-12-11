@@ -38,7 +38,7 @@ static void startRound(struct Endpoint*e,struct Gate*a,uint32_t n) {
     assert(direct_link_take(e->link,&ev) && ev.round==n && ev.kind==DIRECT_LINK_OFFER);
     a->offer=(struct Msg){a->session,a->epoch,ev,OFFER};
 }
-static void transfer(bool loseFinal, bool cutBeforeGuestCommit) {
+static void transfer(bool loseFinal, bool cutBeforeGuestCommit, bool reportReady) {
     struct Endpoint h=make(0,0,false),g=make(1,0,false);
     struct Gate a={.negotiated=true,.host=true,.session=971,.epoch=3,.next=1},
                 b={.negotiated=true,.session=971,.epoch=3,.next=1};
@@ -77,6 +77,15 @@ static void transfer(bool loseFinal, bool cutBeforeGuestCommit) {
         reject(&b,&g,ahead);
         assert(!b.stopped && !a.released);
     }
+    if(reportReady && loseFinal){
+        assert(ready.kind==READY && b.released && !a.released);
+        // Raw observations, not a Java admission decision. Report the
+        // owner barriers and real SIO/interrupt witnesses before teardown.
+        printf("NATIVE_READY_CUT %s %u %u %d %d %u %u\n",
+               cutBeforeGuestCommit?"before":"after",(unsigned)a.released,(unsigned)b.released,
+               direct_link_transfer(h.link),direct_link_transfer(g.link),
+               (unsigned)!!(rd(&h,GBA_REG_IF)&IRQ),(unsigned)!!(rd(&g,GBA_REG_IF)&IRQ));
+    }
     uint16_t host0=rd(&h,GBA_REG_SIOMULTI0),host1=rd(&h,GBA_REG_SIOMULTI1);
     struct Lease x={.connection=4,.generation=ID,.next=a.next,.idle=false};
     struct Lease y=x;y.next=2;y.idle=!cutBeforeGuestCommit;
@@ -104,7 +113,9 @@ static void transfer(bool loseFinal, bool cutBeforeGuestCommit) {
     dispose(&h);dispose(&g);
 }
 
-int main(void){
+int main(int argc,char**argv){
+    bool reportReady=argc==2 && !strcmp(argv[1],"--report-ready");
+    if(argc!=1&&!reportReady)return 2;
     struct Lease a={4,ID,2,true},b=a;
     assert(recover(true,true,true,a,b)==LIVE_IDLE);
     assert(recover(true,false,true,a,b)==LEGACY && recover(false,true,true,a,b)==LEGACY
@@ -114,9 +125,9 @@ int main(void){
     b=a;++b.generation;assert(recover(true,true,true,a,b)==RETIRE);
     b=a;++b.connection;assert(recover(true,true,true,a,b)==RETIRE);
     b=a;b.idle=false;assert(recover(true,true,true,a,b)==RETIRE);
-    transfer(true,true);
-    transfer(true,false);
-    transfer(false,false);
+    transfer(true,true,reportReady);
+    transfer(true,false,reportReady);
+    transfer(false,false,reportReady);
     puts("PASS 3 cut boundaries: before/after guest commit, plus actual round 2 with inactive peer");
     puts("PASS legacy opt-out, equal counters on new socket denied, fresh generation excludes old round");
     return 0;
