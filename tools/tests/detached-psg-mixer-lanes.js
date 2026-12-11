@@ -39,10 +39,22 @@ final class PsgMixerLanesProbe {
             throw new AssertionError("master disable resets PSG routing, not Direct Sound control");
         // Backing words in checkpoints made by older versions could retain the reserved volume bits.
         Game restored=new Game(new byte[0]);
+        restored.wh(0x04000084,0x80);
         restored.io[0x80]=(byte)0xa8;
         restored.io[0x81]=(byte)0xc2;
         if(restored.rb(mix)!=0x20||restored.rh(mix)!=0xc220)
             throw new AssertionError("reserved bit leaked through a stale latch");
+        // An older writer could leave routing bits in raw I/O backing while
+        // the master was off. Preserve the independent Direct Sound latch.
+        restored.wh(0x04000084,0);
+        restored.wh(0x04000082,0x0103);
+        restored.io[0x80]=(byte)0xff;
+        restored.io[0x81]=(byte)0x5a;
+        if(restored.rb(mix)!=0||restored.rb(mix+1)!=0||restored.rw(mix)!=0x01030000)
+            throw new AssertionError("powered-off saved PSG routing visible");
+        restored.wh(0x04000084,0x80);
+        if(restored.rh(mix)!=0||restored.rh(0x04000082)!=0x0103)
+            throw new AssertionError("stale routing revived after re-enabling master");
     }
 }
 `;

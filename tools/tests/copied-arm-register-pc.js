@@ -14,7 +14,7 @@ for(const [src,dest,r,site,land,amount,constant,sub] of [
     assert.deepEqual(x.instructions.map(q=>q.offset).sort((a,b)=>a-b),[site-4,site,site+4,land].sort((a,b)=>a-b));
     function mutation(at,v){const m=Buffer.from(b);m.writeUInt32LE(v>>>0,src+at);return m;}
     for(const m of [mutation(site-4,producer^0x1000),mutation(site-4,producer^0x10000000),
-        mutation(site,op|0x00100000),mutation(site,op|0x20),mutation(site,op|0x10),
+        mutation(site,op|0x00100000),mutation(site,(op&~0x0fe0)|0x60),mutation(site,op|0x10),
         mutation(site-4,producer|0xff),mutation(site,(op&~15)|15),mutation(site-4,(producer&~255)|0x402)]){
         assert(classify(m,bank,true).findings.length);
     }

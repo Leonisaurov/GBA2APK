@@ -570,17 +570,26 @@ function classify(rom,bank,details=false){
                     unresolved.add(bank.dest+p-start);
                 }
                 next=cond!==14;
-            }else if((instr&0x0e1ff070)===0x000ff000&&((instr>>>21&15)===2||(instr>>>21&15)===4)&&
+            }else if((instr&0x0e1ff010)===0x000ff000&&((instr>>>21&15)===2||(instr>>>21&15)===4)&&
                 (instr&15)<13&&prev===p-4&&
                 (w(prev)&0xfffff000)===((0xe3a00000|((instr&15)<<12))|0)){
-                // PC arithmetic by a low register from one unconditional
-                // MOV immediate; only the immediate LSL form is proved.
+                // Only immediate shifts on the copied MOV constant.
+                // RRX consumes live carry; register shifts read another
+                // architectural PC phase. Neither is locally proved.
                 const producer=w(prev),byte=producer&255,rotate=(producer>>>8&15)*2,
                     literal=((byte>>>rotate)|(byte<<((32-rotate)&31)))>>>0,
-                    delta=(literal<<(instr>>>7&31))>>>0;
-                links.set(key,prev);
-                if(delta>bank.bytes+8)findings.add("desplazamiento ARM fuera del banco");
-                else edge(p+8+((instr>>>21&15)===4?delta:-delta),false);
+                    shift=instr>>>7&31,kind=instr>>>5&3;
+                if(kind===3&&!shift){
+                    findings.add("control ARM indirecto");
+                }else{
+                    const delta=kind===0?(literal<<shift)>>>0:
+                        kind===1?(shift?literal>>>shift:0):
+                        kind===2?literal>>(shift||31):
+                        ((literal>>>shift)|(literal<<(32-shift)))>>>0;
+                    links.set(key,prev);
+                    if(Math.abs(delta)>bank.bytes+8)findings.add("desplazamiento ARM fuera del banco");
+                    else edge(p+8+((instr>>>21&15)===4?delta:-delta),false);
+                }
                 next=cond!==14;
             }else if((instr&0x0e1ff000)===0x020ff000&&
                        ((instr>>>21&15)===2||(instr>>>21&15)===4)){

@@ -104,6 +104,17 @@ destino alineado en WRAM. No amplía el acceso a direcciones ambiguas,
 reservadas o fuera del rango. Con el núcleo mGBA opcional, la prueba
 exige coincidencia de bytes, guardas y punteros para sus casos válidos.
 
+Huffman dinámico (0x13) conserva las palabras de salida completas al
+releer el flujo en el mismo banco WRAM canónico, sin cambiar una palabra
+ya cargada. La escritura permanece provisional hasta validar todo el
+recurso. No se admite sobrescribir el árbol ni se extiende la regla a
+alias VRAM. La matriz `tools/tests/detached-bios-huffman-wram-alias.js`
+recorre ARM/Thumb, símbolos de cuatro u ocho bits y seis distancias en
+cada banco. Al pasar el ejecutable de
+`tools/tests/huffman-wram-alias-mgba-oracle.c` (mGBA nativo 0.10.5),
+coteja salidas, guardas y registros en 48 casos; el modelo anterior
+discrepaba en 20. No acredita temporización de hardware.
+
 
 La fábrica coteja la lista cerrada de salidas Java con los archivos
 declarados por cada emisor. También verifica que las clases de recursos

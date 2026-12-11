@@ -1371,17 +1371,28 @@ public final class Game {
         int root=from+5,stream=root+2*rb(from+4)+1;
         if(stream<=root+2||(stream&3)!=0||stream>sourceEnd-4)
             unsupported("árbol Huffman BIOS fuera de búfer");
-        // The one-byte tree size bounds each symbol's path: every edge
-        // advances within that interval. The input stream is also bounded
-        // one word at a time. Permit paths crossing a 32-bit input word.
-        // Decode before writing so malformed streams leave output intact.
+        // Only the same canonical WRAM bank has proven read-after-write
+        // feedback for this decoder. Keep the tree immutable: native Huffman
+        // can latch a node across a write, which is a separate contract.
+        int bank=from>>>24;
+        boolean feedback=(bank==2||bank==3)&&to>>>24==bank;
+        if(feedback&&to<stream&&to+bytes>root)
+            unsupported("árbol Huffman solapado con destino");
+        // Stage the output so malformed input still leaves memory/regs
+        // untouched. Fully completed words shadow subsequent stream reads
+        // in guest order; a bit word already latched never changes.
         byte[] data=new byte[bytes];
         int treeEnd=stream,current=root,remain=0,bitword=0,dst=0,low=0;
         boolean odd=false;
         while(dst<bytes){
             if(remain==0){
                 if(stream>sourceEnd-4)unsupported("flujo Huffman BIOS incompleto");
-                bitword=rw(stream);stream+=4;remain=32;
+                int prior=stream-to;
+                if(feedback&&prior>=0&&prior<=dst-4)
+                    bitword=(data[prior]&255)|((data[prior+1]&255)<<8)|
+                            ((data[prior+2]&255)<<16)|(data[prior+3]<<24);
+                else bitword=rw(stream);
+                stream+=4;remain=32;
             }
             int branch=bitword>>>31,controls=rb(current);
             int next=(current&~1)+2+2*(controls&63)+branch;
@@ -1550,7 +1561,8 @@ public final class Game {
                 if(off==0x65||off==0x6d||off==0x75)return io[off]&0x40;
                 // Sound mixer reset strobes and reserved bits never read back,
                 // even if a checkpoint predates the backing-register mask.
-                if(off==0x80)return io[off]&0x77;
+                if(off==0x80||off==0x81)
+                    return (io[0x84]&0x80)==0?0:io[off]&(off==0x80?0x77:0xff);
                 if(off==0x82)return io[off]&0x0f;
                 if(off==0x83)return io[off]&0x77;
                 // SOUNDBIAS bit 0 is unused, even if an old checkpoint retained it.
@@ -2287,6 +2299,9 @@ public final class Game {
         }
         if(off==0x84){
             int before=raw16(io,0x84)&0x80;
+            // Disabled PSG routing latches cannot revive on power-up,
+            // including in a state saved by the old permissive writer.
+            if(before==0||(val&0x80)==0)put16(io,0x80,0);
             if((val&0x80)==0){
                 Arrays.fill(squareOn,false);Arrays.fill(squareLength,0);Arrays.fill(squareVolume,0);
                 Arrays.fill(squareEnvelope,0);Arrays.fill(squareTicks,0);Arrays.fill(squarePhase,0);
@@ -2295,7 +2310,6 @@ public final class Game {
                 materializeWaveRam();
                 waveOn=false;waveLength=waveTicks=waveLevel=0;
                 for(int offPsg:new int[]{0x60,0x62,0x64,0x68,0x6c,0x70,0x72,0x74,0x78,0x7c})put16(io,offPsg,0);
-                if(before!=0)put16(io,0x80,0);
                 psgSamplesToSequencer=psgSequencer=0;
             }
             put16(io,0x84,(val&0x80)|(squareOn[0]?1:0)|(squareOn[1]?2:0)|(waveOn?4:0)|(noiseOn?8:0));
