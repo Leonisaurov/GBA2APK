@@ -3,6 +3,7 @@
 import argparse
 import hashlib
 import importlib.util
+import io
 import json
 import os
 import re
@@ -193,10 +194,39 @@ def preview_pixels(dev, target):
     assert sum(rgb==target for rgb in samples.values())>=36,"selected preview colour not rendered"
 
 
-def verify_export(archive,rom):
+PLAYER_LIBS={"lib/arm64-v8a/libmain.so":183,"lib/x86_64/libmain.so":62}
+
+
+def player_native_hashes(apk):
+    """Require one distinct, correctly typed ELF for each actual Player ABI."""
+    digests={}
+    for name,machine in PLAYER_LIBS.items():
+        matches=[entry for entry in apk.infolist() if entry.filename==name]
+        assert len(matches)==1,"missing or duplicate Player ABI library: "+name
+        with apk.open(matches[0]) as content:
+            header=content.read(64)
+            assert (len(header)==64 and header[:7]==b"\x7fELF\x02\x01\x01" and
+                    struct.unpack_from("<HH",header,16)==(3,machine)), "wrong native Player ELF type: "+name
+            digest=hashlib.sha256(header)
+            for data in iter(lambda:content.read(65536),b""):digest.update(data)
+            digests[name]=digest.hexdigest()
+    assert len(set(digests.values()))==len(PLAYER_LIBS), "Player ABIs did not carry distinct binary data"
+    return digests
+
+
+def embedded_player_hashes(maker):
+    with zipfile.ZipFile(maker) as apk:
+        matches=[entry for entry in apk.infolist() if entry.filename=="assets/player.apk"]
+        assert len(matches)==1,"expected exactly one embedded Player APK"
+        with zipfile.ZipFile(io.BytesIO(apk.read(matches[0]))) as player:
+            return player_native_hashes(player)
+
+
+def verify_export(archive,rom,native):
     with zipfile.ZipFile(archive) as apk:
         assert apk.testzip() is None
         assert apk.read("assets/game.gba")==rom
+        assert player_native_hashes(apk)==native, "generated APK did not preserve the original dual-ABI Player"
         raster=png.decode(apk.read(cover.ICON))
         assert raster[:2]==(192,192)
         assert png.points(raster,[(94,93)])[(94,93)]==ART[REV]
@@ -212,6 +242,8 @@ def run(args,work,rom,cache):
     bt=args.sdk/"build-tools/35.0.0"
     subprocess.run([str(bt/"apksigner"),"verify",str(apk)],check=True,timeout=30)
     assert f"package: name='{MAKER}'" in subprocess.check_output([str(bt/"aapt2"),"dump","badging",str(apk)],text=True)
+    native=embedded_player_hashes(apk)
+    print("PASS signed lab Maker embeds distinct arm64-v8a and x86_64 native Players",flush=True)
     dev=Device(args.adb,args.serial)
     for key,value in (("ro.kernel.qemu","1"),("sys.boot_completed","1"),("ro.build.version.sdk","35"),("ro.debuggable","1")):
         assert dev.run("shell","getprop",key)==value
@@ -252,7 +284,7 @@ def run(args,work,rom,cache):
     exported=work/"synthetic-export.apk"
     dev.exported(exported)
     subprocess.run([str(bt/"apksigner"),"verify",str(exported)],check=True,timeout=30)
-    verify_export(exported,rom.read_bytes())
+    verify_export(exported,rom.read_bytes(),native)
     print("PASS regional tiles, revision visible and selected, preview pixels and exported icon/credits",flush=True)
 
 
@@ -302,22 +334,50 @@ def self_test(work,rom,cache):
     for name,rgb in ART.items():
         px=png.decode((cache/"lab-cover-fixtures"/(name+".png")).read_bytes())
         assert png.points(px,[(94,93)])[(94,93)]==rgb
+    def fixture_elf(machine):
+        header=bytearray(64)
+        header[:7]=b"\x7fELF\x02\x01\x01"
+        struct.pack_into("<HH",header,16,3,machine)
+        return bytes(header)
+    libs={name:fixture_elf(machine) for name,machine in PLAYER_LIBS.items()}
+    def pack_bytes(entries):
+        result=io.BytesIO()
+        with zipfile.ZipFile(result,"w") as bundle:
+            for name,content in entries.items():bundle.writestr(name,content)
+        return result.getvalue()
+    maker=work/"template-owner.apk"
+    maker.write_bytes(pack_bytes({"assets/player.apk":pack_bytes(libs)}))
+    native=embedded_player_hashes(maker)
+    for wrong in ({name:libs[name] for name in list(libs)[:1]},
+                   {name:fixture_elf(62) for name in libs}):
+        maker.write_bytes(pack_bytes({"assets/player.apk":pack_bytes(wrong)}))
+        try:embedded_player_hashes(maker)
+        except AssertionError:pass
+        else:raise AssertionError("incomplete or mislabeled Player template passed the ABI gate")
     probe=work/"oracle.apk"
     for name in (REV,ALT,MAIN):
         with zipfile.ZipFile(probe,"w") as z:
             z.writestr("assets/game.gba",rom.read_bytes()); z.writestr(cover.ICON,flat_png(ART[name]))
             z.writestr(cover.CREDITS,name)
-        if name==REV:verify_export(probe,rom.read_bytes())
+            for path,data in libs.items():z.writestr(path,data)
+        if name==REV:verify_export(probe,rom.read_bytes(),native)
         else:
-            try:verify_export(probe,rom.read_bytes())
+            try:verify_export(probe,rom.read_bytes(),native)
             except AssertionError:pass
             else:raise AssertionError("wrong edition icon accepted as revision")
+    with zipfile.ZipFile(probe,"w") as z:
+        z.writestr("assets/game.gba",rom.read_bytes());z.writestr(cover.ICON,flat_png(ART[REV]))
+        z.writestr(cover.CREDITS,REV)
+        for path,data in libs.items():z.writestr(path,data+b"rewritten")
+    try:verify_export(probe,rom.read_bytes(),native)
+    except AssertionError:pass
+    else:raise AssertionError("rewritten native libraries passed as original")
     assert preview_title(REV).startswith("Rev. 1 · Carátula · QA Cover Lab")
     assert len(set(map(preview_title,(MAIN,ALT,REV))))==3
     assert tile(ALT)(ET.Element("node",{"package":MAKER,"clickable":"true","enabled":"true",
         "content-desc":"Carátula · "+ALT+", Libretro"}))
     check_download_boundary(rom)
-    print("PASS authored media, APK colour/credit, owned tile, and Downloads readiness controls; Android not run")
+    print("PASS authored media, APK colour/credit, dual ELF ABIs, owned tile, and Downloads readiness controls; Android not run")
 
 
 def main():

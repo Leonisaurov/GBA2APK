@@ -90,8 +90,14 @@ jobs:
           export NATIVE_OUT="$tmp/native" MGBA_BUILD_BASE="$tmp/native" PLAYER_LIBRARIES="$tmp/direct-libs"
           export MGBA_ANDROID_SRC="$NATIVE_OUT/upstream" SDL2_SRC="$NATIVE_OUT/SDL2-2.30.9"
           export NATIVE_JOBS=2 APKC_JOBS=2
-          bash scripts/build-native.sh x86_64
-          bash scripts/build-direct-native.sh x86_64
+          # The x86_64 AVD exercises the UI, but Maker's actual Player
+          # template and its generated APK must still carry both native ABIs.
+          player_abis=(arm64-v8a x86_64)
+          bash scripts/build-native.sh "${player_abis[@]}"
+          bash scripts/build-direct-native.sh "${player_abis[@]}"
+          for abi in "${player_abis[@]}"; do
+            test -s "$PLAYER_LIBRARIES/$abi/libmain.so"
+          done
           bash scripts/prepare-release-tools.sh "$tmp/tools"
           export APKC_BUILD_DIR="$tmp/build" APKC_BIN="$tmp/tools/apkc" APKSIG_LIBRARY="$tmp/tools/apksig.jar"
           export MAKER_KEYSTORE="$tmp/disposable-candidate.p12" MAKER_KEY_ALIAS=maker
