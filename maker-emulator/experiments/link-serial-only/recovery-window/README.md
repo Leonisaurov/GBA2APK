@@ -333,3 +333,11 @@ even when the test finishes successfully, so its readable marker alone
 does not qualify as a pass. The local mocked-ADB contract test covers
 that truncated form, status-only, missing/duplicate marker, and
 missing/duplicate/unsuccessful code before the workflow installs the SDK.
+
+The owner-activation JVM probe also queues two explicit approvals against one
+Activity, owner, and core generation: obsolete Wi-Fi and independently sealed
+Bluetooth. It executes the obsolete completion both before and after the
+replacement's owner callback. The obsolete endpoint alone closes; it can
+neither clear the replacement reservation nor cancel the one replacement
+begin. These are modeled callback orders, not Android scheduling, actual
+Bluetooth I/O, permission revocation, or production recovery.

@@ -19,10 +19,11 @@ public final class PlayerRecoveryIngressTest {
     }
     private static final class Channel implements DirectLinkOwner.Channel {
         boolean shut;
+        int closes;
         public boolean send(DirectLinkOwner.Packet p){throw new AssertionError("no packet during activation");}
         public DirectLinkOwner.Packet poll(){throw new AssertionError("no poll during activation");}
         public boolean isClosed(){return shut;}
-        public void close(){shut=true;}
+        public void close(){shut=true;closes++;}
     }
     private static final class Fixture {
         final Object activity=new Object();
@@ -149,8 +150,39 @@ public final class PlayerRecoveryIngressTest {
         Channel retry=new Channel();
         check(f.ingress.offer(f.candidate(retry))==null&&retry.shut,"native rejection does not recycle grant");
     }
+    private static void replacementCallbackCanFinishOnEitherSideOfNewStart(){
+        for(boolean late : new boolean[]{false,true}){
+            Fixture f=new Fixture(true);
+            Channel old=new Channel(), fresh=new Channel();
+            check(f.ingress.decide(f.ingress.offer(f.candidate(old)),true), "old Wi-Fi consent queued");
+            check(f.attempts.revoke(WIFI), "replace Wi-Fi only");
+            f.activeTransport=BLUETOOTH;
+            // Separate fresh seal/decision, same Activity, owner and core generation.
+            PlayerRecoveryIngress replacement=new PlayerRecoveryIngress(f.scope(),
+                    SafeRecoveryWindow.open(2,5,10,500,"bt-session","bt-peer",true,false,false,false),
+                    "bt-session","bt-peer",0,3,5,f.attempts,f::scope,()->f.now,f.posted::add);
+            PlayerRecoveryIngress.Candidate request=f.candidate(fresh,"bt-session","bt-peer",
+                    BLUETOOTH,0,true,true,3,5);
+            check(replacement.decide(replacement.offer(request),true), "Bluetooth consent independently queued");
+            check(f.posted.size()==2&&f.attempts.starting(), "both callbacks share the owner, new reservation pending");
+            Runnable obsolete=f.posted.removeFirst(), newest=f.posted.removeFirst();
+            if(late)newest.run();
+            obsolete.run();
+            check(old.closes==1&&fresh.closes==0, "obsolete callback closes only its own endpoint");
+            if(!late){
+                check(f.attempts.starting()&&f.core.starts==0,
+                      "stale completion cannot unlock or start the replacement");
+                newest.run();
+            }
+            check(!f.attempts.starting()&&f.owner.running()&&f.core.starts==1&&
+                  f.core.activeCore==272&&f.core.cancels==0&&!fresh.shut,
+                  "replacement stays live with exactly one begin in either order");
+            f.owner.stop();
+            check(fresh.closes==1&&old.closes==1&&f.core.cancels==1, "only current cable stops");
+        }
+    }
     public static void main(String[] args){
-        requireDecision();invalidCandidates();changedScope();rejectionAndExpiry();
-        System.out.println("PASS Player owner recovery activation: explicit choice, exact sealed scope, one native start, stale grants rejected");
+        requireDecision();invalidCandidates();changedScope();rejectionAndExpiry();replacementCallbackCanFinishOnEitherSideOfNewStart();
+        System.out.println("PASS Player owner recovery activation: explicit choice, exact sealed scope, one native start, stale grants rejected, transport replacement preserved in both completion orders");
     }
 }
