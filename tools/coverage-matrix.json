@@ -139,6 +139,7 @@
         "detached-crt-copy-output-lock",
         "detached-executable-bank-lock",
         "detached-irq-bootstrap-ownership",
+        "detached-fragmented-wram-reset",
         "thumb-crt-callbacks",
         "constructor-arrays",
         "world-layout",
@@ -461,6 +462,9 @@
     },
     "detached-bios-affine-store-lock": {
       "node": "tools/tests/detached-bios-affine-store-lock.js"
+    },
+    "detached-fragmented-wram-reset": {
+      "node": "tools/tests/detached-fragmented-wram-reset.js"
     },
     "detached-irq-bootstrap-ownership": {
       "node": "tools/tests/detached-irq-bootstrap-ownership.js"

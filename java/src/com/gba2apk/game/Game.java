@@ -817,6 +817,7 @@ public final class Game {
                 revokePrivateLeaf();
                 revokeQueuedTileReceipts();
                 boolean multiboot=iwram[0x7ffa]!=0;
+                if(fragmentedThumbCode!=null)fragmentedThumbCode.invalidate(0x03007e00,iwram.length-0x7e00);
                 Arrays.fill(iwram,0x7e00,iwram.length,(byte)0);
                 clearTypedCrtCode(0x7e00,iwram.length);
                 Arrays.fill(R,0);
@@ -831,11 +832,16 @@ public final class Game {
                 revokePrivateLeaf();
                 revokeQueuedTileReceipts();
                 if((R[0]&1)!=0){
+                    if(fragmentedThumbCode!=null)fragmentedThumbCode.invalidate(0x02000000,ewram.length);
                     Arrays.fill(ewram,(byte)0);
                     if(preparedIwram!=null)preparedIwram.clear(0x8000,0x48000);
                     if(missingIwram!=null)missingIwram.clear(0x8000,0x48000);
                 }
-                if((R[0]&2)!=0){Arrays.fill(iwram,0,0x7e00,(byte)0);clearTypedCrtCode(0,0x7e00);}
+                if((R[0]&2)!=0){
+                    if(fragmentedThumbCode!=null)fragmentedThumbCode.invalidate(0x03000000,0x7e00);
+                    Arrays.fill(iwram,0,0x7e00,(byte)0);
+                    clearTypedCrtCode(0,0x7e00);
+                }
                 if((R[0]&4)!=0){preserveLayerPalette();Arrays.fill(palette,(byte)0);}
                 if((R[0]&8)!=0)Arrays.fill(vram,(byte)0);
                 if((R[0]&16)!=0)Arrays.fill(oam,(byte)0);
