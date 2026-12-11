@@ -1,6 +1,40 @@
 package com.gitsnup.mgbaandroid;
 
+import java.util.concurrent.*;
+import java.util.concurrent.atomic.AtomicInteger;
+
 final class SafeRecoveryWindowTest {
+    static void simultaneousCallbacks() throws Exception {
+        final int racers=8, rounds=2048;
+        final SafeRecoveryWindow[] windows=new SafeRecoveryWindow[rounds];
+        final AtomicInteger[] admissions=new AtomicInteger[rounds];
+        for(int i=0;i<rounds;i++){
+            windows[i]=freshWindow();
+            admissions[i]=new AtomicInteger();
+        }
+        CyclicBarrier start=new CyclicBarrier(racers);
+        ExecutorService pool=Executors.newFixedThreadPool(racers);
+        try{
+            Future<?>[] results=new Future<?>[racers];
+            for(int j=0;j<racers;j++)results[j]=pool.submit(()->{
+                for(int i=0;i<rounds;i++){
+                    start.await(10,TimeUnit.SECONDS);
+                    if(fresh(windows[i],175,3,8)==SafeRecoveryWindow.Result.NEW_CLEAN_EPOCH)
+                        admissions[i].incrementAndGet();
+                }
+                return null;
+            });
+            for(Future<?> result:results)result.get(25,TimeUnit.SECONDS);
+        }finally{pool.shutdownNow();}
+        int doubleAdmissions=0;
+        for(AtomicInteger n:admissions){
+            check(n.get()>=1,"no valid callback won");
+            if(n.get()>1)doubleAdmissions++;
+        }
+        check(doubleAdmissions==0,"recovery windows with duplicate admission: "+doubleAdmissions+"/"+rounds);
+        System.out.println("PASS single recovery admission across "+rounds+" windows and "+racers+" simultaneous callbacks per window");
+    }
+
     static final long NOW=100, EXPIRY=600;
     static void check(boolean pass,String msg){if(!pass)throw new AssertionError(msg);}
     static SafeRecoveryWindow open(boolean sealed,boolean pending,boolean queued,boolean stepped){
@@ -10,7 +44,7 @@ final class SafeRecoveryWindowTest {
     static SafeRecoveryWindow.Result fresh(SafeRecoveryWindow w,long now,long epoch,long fence){
         return w.fresh(now,epoch,fence,"lab-session","lab-peer",true,true,true,true);
     }
-    public static void main(String[] args){
+    public static void main(String[] args) throws Exception {
         check(open(false,false,false,false)==null,"missing bilateral sealed idle fence");
         check(open(true,true,false,false)==null,"pending or asymmetric native commit cannot reconnect");
         check(open(true,false,true,false)==null,"queued old message cannot survive");
@@ -41,6 +75,7 @@ final class SafeRecoveryWindowTest {
         check(fresh(w,NOW-1,3,8)==SafeRecoveryWindow.Result.EXPIRED,"clock discontinuity fails closed");
         w=freshWindow();w.cancel();
         check(fresh(w,175,3,8)==SafeRecoveryWindow.Result.REFUSED,"explicit leave is terminal");
+        simultaneousCallbacks();
         System.out.println("PASS clean Cable Link recovery admissions: new empty epoch only; no uncertain native apply or packet replay");
     }
 }

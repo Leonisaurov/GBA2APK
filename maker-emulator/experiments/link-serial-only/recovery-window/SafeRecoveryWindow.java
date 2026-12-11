@@ -22,7 +22,7 @@ final class SafeRecoveryWindow {
         return new SafeRecoveryWindow(epoch,boundary,now,now+windowMs,session,peer);
     }
     /** Only authorizes a new empty epoch, never continuation/replay of the prior transport. */
-    Result fresh(long now,long newEpoch,long remoteBoundary,String session,String peer,
+    synchronized Result fresh(long now,long newEpoch,long remoteBoundary,String session,String peer,
                  boolean newlyAuthenticated,boolean freshApproval,boolean stillPaused,boolean peerIdle){
         if(spent)return Result.REFUSED;
         if(now<opened||now>=expires){spent=true;return Result.EXPIRED;}
@@ -33,5 +33,5 @@ final class SafeRecoveryWindow {
         return newEpoch==oldEpoch+1 && remoteBoundary==sealedBoundary &&
             freshApproval && stillPaused && peerIdle?Result.NEW_CLEAN_EPOCH:Result.REFUSED;
     }
-    void cancel(){spent=true;}
+    synchronized void cancel(){spent=true;}
 }
