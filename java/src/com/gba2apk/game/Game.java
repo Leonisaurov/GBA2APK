@@ -1869,6 +1869,8 @@ public final class Game {
         // just the physical words used for literals. Reject before
         // changing provenance or writing any literal into a CRT veneer.
         requireUnlockedBiosOutput(dest,bytes);
+        // A new bank replaces ownership even if it has no literal stores.
+        if(fragmentedThumbCode!=null)fragmentedThumbCode.invalidate(dest,bytes);
         // The existing validity maps use separate cells for EWRAM and
         // IWRAM, preserving the JVM checkpoint schema for old runs.
         int p=ext?0x8000+(dest&0x3ffff):dest&0x7fff;

@@ -13,6 +13,7 @@ const {inspect:proveDonors}=require(path.join(root,"tools/arm-rooted-wram-donor.
 const {emit:renderRegistration}=require(path.join(root,"tools/wram-fragmented-java-manifest.js"));
 const {createHash}=require("node:crypto");
 const production=process.argv.includes("--production-cli");
+const bankProof=process.argv.includes("--typed-bank-regression");
 const rooted=production||process.argv.includes("--rooted-single-input");
 const flags=production?["--prove-rooted-fragmented-wram"]:[];
 const B=0x08000000, bytes=12, sha=x=>createHash("sha256").update(x).digest("hex");
@@ -143,7 +144,7 @@ final class FragmentRuntimeProbe {
         if(got!=expected)throw new AssertionError(what+": "+Integer.toHexString(got)+" / "+Integer.toHexString(expected));
     }
     static final class Returned extends RuntimeException {}
-    static void run(boolean reverse, int corruptLane, int aliasTop, int storeWidth){
+    static void run(boolean reverse, int corruptLane, int aliasTop, int storeWidth, int bankAction){
         Game g=new Game(new byte[0]);g.keys(reverse?1:0);
         int base=${s.ram},virtual=${v},mirror=${s.mirror};
         int[] expected={${[...contents].join(",")}},keys={${logical.join(",")}},seen={0,0,0};
@@ -168,7 +169,19 @@ final class FragmentRuntimeProbe {
                 if(n==0){
                     for(int i=0;i<expected.length;i++)eq(g.rb(base+i),expected[i],"full physical lane "+i);
                     eq(g.rh(0x040000de)&0x8000,0,"DMA disabled on entry");
-                    if(corruptLane>=0){
+                    if(bankAction==1){
+                        g.installTypedRamBank(base,4,new int[]{0,4},new int[0],new int[0]);
+                    }else if(bankAction==2){
+                        g.installTypedRamBank(base+expected.length+4,4,new int[]{0,4},new int[0],new int[0]);
+                    }else if(bankAction==3){
+                        boolean refused=false;
+                        try { g.installTypedRamBank(base,4,new int[]{0,5},new int[0],new int[0]); }
+                        catch(IllegalStateException expectedRefusal) {
+                            if(!expectedRefusal.getMessage().contains("tramos de código"))throw expectedRefusal;
+                            refused=true;
+                        }
+                        if(!refused)throw new AssertionError("invalid typed bank admitted");
+                    } else if(corruptLane>=0){
                         int where=base+mirror*4+corruptLane+aliasTop, data=0;
                         for(int i=0;i<storeWidth;i++){
                             eq(g.rb(where+i),expected[corruptLane+i],"read alias matches physical byte");
@@ -201,9 +214,10 @@ final class FragmentRuntimeProbe {
             g.stepLogicFrame(4096);
             throw new AssertionError("fixture did not reach its original ARM continuation");
         }catch(Returned end){
+            if(bankAction==1)throw new AssertionError("overlapping typed bank left old fragmented Thumb executable");
             if(corruptLane>=0)throw new AssertionError("equal-byte mirror write resurrected a receipt");
         }catch(IllegalStateException refusal){
-            if(corruptLane<0||seen[1]!=1||seen[2]!=0||!refusal.getMessage().contains("fragmentad"))throw refusal;
+            if((corruptLane<0&&bankAction!=1)||seen[1]!=1||seen[2]!=0||!refusal.getMessage().contains("fragmentad"))throw refusal;
             eq(g.R[4],0,"callee not dispatched");
             eq(g.R[5],0,"continuation not dispatched");
             return;
@@ -222,12 +236,18 @@ final class FragmentRuntimeProbe {
     public static void main(String[] args){
         if(!Program.NO_CARTRIDGE)throw new AssertionError("no-cart build flag");
         for(boolean reverse:new boolean[]{false,true}){
-            run(reverse,-1,0,1);
+            if(${bankProof}){
+                run(reverse,-1,0,1,1);
+                run(reverse,-1,0,1,2);
+                run(reverse,-1,0,1,3);
+                continue;
+            }
+            run(reverse,-1,0,1,0);
             for(int top:new int[]{0,0x10000000,0xf0000000}){
-                if(top!=0)run(reverse,-1,top,1);
-                run(reverse,1,top,1);run(reverse,3,top,1);
-                run(reverse,0,top,2);run(reverse,2,top,2);
-                run(reverse,0,top,4);
+                if(top!=0)run(reverse,-1,top,1,0);
+                run(reverse,1,top,1,0);run(reverse,3,top,1,0);
+                run(reverse,0,top,2,0);run(reverse,2,top,2,0);
+                run(reverse,0,top,4,0);
             }
         }
     }
@@ -242,6 +262,7 @@ try{
     const driver=production?path.join(root,"tools/recompiler.js"):candidateScript(tmp);
     const cuts=rooted?[2,4,6]:[2],n=layouts.length*cuts.length*2;
     layouts.forEach((s,index)=>cuts.forEach(cut=>launch({s,index,cut},tmp,driver)));
-    console.log("Fragmented WRAM Java: "+(n*3)+" completed dual-DMA Thumb BL→ARM routes and "+(n*15)+
+    if(bankProof)console.log("Typed WRAM bank ownership: "+n+" stale-image refusals and "+(n*2)+" unchanged adjacent/invalid controls without ROM");
+    else console.log("Fragmented WRAM Java: "+(n*3)+" completed dual-DMA Thumb BL→ARM routes and "+(n*15)+
         " equal-byte alias refusals over bytes, halfwords and words; no ROM at run time"+(rooted?" (single original input)":""));
 }finally{fs.rmSync(tmp,{recursive:true,force:true});}
