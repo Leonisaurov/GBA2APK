@@ -1,0 +1,21 @@
+name: Maker Link recovery lifecycle (isolated AOSP 35)
+on:
+  push:
+    branches: [maker-link-recovery-lifecycle-aosp]
+  workflow_dispatch:
+permissions:
+  contents: read
+concurrency:
+  group: maker-link-recovery-lifecycle-aosp
+  cancel-in-progress: false
+jobs:
+  lifecycle:
+    if: github.repository == 'Leonisaurov/GBA2APK' && github.ref == 'refs/heads/maker-link-recovery-lifecycle-aosp'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 40
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          persist-credentials: false
+      - name: Build and run only the disposable Player lifecycle probe
+        run: bash maker-emulator/experiments/link-serial-only/recovery-window/ci-activity-lifecycle-aosp.sh

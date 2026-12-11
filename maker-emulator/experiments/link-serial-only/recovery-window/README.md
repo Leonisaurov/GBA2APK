@@ -312,3 +312,16 @@ The probe is never packaged in normal builds. The runner requires an
 emulator API35, refuses an existing installation, and uninstalls only
 its disposable package. The SDK35 compilation is local evidence;
 packaging and Android execution still need the indicated AVD toolchain.
+
+The separate `maker-link-recovery-lifecycle-aosp` branch is the only GitHub
+Actions ref that may start this probe. Its workflow is read-only, uses
+a pinned checkout with no persisted credential, and archives only the
+exact tracked Player/harness sources. It refuses pre-existing keys,
+cartridges, saves, libraries and APKs. It reuses the pinned SDK35/NDK,
+CMake and mGBA fixture-build inputs, then signs one synthetic x86_64 APK
+with one-run credentials in private temporary storage. The single AOSP
+35 AVD must pass both the instrumentation marker and Android's success
+code; the package and AVD are removed. No key, app, ROM, screenshot, log
+archive, cache or release is uploaded by this workflow. Local
+compile-only checks do not execute this workflow; the runtime evidence
+must come from the exact branch run.
