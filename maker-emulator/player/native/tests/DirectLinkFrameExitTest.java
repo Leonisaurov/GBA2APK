@@ -68,6 +68,18 @@ final class DirectLinkFrameExitTest {
         ch.answer(2,0x789a);
         check(owner.render(1,0,pixels,5)==4 && pixels[0]==0x789a && core.accepts==2 &&
               ch.out.isEmpty()&&!ch.closed,"complete fresh native exchange");
+        owner.stopByUser();
+        check(ch.closed && !owner.running() && owner.status().equals("Saliste de Link. Tu partida local continúa."),
+              "a local exit closes once and reports the local choice");
+        check(owner.render(1,0,pixels,6)==DirectLinkOwner.SOLO &&
+              owner.status().startsWith("Saliste de Link"),"closed wire must not reinterpret the local exit as EOF");
+        Channel peerDropped=new Channel();
+        check(owner.start(1,0,peerDropped),"new explicit session remains possible");
+        peerDropped.close();
+        check(owner.render(1,0,pixels,7)==DirectLinkOwner.SOLO &&
+              owner.status().equals("Se perdió la conexión de Link. Tu partida local continúa."),
+              "undifferentiated remote EOF reports loss, not voluntary exit");
+        System.out.println("PASS explicit local exit and unexpected EOF report distinct terminal messages");
         System.out.println("PASS MODE=false during clock -> completed frame -> retired epoch -> new v1 exchange");
     }
 }

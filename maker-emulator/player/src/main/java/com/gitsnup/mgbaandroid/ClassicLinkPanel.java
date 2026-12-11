@@ -31,6 +31,7 @@ final class ClassicLinkPanel {
     private final HandlerThreadlessUi ui;
     private final BooleanSupplier live;
     private final Peer peer;
+    private final BooleanSupplier leaveByUser;
     private final ClassicInviteClipboard clipboard;
     private boolean copiedHost, deferredClipboardClear;
     private int clipboardRetryEpoch;
@@ -38,8 +39,9 @@ final class ClassicLinkPanel {
     private ClassicAsyncChannel current;
     private AlertDialog dialog;
     private boolean retired;
-    ClassicLinkPanel(Activity activity,BooleanSupplier live,Peer peer){
+    ClassicLinkPanel(Activity activity,BooleanSupplier live,Peer peer,BooleanSupplier leaveByUser){
         this.activity=activity;this.live=live;this.peer=peer;ui=new HandlerThreadlessUi(activity);
+        this.leaveByUser=leaveByUser;
         clipboard=new ClassicInviteClipboard(activity);
     }
     private boolean usable(){return !retired && live.getAsBoolean() && !activity.isDestroyed();}
@@ -51,7 +53,8 @@ final class ClassicLinkPanel {
             showDialog(new AlertDialog.Builder(activity).setTitle("Link Bluetooth")
                 .setMessage("Cable conectado. Abre el multijugador por cable dentro del juego.")
                 .setNegativeButton("Volver",null).setPositiveButton("Desconectar",(d,w)->{
-                    if(current!=null){current.close();current=null;}
+                    ClassicAsyncChannel old=current;current=null;
+                    if(old!=null&&!leaveByUser.getAsBoolean())old.close();
                 }).create());
             return;
         }
