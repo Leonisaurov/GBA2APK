@@ -213,6 +213,15 @@ def permission_state(dev, application):
     return values[0] == 'true'
 
 
+def opt_out_quick_resume(device):
+    device.saves()
+    device.save_action('Desactivar reanudación')
+    # DirectActivity.showPartidas persists the preference and reopens
+    # Partidas immediately. Verify its alternate action in the new modal,
+    # rather than waiting for a covered toolbar to open it a second time.
+    device.save_action('Activar reanudación',tap=False)
+
+
 def run(args):
     assert os.getenv('RUNNER_ENVIRONMENT') == 'github-hosted' and args.disposable_avd
     assert args.serial == 'emulator-5558' and os.access('/dev/kvm', os.R_OK | os.W_OK)
@@ -261,10 +270,7 @@ def run(args):
             d.saves()
             d.save_action('Guardar rápido')
             d.expect_phase('blue')
-            d.saves()
-            d.save_action('Desactivar reanudación')
-            d.saves()
-            d.save_action('Activar reanudación',tap=False)
+            opt_out_quick_resume(d)
             print('PASS Maker 0.1.31 generated Player; real quick save and opt-out committed',flush=True)
 
             assert 'Success' in d.run('install','-r','--no-streaming',str(args.new),timeout=90)
@@ -360,6 +366,31 @@ def self_test():
     assert f([modal_window],resumed_game,system)=='immersive-confirmation'
     assert f([modal_window],resumed,system)=='other-window'
     assert not dual.fullscreen_prompt(system,(720,400))
+    class ResumeModal:
+        state = 'game'
+        proof = False
+        def saves(self):
+            assert self.state == 'game', 'toolbar is hidden by a Player modal'
+            self.state = 'Partidas:on'
+        def save_action(self,label,*,tap=True):
+            if label == 'Desactivar reanudación':
+                assert tap and self.state == 'Partidas:on'
+                self.state = 'Partidas:off'
+            elif label == 'Activar reanudación':
+                assert not tap and self.state == 'Partidas:off'
+                self.proof = True
+            else:
+                raise AssertionError('Unexpected action')
+    modal = ResumeModal()
+    opt_out_quick_resume(modal)
+    assert modal.proof
+    try:
+        modal.saves()
+    except AssertionError:
+        pass
+    else:
+        raise AssertionError('Extra open must not reach covered toolbar')
+    print('PASS reopened Partidas is verified without touching its hidden toolbar')
     print('PASS API35 Player focus, rotated viewport helpers, foreign-window and exact tutorial gating; no Android execution')
 
 
