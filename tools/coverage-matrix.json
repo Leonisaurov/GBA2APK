@@ -24,6 +24,7 @@
         "arm-predication",
         "arm-predicated-adr-tail",
         "arm-literal-pc-evidence",
+        "detached-arm-rotated-pc-literal",
         "arm-literal-tagged-thumb",
         "thumb-link-halves",
         "sequential-rom-boundary",
@@ -596,6 +597,9 @@
     "arm-literal-pc-evidence": {
       "node": "tools/tests/arm-literal-pc-evidence.js",
       "quick": true
+    },
+    "detached-arm-rotated-pc-literal": {
+      "node": "tools/tests/detached-arm-rotated-pc-literal.js"
     },
     "arm-predicated-adr-tail": {
       "bash": "java/check-arm-predicated-adr-tail.sh",

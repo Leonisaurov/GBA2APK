@@ -2503,9 +2503,13 @@ function buildBlockTop(addr, thumb, queue, auditRoot, rootedSwitchRoot=false,poi
           if(rd===15){
             const target=(lowered.value&~3)>>>0;
             if(target>=ROM_BASE&&inRom(target-ROM_BASE))succs.push({addr:target,thumb:false});
-            if(auditPath&&address===lowered.aligned&&address>=ROM_BASE+0xc0&&address-ROM_BASE+4<=erasedTail&&
-                target>=ROM_BASE+0xc0&&target-ROM_BASE+4<=erasedTail&&target!==address&&address!==a&&
-                ((instr>>>28)===14||address!==a+4))
+            // The ROM word bus sees the aligned word, not the nominal
+            // byte address. The same ARM7 rotation used by the emitted
+            // load proves its dispatch key even when that address is odd.
+            const pool=lowered.aligned;
+            if(auditPath&&pool>=ROM_BASE+0xc0&&pool-ROM_BASE+4<=erasedTail&&
+                target>=ROM_BASE+0xc0&&target-ROM_BASE+4<=erasedTail&&target!==pool&&pool!==a&&
+                ((instr>>>28)===14||pool!==a+4))
               provedPcLiteral={edge:succs[succs.length-1],code:c};
           }
         }
