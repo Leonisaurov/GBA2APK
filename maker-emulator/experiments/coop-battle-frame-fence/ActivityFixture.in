@@ -1,0 +1,83 @@
+package com.gitsnup.mgbaandroid;
+
+import java.util.ArrayDeque;
+
+final class DirectActivity {
+    boolean active=true,closed,reported,fresh,audioCapture=true;
+    long core=1,nextAuto=1;
+    final Motion motion=new Motion(),rumble=new Motion();
+    final Input input=new Input();
+    final DirectLinkOwner cable=new DirectLinkOwner();
+    final int[] pixels=new int[1];
+    final Object bitmapLock=new Object(),pcm=new Object();
+    final Display display=new Display();
+    final Game game=new Game();
+    final Pacer pacer=new Pacer();
+    final FrameFence fence=new FrameFence();
+    final Probe pump=new Probe();
+    final Q queue=new Q();
+    final Audio audio=new Audio();
+    DirectCoopOwner coopOwner=new DirectCoopOwner();
+    int nativeFrames,nativeSaves,nativeLoads,rewinds,nativeAudio,verifyReads;
+    boolean ownExact=true;
+    String status="";
+    final String TAG="lab";
+    boolean linkControlsLocked(){return fence.controlsLocked()||cable.running()||coopOwner!=null;}
+    void removeChatOwner(DirectCoopOwner o){}
+    void pollChat(DirectCoopOwner o){}
+    void runOnUiThread(Runnable r){throw new AssertionError("not used");}
+    void stopCoop(){coopOwner=null;}
+    int nativeFrame(long c,int k,int[] p){return ++nativeFrames;}
+    void nativeSave(long c,int slot){nativeSaves++;}
+    int nativeAudioTake(long c,Object p){nativeAudio++;return 1;}
+    void trySaveOrLoad(boolean load){
+        if(!linkControlsLocked()){if(load)nativeLoads++;else nativeSaves++;}
+    }
+    void tryRewind(){if(!linkControlsLocked())rewinds++;}
+    void packet(FrameFence.Peer p){pump.input.add(p);}
+    void at(long now){SystemClock.now=now;tick.run();}
+    void retireOrdinaryCoop(){coopOwner=null; pump.open=false;}
+
+    static final class Probe implements FrameFence.Pump {
+        final ArrayDeque<FrameFence.Peer> input=new ArrayDeque<>();
+        boolean open=true;
+        int polled;
+        public boolean live(){return open;}
+        public FrameFence.Peer poll(){polled++;return input.poll();}
+    }
+    static final class SystemClock {
+        static long now;
+        static long uptimeMillis(){return now;}
+        static long elapsedRealtime(){return now;}
+    }
+    static final class DirectCoopOwner{
+        void pulse(long n){}
+        boolean retired(){return false;}
+    }
+    static final class DirectLinkOwner{
+        static final int PENDING=-2,SOLO=-1;
+        boolean running(){return false;}
+        int render(long c,int k,int[] p,long n){return SOLO;}
+        String status(){return "";}
+    }
+    static final class Q {
+        int delayed,normal;
+        void postDelayed(Runnable r,int n){delayed++;}
+        void postAtTime(Runnable r,long n){normal++;}
+    }
+    static final class Motion{int calls;void ownerFrame(long c){calls++;}void running(boolean b){}}
+    static final class Input{int calls;int frame(){calls++;return 0;}}
+    static final class Display{int drawn;void postInvalidate(){drawn++;}}
+    static final class Game{void setPixels(int[] p,int a,int b,int c,int d,int e,int f){}}
+    static final class Toast {
+        static final int LENGTH_SHORT=0;
+        static Toast makeText(DirectActivity a,String b,int c){return new Toast();}
+        void show(){}
+    }
+    static final class FramePacer{static final int NORMAL=1;}
+    static final class Pacer{void reset(long n,int f){} long advance(long n){return n+16;}}
+    static final class Audio{void offer(Object p,int n){}}
+    static final class Log{static void i(String s,String t){}}
+
+    // @EXACT_TICK@
+}
