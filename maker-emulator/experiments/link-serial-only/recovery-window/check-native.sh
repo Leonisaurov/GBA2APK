@@ -72,7 +72,7 @@ sed -n 's/^.*\(PASS .*\)$/\1/p' "$temp/result"
 
 
 # Each worker is a distinct JVM/native core; only loopback invitations travel via the temp directory.
-for scenario in quiet expire leave first-cut-host first-cut-guest mode-cut-queued mode-cut-observed; do
+for scenario in quiet expire leave first-cut-host first-cut-guest mode-cut-queued mode-cut-observed data-cut-answer; do
   mkdir "$temp/$scenario"
   for role in 0 1; do
     mkdir "$temp/$scenario/owner$role"

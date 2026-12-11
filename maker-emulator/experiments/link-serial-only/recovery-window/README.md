@@ -196,3 +196,17 @@ The pending MODE or held reply is discarded, the closed channel cannot
 bind, and the spent recovery grant cannot replay. No general resumption
 after early traffic is claimed. The test sidecar sets the cut points;
 this is not a new production handshake or behavior for arbitrary loss.
+
+The first *data* holdout goes beyond MODE and runs the next genuine GBA
+multiplayer transfer over the reconnected TLS serial wire. A new OFFER
+reaches the guest and its native IRQ completes. The guest's ANSWER is
+accepted by a test-only queue but deliberately held off the wire; the
+host remains waiting. After the injected cut the host keeps its four
+old IRQs and prior SRAM payload byte, while the guest keeps five IRQs
+and the new received-word SRAM payload byte. The separate local SRAM
+sentinels are unchanged. No further cycles, synthetic completion, or
+rollback occur at teardown. The held answer is discarded and the old
+permission cannot be replayed; unequal confirmed progress does not
+create a second recovery seal. This does not reconcile the two games
+or demonstrate automatic continuation, Android, arbitrary network
+cuts, or a production protocol.
