@@ -60,6 +60,15 @@ def stage(source,dest):
     assert text.count(marker)==1 and text.count(base.METHOD)==1
     path.write_text(text.replace(base.METHOD,source_fields+base.METHOD,1).replace(marker,injected+marker,1))
     assert path.read_text().replace(source_fields,"",1).replace(injected,"",1)==text
+    activity=path.with_name("MakerActivity.java")
+    original=activity.read_text()
+    callback="                        if(epoch!=searchEpoch||!isOpen())return;\n                        if(completed==null)"
+    witness=('                        if(provider==CoverProvider.WIKIMEDIA&&epoch!=searchEpoch'
+             '&&completed!=null&&!completed.cards.isEmpty())\n'
+             '                            android.util.Log.i("'+MARKER+'","late nonempty Commons callback reached UI");\n')
+    assert original.count(callback)==1
+    activity.write_text(original.replace(callback,witness+callback,1))
+    assert activity.read_text().replace(witness,"",1)==original
 
 def fixtures(work):
     rom,cache=base.fixtures(work)
@@ -133,7 +142,7 @@ def run(args,work,rom,cache):
     def search():
         dev.click(dev.finds(base.cover.consent_button("positive"),label="apply source filters"))
 
-    dev.tap("Buscar portada",scroll=True);dev.see("Portadas: 4")
+    dev.tap("Buscar portada",scroll=True);dev.see("Portadas: 3")
     filters()
     def title_field(n):
         return n.get("package")==base.MAKER and n.get("class")=="android.widget.EditText"
@@ -142,12 +151,12 @@ def run(args,work,rom,cache):
     dev.tap("Cualquier región",scroll=True);dev.tap("Europa",scroll=True)
     assert_choice(dev,"Wikimedia Commons",False,click=True)
     search()
-    dev.finds(base.tile(base.REV),scroll=True,label="retail revision in combined gallery")
+    dev.finds(base.tile(base.ALT),scroll=True,label="retail alternate in combined gallery")
     def commons(n):
         return (n.get("package")==base.MAKER and n.get("clickable")=="true" and
                 n.get("content-desc","").startswith(COMMONS_NAME+", Wikimedia Commons"))
     dev.finds(commons,scroll=True,label="Commons tile in same gallery")
-    dev.see("Portadas: 4") # Three retail variants + one synthetic Commons image.
+    dev.see("Portadas: 3") # Two European retail variants + one synthetic Commons image.
     print("PASS independent opted-in sources in one gallery",flush=True)
 
     filters()
@@ -159,6 +168,7 @@ def run(args,work,rom,cache):
     assert_choice(dev,"Wikimedia Commons",True,click=True)
     search()
     wait_log(dev,"delayed Commons request released after new source generation")
+    wait_log(dev,"late nonempty Commons callback reached UI")
     dev.see("1 portada")
     foreign=dev.finds(base.tile(base.FOREIGN),scroll=True,label="new-region retail tile")
     assert "EE. UU." in foreign.get("content-desc","")
@@ -188,6 +198,9 @@ def run(args,work,rom,cache):
 
 def self_test(work,rom,cache):
     base.self_test(work,rom,cache)
+    # This branch uses the original authored retail fixture, not the separate
+    # revision-label branch. Catch an inventory mismatch before AVD boot.
+    assert set(base.ART)=={base.MAIN,base.ALT,base.FOREIGN,base.DEMO}
     folder=cache/"lab-cover-fixtures"
     doc=json.loads((folder/"commons.json").read_text())
     info=doc["query"]["pages"][0]["imageinfo"][0]
