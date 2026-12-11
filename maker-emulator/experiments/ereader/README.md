@@ -122,7 +122,11 @@ its synthetic SRAM has not changed. The host command
 `bash android-lab/check-native-owner.sh` verifies the common JNI source with
 the pinned static PIC build, `MGBA_SOURCE`, `MGBA_PIC` and `JNI_HEADERS`.
 It refuses a late read after owner close, stale handle even on the same
-thread, foreign threads, duplicate scan and ordinary carts. This is a lab
+thread, foreign threads, duplicate scan and ordinary carts. It also closes
+a core with a real native strip waiting before its SCAN edge: an old delayed
+edge cannot consume the replacement core's newly queued strip. A separate
+fresh edge consumes it exactly once. Those split stage/edge witnesses are
+host-test only and are not exported by the Android lab library. This is a lab
 only, not a production Activity, permissions, camera, microphone or card test.
 
 Run `python3 android-lab/smoke.py --self-test` for selector and trace controls.

@@ -64,40 +64,89 @@ JNIEXPORT jlong JNICALL Java_com_gitsnup_mgbaandroid_NativeReaderLab_open
     pthread_mutex_unlock(&guard);
     return number;
 }
+static bool readFixture(JNIEnv* env,jbyteArray array,uint8_t raw[1872]) {
+    if (!array || (*env)->GetArrayLength(env,array)!=1872) return false;
+    (*env)->GetByteArrayRegion(env,array,0,1872,(jbyte*)raw);
+    if ((*env)->ExceptionCheck(env)) return false;
+    // Exact, authored scanner fixture only (arbitrary raw remains out of scope).
+    if (raw[0]!=2) return false;
+    for(unsigned i=1;i<1872;i++) if(raw[i]) return false;
+    return true;
+}
+static struct GBACartEReader* scanner(struct Session* s) {
+    if (!s || !s->reader || s->completed || !unchanged(s)) return NULL;
+    struct GBA* gba=s->core->board;
+    return &gba->memory.ereader;
+}
+static bool stageLocked(struct Session* s,const uint8_t raw[1872]) {
+    struct GBACartEReader* r=scanner(s);
+    if (!r || r->dots || !EReaderLabOwnerOffer(s->owner,s->core,raw,1872)) return false;
+    assert(r->cards[0].data && !r->dots);
+    s->core->busWrite8(s->core,CONTROL1,0);
+    assert(r->cards[0].data && !r->dots);
+    return true;
+}
+static bool awaitingScan(struct Session* s) {
+    struct GBACartEReader* r=scanner(s);
+    return r && !r->dots && r->cards[0].data && r->cards[0].size==1872;
+}
+static bool scanLocked(struct Session* s) {
+    if (!awaitingScan(s)) return false;
+    struct GBACartEReader* r=scanner(s);
+    s->core->busWrite8(s->core,CONTROL0,0x10);
+    assert(r->cards[0].data && !r->dots);
+    s->core->busWrite8(s->core,CONTROL1,0);
+    const size_t dot=4*EREADER_DOTCODE_STRIDE+207+8;
+    const bool accept=r->dots && !r->cards[0].data && r->cards[0].size==0 &&
+        (s->core->busRead8(s->core,CONTROL1)&2)==2 &&
+        r->dots[dot-1]==0 && r->dots[dot]==1 && r->dots[dot+1]==0 &&
+        unchanged(s);
+    if (accept) s->completed++;
+    return accept;
+}
+
 JNIEXPORT jboolean JNICALL Java_com_gitsnup_mgbaandroid_NativeReaderLab_queueAndScan
     (JNIEnv* env,jclass cls,jlong number,jbyteArray array) {
     (void)cls;
-    if (!array || (*env)->GetArrayLength(env,array)!=1872) return JNI_FALSE;
     uint8_t raw[1872];
-    (*env)->GetByteArrayRegion(env,array,0,sizeof raw,(jbyte*)raw);
-    if ((*env)->ExceptionCheck(env)) return JNI_FALSE;
-    // Exact, authored scanner fixture only (arbitrary raw remains out of scope).
-    if (raw[0]!=2) return JNI_FALSE;
-    for(unsigned i=1;i<sizeof raw;i++) if(raw[i]) return JNI_FALSE;
+    if (!readFixture(env,array,raw)) return JNI_FALSE;
     pthread_mutex_lock(&guard);
     struct Session* s=current(number);
-    bool accept=false;
-    if (s && s->reader && !s->completed && unchanged(s)) {
-        struct GBA* gba=s->core->board;
-        struct GBACartEReader* r=&gba->memory.ereader;
-        if (!r->dots && EReaderLabOwnerOffer(s->owner,s->core,raw,sizeof raw)) {
-            assert(r->cards[0].data && !r->dots);
-            s->core->busWrite8(s->core,CONTROL1,0);
-            assert(r->cards[0].data && !r->dots);
-            s->core->busWrite8(s->core,CONTROL0,0x10);
-            assert(r->cards[0].data && !r->dots);
-            s->core->busWrite8(s->core,CONTROL1,0);
-            const size_t dot=4*EREADER_DOTCODE_STRIDE+207+8;
-            accept=r->dots && !r->cards[0].data && r->cards[0].size==0 &&
-                (s->core->busRead8(s->core,CONTROL1)&2)==2 &&
-                r->dots[dot-1]==0 && r->dots[dot]==1 && r->dots[dot+1]==0 &&
-                unchanged(s);
-            if (accept) s->completed++;
-        }
-    }
+    bool accept=stageLocked(s,raw) && scanLocked(s);
     pthread_mutex_unlock(&guard);
     return accept;
 }
+#ifdef EREADER_HOST_CLOSURE_WITNESS
+// Test witnesses only; the real DocumentsUI lab keeps its single atomic
+// queue/scan call. These expose precisely the native queued-before-SCAN gap.
+JNIEXPORT jboolean JNICALL Java_com_gitsnup_mgbaandroid_NativeReaderLabTest_stage
+    (JNIEnv* env,jclass cls,jlong number,jbyteArray array) {
+    (void)cls;
+    uint8_t raw[1872];
+    if (!readFixture(env,array,raw)) return JNI_FALSE;
+    pthread_mutex_lock(&guard);
+    struct Session* s=current(number);
+    bool pending=stageLocked(s,raw) && awaitingScan(s);
+    pthread_mutex_unlock(&guard);
+    return pending;
+}
+JNIEXPORT jboolean JNICALL Java_com_gitsnup_mgbaandroid_NativeReaderLabTest_pending
+    (JNIEnv* env,jclass cls,jlong number) {
+    (void)env;(void)cls;
+    pthread_mutex_lock(&guard);
+    bool pending=awaitingScan(current(number));
+    pthread_mutex_unlock(&guard);
+    return pending;
+}
+JNIEXPORT jboolean JNICALL Java_com_gitsnup_mgbaandroid_NativeReaderLabTest_delayedScan
+    (JNIEnv* env,jclass cls,jlong number) {
+    (void)env;(void)cls;
+    pthread_mutex_lock(&guard);
+    bool accept=scanLocked(current(number));
+    pthread_mutex_unlock(&guard);
+    return accept;
+}
+#endif
 JNIEXPORT jint JNICALL Java_com_gitsnup_mgbaandroid_NativeReaderLab_completed
     (JNIEnv* env,jclass cls,jlong number) {
     (void)env;(void)cls;
