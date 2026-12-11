@@ -279,3 +279,36 @@ attach but retires before either sees a new packet or frame; both
 retain the five completed transfers and private SRAM. Peer final votes,
 permission observations and UI inputs are fixtures here; no production
 handoff or Android runtime/physical transport is verified.
+
+### AOSP 35 Player lifecycle probe (separate, explicit lab)
+
+The disposable SDK35 overlay now scopes the confirmation dialog to its
+own recovery offer and dismisses it on revocation without dismissing a
+future offer. The optional instrumenter uses the actual copied Player
+Activity and its real dialog callbacks: local No, revocation of the app's
+Wi-Fi Link opt-in, and AOSP Home via UiAutomation while a prompt is shown.
+It invokes the saved positive control after opt-out and Home and asserts
+that the channel stayed closed, no cable start or owner reservation
+remains, and no send/poll occurred. All candidates/credentials in this
+instrumenter are synthetic. Wi-Fi opt-in is an app-level decision, not
+Android permission revocation; the instrumentation does not authorize a
+positive recovery path or replace the native host tests.
+
+Commands from the recovery-window directory:
+
+```sh
+export ANDROID_SDK35_DIR="$ANDROID_SDK_ROOT/platforms/android-35"
+export ANDROID_SDK35_BUILD_TOOLS="$ANDROID_SDK_ROOT/build-tools/35.0.0"
+# SDK35 compile only; no APK or native/adb required:
+MAKER_RECOVERY_LIFECYCLE_QA=1 bash check-activity-sdk35.sh
+# Prepare native x86_64 Player fixture libs via scripts/build-direct-native.sh
+# and set MAKER_PLAYER_FIXTURE_LIBS to their parent, and GBA_LLVM to the NDK LLVM bin.
+# Optional APK package + run, only against an unused isolated AOSP API35 AVD:
+MAKER_RECOVERY_LIFECYCLE_QA=1 bash check-activity-sdk35.sh /absolute/private/link-lifecycle-lab.apk
+bash run-activity-lifecycle-avd.sh emulator-5554 /absolute/private/link-lifecycle-lab.apk
+```
+
+The probe is never packaged in normal builds. The runner requires an
+emulator API35, refuses an existing installation, and uninstalls only
+its disposable package. The SDK35 compilation is local evidence;
+packaging and Android execution still need the indicated AVD toolchain.

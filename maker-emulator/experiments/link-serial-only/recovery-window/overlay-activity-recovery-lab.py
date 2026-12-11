@@ -21,6 +21,8 @@ mark = "    private final DirectCableAttempt cableAttempt=new DirectCableAttempt
 inject(mark, mark + '''
     // Disposable laboratory build only. No stock panel or network action calls this entry.
     private volatile PlayerRecoveryIngress labRecovery;
+    private AlertDialog labDecisionDialog;
+    private PlayerRecoveryIngress labDialogOwner;
     private volatile long labActivityRevision,labConsentRevision;
     private long labCoreGeneration,labHoldSequence;
     private long labOwnerExecutionRevision;
@@ -65,13 +67,22 @@ inject(mark, mark + '''
             queue.postDelayed(()->{if(labRecovery==ingress)labReleaseRecovery(true);},5000L);
             runOnUiThread(()->{
                 if(!active||closed||labRecovery!=ingress)return;
-                new AlertDialog.Builder(this).setTitle("Reanudar Link (prueba)")
+                labDialogOwner=ingress;
+                labDecisionDialog=new AlertDialog.Builder(this).setTitle("Reanudar Link (prueba)")
                     .setMessage("¿Confirmas reanudar la conexión Wi-Fi con el mismo jugador?")
                     .setNegativeButton("No",(d,w)->labRecoveryChoice(ingress,prompt,false))
                     .setPositiveButton("Reanudar",(d,w)->labRecoveryChoice(ingress,prompt,true))
                     .setOnCancelListener(d->labRecoveryChoice(ingress,prompt,false)).show();
             });
         })){seal.cancel();candidate.channel.close();}
+    }
+    private void labDismissChoice(PlayerRecoveryIngress ingress){
+        runOnUiThread(()->{
+            if(labDialogOwner!=ingress)return;
+            AlertDialog dialog=labDecisionDialog;
+            labDialogOwner=null;labDecisionDialog=null;
+            if(dialog!=null)dialog.dismiss();
+        });
     }
     private void labRecoveryChoice(PlayerRecoveryIngress ingress,PlayerRecoveryIngress.Prompt prompt,boolean allow){
         if(labRecovery!=ingress)return;
@@ -82,6 +93,7 @@ inject(mark, mark + '''
         if(ingress==null)return;
         if(cancel)ingress.cancel();
         labRecovery=null;
+        labDismissChoice(ingress);
         queue.removeCallbacks(tick);
         if(core!=0&&active&&!closed){
             if(cable.running()){
@@ -98,6 +110,7 @@ inject(mark, mark + '''
         if(ingress!=null){
             // Retire synchronously before a queued owner callback can attach.
             ingress.cancel();
+            labDismissChoice(ingress);
             queue.post(()->{if(labRecovery==ingress)labReleaseRecovery(false);});
         }
     }
@@ -118,4 +131,28 @@ inject("    @Override public void onDestroy(){", "    @Override public void onDe
 inject("        lanOptIn.setEnabled(false);", "        ++labConsentRevision;labRevokeRecovery(DirectCableAttempt.Transport.WIFI);\n        lanOptIn.setEnabled(false);")
 inject("        super.onRequestPermissionsResult(code,names,grants);",
        "        ++labConsentRevision;labRevokeRecovery(null);\n        super.onRequestPermissionsResult(code,names,grants);")
+if len(sys.argv)==4 and sys.argv[3]=="--lifecycle-probe":
+    inject(mark, mark + r'''
+    // Synthetic consent fixture reachable from the disposable instrumenter only.
+    boolean labProbeReady(){return active&&fresh&&!closed;}
+    boolean labProbeForeground(){return active&&!closed;}
+    boolean labProbeHeld(){return labRecovery!=null;}
+    boolean labProbeCableStarted(){return cable.running()||cableAttempt.starting();}
+    AlertDialog labProbeDialog(){return labDecisionDialog;}
+    void labProbeDisableWifi(){disableLanLink();}
+    void labProbeStage(DirectLinkOwner.Channel channel){
+        if(!labProbeReady()){channel.close();return;}
+        lanOptIn.setEnabled(true); // in-memory opt-in, not a peer choice or saved production setting
+        if(!queue.post(()->{
+            if(labRecovery!=null||cable.running()||core==0||!active||closed){channel.close();return;}
+            queue.removeCallbacks(tick);
+            String session="synthetic-lifecycle",peer="synthetic-peer";
+            SafeRecoveryWindow seal=SafeRecoveryWindow.open(2,5,SystemClock.elapsedRealtime(),5000,
+                                                        session,peer,true,false,false,false);
+            PlayerRecoveryIngress.Candidate candidate=new PlayerRecoveryIngress.Candidate(session,peer,3,5,
+                DirectCableAttempt.Transport.WIFI,0,true,true,channel);
+            labOfferSealedWifiRecovery(seal,session,peer,0,3,5,labOwnerExecutionRevision,candidate);
+        }))channel.close();
+    }
+''')
 target.write_text(s)
