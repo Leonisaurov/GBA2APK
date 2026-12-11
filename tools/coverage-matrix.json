@@ -30,6 +30,7 @@
         "detached-copied-thumb-shifted-add-pc",
         "detached-copied-thumb-high-literal",
         "detached-copied-thumb-pc-alias",
+        "detached-copied-arm-mov-pc-self",
         "detached-copied-arm-adr-load-pc",
         "detached-copied-arm-shifted-pc",
         "detached-thumb-rom-word-field",
@@ -212,6 +213,7 @@
       "gates": [
         "detached-display-control-masks",
         "detached-vertical-window-raster",
+        "detached-window-enable-raster",
         "detached-vram-mode-alias",
         "detached-bios-bitunpack",
         "static-bios-bitunpack-tail",
@@ -538,6 +540,9 @@
     "detached-vram-mode-alias": {
       "node": "tools/tests/detached-vram-mode-alias.js"
     },
+    "detached-window-enable-raster": {
+      "node": "tools/tests/detached-window-enable-raster.js"
+    },
     "detached-vertical-window-raster": {
       "node": "tools/tests/detached-vertical-window-raster.js"
     },
@@ -663,6 +668,9 @@
     },
     "detached-copied-thumb-pc-alias": {
       "node": "tools/tests/detached-copied-thumb-pc-alias.js"
+    },
+    "detached-copied-arm-mov-pc-self": {
+      "node": "tools/tests/detached-copied-arm-mov-pc-self.js"
     },
     "arm-predicated-adr-tail": {
       "bash": "java/check-arm-predicated-adr-tail.sh",

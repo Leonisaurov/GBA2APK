@@ -105,18 +105,19 @@ reservadas o fuera del rango. Con el núcleo mGBA opcional, la prueba
 exige coincidencia de bytes, guardas y punteros para sus casos válidos.
 
 Huffman dinámico (0x13) conserva las palabras de salida completas al
-releer el flujo en el mismo banco WRAM canónico, sin cambiar una palabra
+releer el flujo en el mismo banco WRAM físico, también entre sus espejos, sin cambiar una palabra
 ya cargada. La escritura permanece provisional hasta validar todo el
 recurso. No se admite sobrescribir el árbol ni se extiende la regla a
-alias VRAM. La matriz `tools/tests/detached-bios-huffman-wram-alias.js`
+alias VRAM ni al cruzar un límite de ventana espejada o la reserva BIOS de
+IWRAM. Los punteros de salida conservan la vista virtual del invitado. La matriz `tools/tests/detached-bios-huffman-wram-alias.js`
 recorre ARM/Thumb, símbolos de cuatro u ocho bits y seis distancias en
 cada banco. Incluye un árbol de tres niveles con códigos de longitudes
 distintas, nodos impares y escrituras tanto antes como después del flujo.
 Al pasar el ejecutable de
 `tools/tests/huffman-wram-alias-mgba-oracle.c` (mGBA nativo 0.10.5),
-coteja salidas, guardas y registros en 88 casos (40 con el árbol de tres
-niveles). El modelo anterior discrepaba en 20 de los 48 casos de un solo
-nivel y en 20 de los 40 casos de tres niveles. No acredita temporización de
+coteja salidas, guardas y registros en 352 casos (264 entre espejos y 160
+con el árbol de tres niveles). El modelo anterior sin realimentación
+discrepaba en 40 de los 88 casos canónicos. No acredita temporización de
 hardware.
 
 

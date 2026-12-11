@@ -613,8 +613,12 @@ function classify(rom,bank,details=false){
                 edge(target,false);next=cond!==14;
             }else if((instr&0x0c000000)===0&&((instr>>>12)&15)===15&&
                      ![8,9,10,11].includes((instr>>>21)&15)){
-                const ret=(instr&0x0fffffff)===0x01a0f00e;
-                if(!ret)findings.add("control ARM indirecto");
+                const op=instr&0x0fffffff,ret=op===0x01a0f00e;
+                if(op===0x01a0f00f){
+                    // MOV PC,PC with S clear reads the relocated +8 PC
+                    // and preserves ARM. Keep the false predicate edge.
+                    edge(p+8,false,null,true,"branch");
+                }else if(!ret)findings.add("control ARM indirecto");
                 next=cond!==14;
             }else if((instr&0x0e100000)===0x08100000&&((instr&0x8000)||!(instr&65535))){
                 // A syntactically ordinary stack epilogue can restore

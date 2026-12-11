@@ -23,10 +23,13 @@ int main(int argc,char **argv) {
     color_t pixels[240*160];c->setVideoBuffer(c,pixels,240);
     const int offsets[]={-64,8,12,16,28,96};
     const uint32_t start[]={0x02007400,0x03002400};
+    for(unsigned mirror=0;mirror<4;mirror++)
     for(unsigned thumb=0;thumb<2;thumb++)for(unsigned bank=0;bank<2;bank++)
     for(unsigned bits=4;bits<=8;bits+=4)for(unsigned depth=1;depth<=3;depth+=2)for(unsigned i=0;i<6;i++){
         if(depth==3&&offsets[i]==8)continue;
-        c->reset(c);uint32_t src=start[bank],dst=src+offsets[i],pc=thumb?0x08000200:0x080000c0;
+        c->reset(c);
+        uint32_t canonical=start[bank],stride=bank?0x8000:0x40000,src=canonical+(mirror&1?stride:0),
+            dst=canonical+offsets[i]+(mirror&2?2*stride:0),pc=thumb?0x08000200:0x080000c0;
         uint32_t cpsr=0xdf|(thumb?32:0);
         for(int j=-68;j<148;j+=4)c->busWrite32(c,src+j,0xb2acf63a^(uint32_t)(j*31));
         c->busWrite32(c,src,(48<<8)|0x20|bits);

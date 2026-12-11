@@ -1360,8 +1360,19 @@ public final class Game {
         R[0]=from+count;R[1]=to+bytes;
     }
 
+    private static int huffmanPhysicalWram(int a){
+        if(a>>>24==2)return 0x02000000|(a&0x3ffff);
+        if(a>>>24==3)return 0x03000000|(a&0x7fff);
+        return a;
+    }
+    private int huffmanBufferEnd(int a,boolean read){
+        int physical=huffmanPhysicalWram(a);
+        // Limit each span to one mirrored window; do not admit wraps or
+        // the BIOS-reserved top of IWRAM via a different virtual address.
+        return a+(biosBufferEnd(physical,read)-physical);
+    }
     private void unpackHuffman(){
-        int from=R[0],to=R[1],sourceEnd=biosBufferEnd(from,true),destEnd=biosBufferEnd(to,false);
+        int from=R[0],to=R[1],sourceEnd=huffmanBufferEnd(from,true),destEnd=huffmanBufferEnd(to,false);
         if(((from|to)&3)!=0||sourceEnd-from<8)
             unsupported("alineación o cabecera Huffman BIOS");
         int header=rw(from),bits=header&15,bytes=header>>>8;
@@ -1371,12 +1382,14 @@ public final class Game {
         int root=from+5,stream=root+2*rb(from+4)+1;
         if(stream<=root+2||(stream&3)!=0||stream>sourceEnd-4)
             unsupported("árbol Huffman BIOS fuera de búfer");
-        // Only the same canonical WRAM bank has proven read-after-write
+        // Only the same physical WRAM bank has proven read-after-write
         // feedback for this decoder. Keep the tree immutable: native Huffman
         // can latch a node across a write, which is a separate contract.
         int bank=from>>>24;
         boolean feedback=(bank==2||bank==3)&&to>>>24==bank;
-        if(feedback&&to<stream&&to+bytes>root)
+        int physicalTo=huffmanPhysicalWram(to),
+            physicalRoot=huffmanPhysicalWram(root),physicalStream=huffmanPhysicalWram(stream);
+        if(feedback&&physicalTo<physicalStream&&physicalTo+bytes>physicalRoot)
             unsupported("árbol Huffman solapado con destino");
         // Stage the output so malformed input still leaves memory/regs
         // untouched. Fully completed words shadow subsequent stream reads
@@ -1387,7 +1400,7 @@ public final class Game {
         while(dst<bytes){
             if(remain==0){
                 if(stream>sourceEnd-4)unsupported("flujo Huffman BIOS incompleto");
-                int prior=stream-to;
+                int prior=huffmanPhysicalWram(stream)-physicalTo;
                 if(feedback&&prior>=0&&prior<=dst-4)
                     bitword=(data[prior]&255)|((data[prior+1]&255)<<8)|
                             ((data[prior+2]&255)<<16)|(data[prior+3]<<24);
@@ -3067,7 +3080,8 @@ public final class Game {
                         raster[line+bg]=(raw16(io,offset)&511)|((raw16(io,offset+2)&511)<<9);
                     }
                     // Bits 0..1 are sample status, 2..17 the backdrop,
-                    // 18..25 the BG priorities, 26 the bitmap page, and 27..28 affine wrap.
+                    // 18..25 the BG priorities, 26 the bitmap page, 27..28 affine wrap,
+                    // and 29..30 rectangular window enable.
                     int priorities=0,charBases=0,mapBases=0,bgSizes=0,bgColorDepth=0;
                     for(int bg=0;bg<4;bg++){
                         int config=io[8+bg*2]&255;
@@ -3082,7 +3096,7 @@ public final class Game {
                     raster[line+GREEN_MAP_SAMPLE]=(bgSizes<<21)|(mapBases<<1)|(io[2]&1);
                     int bitmapPage=(io[0]&16)!=0?BITMAP_PAGE_BIT:0;
                     int wrap=((io[0x0d]>>>5)&1)|(((io[0x0f]>>>5)&1)<<1);
-                    raster[line+DISPLAY_SAMPLE]=bitmapPage|(wrap*AFFINE_WRAP_BIT)|(priorities<<18)|(raw16(palette,0)<<2)|(1+((io[0]>>>7)&1));
+                    raster[line+DISPLAY_SAMPLE]=((io[1]&0x60)<<24)|bitmapPage|(wrap*AFFINE_WRAP_BIT)|(priorities<<18)|(raw16(palette,0)<<2)|(1+((io[0]>>>7)&1));
                     if(raster==activeRaster)paletteRowsSampled=lineNo+1;
                     raster[line+WINDOW_SAMPLE]=raw16(io,0x40)|(raw16(io,0x42)<<16);
                     raster[line+VERTICAL_WINDOW_SAMPLE]=raw16(io,0x44)|(raw16(io,0x46)<<16);
@@ -3153,18 +3167,29 @@ public final class Game {
         if(raster==null||(raster[line+DISPLAY_SAMPLE]&3)==0)return fallback;
         return raster[line+BLEND_SAMPLE+1]>>>5;
     }
-    private void defineWindows(int ctrl,int[] raster){
+    private static int rectangleEnable(int ctrl,int[] raster,int line){
+        int sample=raster==null?0:raster[line+DISPLAY_SAMPLE];
+        return (sample&3)==0?ctrl&0x6000:(sample>>>16)&0x6000;
+    }
+    private void defineWindows(int ctrl,int[] raster,boolean objectWindow){
         int horizontal=raw16(io,0x40)|(raw16(io,0x42)<<16),
             vertical=raw16(io,0x44)|(raw16(io,0x46)<<16);
         int fixedMasks=currentWindowMasks();
         for(int y=0;y<H;y++){
             int line=y*RASTER_FIELDS,masks=lineWindowMasks(raster,line,fixedMasks);
-            int widths=raster==null?horizontal:raster[line+WINDOW_SAMPLE];
+            int enable=rectangleEnable(ctrl,raster,line);
+            if(enable==0&&!objectWindow){
+                // No window active: layers and effects are unrestricted.
+                Arrays.fill(windows,y*W,(y+1)*W,(byte)63);
+                continue;
+            }
+            int widths=raster==null||(raster[line+DISPLAY_SAMPLE]&3)==0?
+                horizontal:raster[line+WINDOW_SAMPLE];
             int heights=raster==null||(raster[line+DISPLAY_SAMPLE]&3)==0?
                 vertical:raster[line+VERTICAL_WINDOW_SAMPLE];
             int x0=widths&65535,x1=widths>>>16,y0=heights&65535,y1=heights>>>16;
-            boolean v0=(ctrl&0x2000)!=0&&windowRange(y,y0),
-                v1=(ctrl&0x4000)!=0&&windowRange(y,y1);
+            boolean v0=(enable&0x2000)!=0&&windowRange(y,y0),
+                v1=(enable&0x4000)!=0&&windowRange(y,y1);
             for(int x=0;x<W;x++)
                 windows[y*W+x]=(byte)(v0&&windowRange(x,x0)?(masks&63)|RECTANGULAR_WINDOW:
                     v1&&windowRange(x,x1)?((masks>>>6)&63)|RECTANGULAR_WINDOW:(masks>>>12)&63);
@@ -3210,9 +3235,11 @@ public final class Game {
             if(y==H){Arrays.fill(drawPixels,-1);return;}
         }
         boolean objectWindow=(ctrl&0x9000)==0x9000;
-        windowed=(ctrl&0x6000)!=0||objectWindow;
+        windowed=objectWindow||(raster==null&&(ctrl&0x6000)!=0);
+        if(raster!=null)for(int y=0;y<H&&!windowed;y++)
+            windowed=rectangleEnable(ctrl,raster,y*RASTER_FIELDS)!=0;
         if(windowed){
-            defineWindows(ctrl,raster);
+            defineWindows(ctrl,raster,objectWindow);
             if(objectWindow)objects(ctrl,mode,true,raster);
         }
         int fixedBlend=raw16(io,0x50)|(raw16(io,0x52)<<16),fixedY=io[0x54]&31;
