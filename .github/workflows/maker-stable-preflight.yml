@@ -1,0 +1,37 @@
+name: Maker stable candidate preflight (no publication)
+on:
+  push:
+    branches: [maker-stable-preflight]
+permissions:
+  contents: read
+jobs:
+  verify:
+    if: github.repository == 'Leonisaurov/GBA2APK'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 12
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          ref: f11d7cbdd8e3b78d51dc5a963f8e98b1d10e30b3
+          persist-credentials: false
+      - name: Verify exact candidate and run host checks
+        run: |
+          set -euo pipefail
+          test "$(git rev-parse HEAD)" = f11d7cbdd8e3b78d51dc5a963f8e98b1d10e30b3
+          JAVA_BIN="${JAVA_HOME_21_X64:?}/bin/java" bash maker-emulator/scripts/check-host.sh
+          python3 maker-emulator/scripts/verify-classic-production.py
+      - name: Verify the public 0.1.33 update baseline
+        run: |
+          set -euo pipefail
+          bt="${ANDROID_HOME:?}/build-tools/35.0.0"
+          if [[ ! -x "$bt/apksigner" ]]; then
+            sdkmanager 'build-tools;35.0.0'
+          fi
+          apk="$RUNNER_TEMP/maker-baseline.apk"
+          curl --fail --silent --show-error --location --max-time 90 \
+            'https://github.com/Leonisaurov/GBA2APK/releases/download/maker-v0.1.33/GBA2APK-Maker.apk' --output "$apk"
+          printf '%s  %s\n' 31ce2526195ac862573d1400f82e92013288254c1cee905ace194a3f9dfe4db6 "$apk" | sha256sum --check
+          GITHUB_REF_NAME=maker-v0.1.33 \
+            MAKER_CERT=001af7901ae175352ee125888c7d1d2019d3940ef8dc1aa30d89b35d8d209287 \
+            bash maker-emulator/scripts/verify-release.sh "$apk"
+          echo 'Verified baseline only. The candidate is unsigned and still 0.1.33; in-place upgrade and publication are not tested.'
