@@ -147,7 +147,11 @@ final class ClassicLinkPanel {
                 }
                 final ClassicAsyncChannel accepted=channel;
                 ui.post(()->{
-                    if(pending!=a||!usable()||a.closed.get()){accepted.close();return;}
+                    if(pending!=a||!usable()||!allowed()||a.closed.get()){
+                        accepted.close();
+                        if(pending==a)cancel();
+                        return;
+                    }
                     pending=null;
                     clearInvitationCopy();
                     hideDialog();
@@ -188,7 +192,7 @@ final class ClassicLinkPanel {
         CountDownLatch completed=new CountDownLatch(1);
         AtomicBoolean yes=new AtomicBoolean();
         ui.post(()->{
-            if(pending!=a||!usable()){completed.countDown();return;}
+            if(pending!=a||!usable()||!allowed()){completed.countDown();return;}
             final String name;
             try{name=label(selected);}
             catch(SecurityException changed){completed.countDown();return;}
@@ -196,7 +200,8 @@ final class ClassicLinkPanel {
             AlertDialog popup=new AlertDialog.Builder(activity).setTitle("Autorizar Link Bluetooth")
                 .setMessage("¿Conectar con "+name+"?")
                 .setNegativeButton("Rechazar",null)
-                .setPositiveButton("Autorizar",(d,w)->yes.set(true)).create();
+                .setPositiveButton("Autorizar",(d,w)->
+                    yes.set(pending==a && usable() && allowed() && !a.closed.get())).create();
             popup.setOnDismissListener(d->completed.countDown());showDialog(popup);
         });
         try{return completed.await(20,TimeUnit.SECONDS)&&yes.get()&&!a.closed.get();}
@@ -226,6 +231,9 @@ final class ClassicLinkPanel {
         return copiedHost && pending!=null && !ownsCable() && !retired;
     }
     void resume(){
+        // A copied pre-approval attempt may survive a brief background
+        // switch. Restore it only while Android still grants this access.
+        if((pending!=null||ownsCable())&&!allowed()){pause();return;}
         if(deferredClipboardClear)retryClipboardClear(++clipboardRetryEpoch,5);
     }
     private void cancel(){
