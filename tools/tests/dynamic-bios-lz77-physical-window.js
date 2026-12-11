@@ -7,7 +7,14 @@
 const assert=require("node:assert/strict"),fs=require("node:fs"),os=require("node:os"),
     path=require("node:path"),{spawnSync}=require("node:child_process");
 const root=process.env.GBA_LZ_PHYSICAL_ROOT||path.resolve(__dirname,"../..");
-const expectReference=process.argv.includes("--expect-reference");
+const flags=process.argv.slice(2),mode=flags.find(a=>a.startsWith("--")),
+    tools=flags.filter(a=>!a.startsWith("--"));
+assert.ok(tools.length<=1&&flags.length===tools.length+Number(!!mode)&&
+    (!mode||mode==="--legacy-baseline"||mode==="--expect-reference"),
+    "usage: node dynamic-bios-lz77-physical-window.js [trusted-mGBA-oracle] [--legacy-baseline]");
+const expectReference=mode!=="--legacy-baseline";
+const oracle=tools[0]&&path.resolve(tools[0]);
+assert.ok(!oracle||expectReference,"legacy comparison does not use the current mGBA oracle");
 const java=process.env.JAVA_HOME?path.join(process.env.JAVA_HOME,"bin","java"):"java";
 const javaSources=d=>fs.readdirSync(d).filter(n=>n.endsWith(".java")).sort().map(n=>path.join(d,n));
 function run(exe,args) {
@@ -36,6 +43,7 @@ function probe(thumb,detached,work) {
     fs.writeFileSync(cart,fixture(thumb));
     run(process.execPath,["tools/recompiler.js",cart,"96","--profile","tools/profile-empty.json",
         "--java-dir",out,...(detached?["--no-cartridge"]:[])]);
+    const expected=detached&&oracle?run(oracle,[cart,thumb?"thumb":"arm"]).trim():null;
     if(detached)fs.unlinkSync(cart);
     fs.writeFileSync(probeFile,`
 package com.gba2apk.game;
@@ -87,6 +95,20 @@ final class LzPhysicalProbe {
             "virtual consumed input/output pointer");
         check(g.R[7]==(reject?0:0x1b),"guest continuation");
     }
+    static void physicalModes(byte[] rom){
+        final int[] sources={0x020003c0,0x03001960};
+        for(int bank=0;bank<sources.length;bank++)for(int mode=0;mode<6;mode++)for(int size=1;size<=3;size++){
+            int src=sources[bank],dst=END-2;
+            Game g=seed(rom,src,dst,size);
+            g.wh(0x04000000,mode);g.wh(dst,0xb386);g.wh(dst-2,0x7956);g.wh(0x06010000,0x9d80);
+            check(invoke(g)==null,"RAM literal packet within a physical VRAM mode");
+            check(g.rh(dst)==(size==1?0xb386:0x7bad)&&g.rh(dst-2)==0x7956&&g.rh(0x06010000)==0x9d80,
+                "mode-dependent output and adjacent halfwords");
+            check(g.R[0]==src+5+size&&g.R[1]==dst+size,"mode-dependent consumed offsets");
+            System.out.printf("%d %d %d %04x %04x %04x %08x %08x%n",
+                bank,mode,size,g.rh(dst),g.rh(dst-2),g.rh(0x06010000),g.R[0],g.R[1]);
+        }
+    }
     static void overlap(byte[] rom){
         // This starts in physical OBJ VRAM via canonical src and writes via
         // its mode-0 alias. Live bus loads would read 0x7b, not 0x62, as
@@ -115,6 +137,7 @@ final class LzPhysicalProbe {
         for(int src:new int[]{0x020003c0,0x03001960})for(int size=1;size<=4;size++)
             boundary(rom,src,size,${expectReference});
         overlap(rom);
+        if(Program.NO_CARTRIDGE&&${expectReference})physicalModes(rom);
         System.out.println("8 physical-window outcomes and one separate VRAM-alias overlap control");
     }
 }
@@ -122,11 +145,14 @@ final class LzPhysicalProbe {
     run(java,["-Xmx260m","-XX:ActiveProcessorCount=1","-m","jdk.compiler/com.sun.tools.javac.Main",
         "-source","8","-target","8","-d",classes,...javaSources(out),
         ...javaSources(path.join(root,"java/src/com/gba2apk/game")),probeFile]);
-    assert.equal(run(java,["-Xmx128m","-cp",classes,"com.gba2apk.game.LzPhysicalProbe",cart]).trim(),
-        "8 physical-window outcomes and one separate VRAM-alias overlap control");
+    const lines=run(java,["-Xmx128m","-cp",classes,"com.gba2apk.game.LzPhysicalProbe",cart]).trim().split("\n");
+    assert.equal(lines.pop(),"8 physical-window outcomes and one separate VRAM-alias overlap control");
+    assert.equal(lines.length,detached&&expectReference?36:0);
+    if(expected!==null)assert.equal(lines.join("\n"),expected);
 }
 const temp=fs.mkdtempSync(path.join(os.tmpdir(),"gba-lz-physical-"));
 try {
     for(const thumb of [false,true])for(const detached of [true,false])probe(thumb,detached,temp);
     console.log("SWI12 ARM/Thumb: 32 physical-window outcomes and 4 separate alias-overlap controls ("+(expectReference?"reference":"baseline")+")");
+    if(expectReference)console.log("72 detached safe physical-mode cases"+(oracle?", all exact against mGBA":""));
 }finally{fs.rmSync(temp,{recursive:true,force:true});}

@@ -223,6 +223,7 @@
         "detached-bios-affine-source",
         "detached-video-dma-immediate",
         "detached-dma-vram-mode-alias",
+        "detached-dma-repeat-rearm",
         "detached-video-dma-blanking",
         "bios-graphics",
         "bios-visual-branches",
@@ -234,6 +235,7 @@
         "obj-palette-variants",
         "palette-large-frame",
         "dynamic-bios-resources",
+        "dynamic-bios-lz77-physical-window",
         "forced-resource-variants",
         "fastset-rgb-palette",
         "string-consumer-literals",
@@ -565,6 +567,9 @@
     },
     "generated-arm-edge-harness": {
       "node": "tools/tests/generated-arm-edge-frames.js"
+    },
+    "detached-dma-repeat-rearm": {
+      "node": "tools/tests/detached-dma-repeat-rearm.js"
     },
     "detached-dma-vram-mode-alias": {
       "node": "tools/tests/detached-dma-vram-mode-alias.js"
@@ -1182,6 +1187,9 @@
     },
     "resource-contract": {
       "bash": "factory/check-compiler-contract.sh"
+    },
+    "dynamic-bios-lz77-physical-window": {
+      "node": "tools/tests/dynamic-bios-lz77-physical-window.js"
     },
     "dynamic-bios-resources": {
       "bash": "java/check-dynamic-bios-resources.sh"
