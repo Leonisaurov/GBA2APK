@@ -1438,6 +1438,7 @@ public final class Game {
                 return iwram[a&0x7fff]&255;
             case 4:
                 off=a&0xffffff;
+                if(off==0)return io[0]&0xf7; // The GBA guest cannot set CGB mode.
                 if(off==4)return stat()&255;if(off==6)return row();if(off==7)return 0;
                 if(off>=0x90&&off<0xa0)return waveByte(off-0x90);
                 if(off>=0x100&&off<=0x10d&&(off&2)==0){
@@ -2131,6 +2132,7 @@ public final class Game {
         }
     }
     private void setIo(int off,int val) {
+        if(off==0)val&=0xfff7; // Preserve the other DISPCNT fields for every write width.
         if(off>=8&&off<=0x52)val&=displayControlMask(off);
         if((off>=SIO_DATA0&&off<=SIO_SEND||off==SIO_RCNT)&&writeMultiplayerHalf(off,val))return;
         if(off==0x130||off==6)return;

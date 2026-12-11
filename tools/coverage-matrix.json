@@ -275,6 +275,7 @@
         "detached-timer-control-lanes",
         "detached-vcount-irq-crossings",
         "detached-vcount-write-edge",
+        "detached-dispcnt-mode-bit",
         "detached-audio-fifo-dma-modes",
         "detached-dma-count-readback",
         "detached-waitcnt-reserved-lanes",
@@ -431,6 +432,9 @@
     },
     "detached-vcount-write-edge": {
       "node": "tools/tests/detached-vcount-write-edge.js"
+    },
+    "detached-dispcnt-mode-bit": {
+      "node": "tools/tests/detached-dispcnt-mode-bit.js"
     },
     "rooted-scalar-rom-loads": {
       "node": "tools/tests/rooted-scalar-rom-loads.js"
