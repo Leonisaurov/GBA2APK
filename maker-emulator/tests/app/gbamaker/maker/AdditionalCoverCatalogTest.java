@@ -33,11 +33,22 @@ public final class AdditionalCoverCatalogTest {
         check(find(index,"Synthetic World (USA, Europe) (En,Fr,De,Es,It,Nl)",null,3,"").size()==2,
             "a full upstream edition label still matches its region");
         List<RetailCoverCatalog.Entry> track=find(index,"Synthetic Track (Europe) (Rev 1)",null,3,"");
+        List<RetailCoverCatalog.Entry> revisions=find(index,"Synthetic Track (Europe)",null,3,"");
+        check(revisions.size()==2&&!revisions.get(0).title.endsWith("(Rev 1)")&&revisions.get(1).title.endsWith("(Rev 1)"),
+            "unqualified searches show base and distinct revision, base first");
+        check(revisions.get(0).editionLabel.equals("Base")&&revisions.get(1).editionLabel.equals("Rev. 1"),
+            "compact revision labels remain distinguishable when the title wraps");
+        List<String> duplicated=new ArrayList<>(index);
+        duplicated.add("Named_Boxarts/Synthetic Track (Europe) (Es,Pt,Fr,De,Nl,It) (Rev 1).png");
+        check(find(duplicated,"Synthetic Track",null,3,"").size()==2,"same revision/path still deduplicates");
+        check(find(duplicated,"Synthetic Track",null,1,"").isEmpty(),"another revision cannot escape the Spain filter");
         check(track.size()==1&&track.get(0).title.endsWith("(Rev 1)"),"language suffix doesn't alter revision enforcement");
         check(find(index,"Synthetic Track (Europe) (Rev 2)",null,3,"").isEmpty(),"unknown revision not substituted");
         List<RetailCoverCatalog.Entry> art=find(index,"Synthetic Art",null,3,"");
         check(art.size()==3&&art.get(0).title.endsWith("(USA, Europe)")
             &&art.stream().anyMatch(e->e.title.endsWith("(Alt 2)")), "standard plus distinct alternate artworks survive region and dedupe");
+        check(art.stream().anyMatch(e->e.editionLabel.equals("Base · Alternativa 2")),
+            "numbered alternate is explicit without title suffix");
         check(find(index,"Synthetic Art (Alternate)",null,3,"").size()==1,
             "explicit alternate matches only same variant, not alternate 2 or standard");
         check(find(index,"Synthetic Art",null,1,"").size()==1,"alternate artwork cannot cross a regional filter");

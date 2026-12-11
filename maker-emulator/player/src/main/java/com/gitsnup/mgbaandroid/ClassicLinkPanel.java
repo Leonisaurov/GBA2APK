@@ -5,6 +5,7 @@ import android.app.*;
 import android.bluetooth.*;
 import android.content.pm.PackageManager;
 import android.os.Build;
+import android.os.SystemClock;
 import android.view.WindowManager;
 import android.widget.*;
 import java.io.*;
@@ -58,7 +59,7 @@ final class ClassicLinkPanel {
                 }).create());
             return;
         }
-        if(pending!=null){cancel();return;}
+        if(pending!=null){if(keepFresh(pending))cancel();return;}
         if(!allowed()){
             showDialog(new AlertDialog.Builder(activity).setTitle("Link Bluetooth experimental")
                 .setMessage("Solo se conectará con un dispositivo que ya emparejaste. Activa Bluetooth en Android. Para conectar, primero concede el permiso de dispositivos cercanos.")
@@ -128,7 +129,7 @@ final class ClassicLinkPanel {
         if(bt==null)return;
         final Attempt a=new Attempt();
         pending=a;
-        ui.timeout(()->{if(pending==a){cancel();if(usable())message("La invitación caducó.");}},90000);
+        ui.timeout(()->keepFresh(a),ClassicInvitationDeadline.TTL_MS);
         ClassicAsyncChannel.thread("ClassicPlayerPair",()->{
             ClassicAsyncChannel channel=null;
             try {
@@ -137,7 +138,7 @@ final class ClassicLinkPanel {
                     try(ClassicPeerTls.Host key=new ClassicPeerTls.Host();BluetoothServerSocket listener=a.add(
                         bt.listenUsingRfcommWithServiceRecord("GBA2APK Bluetooth Link",SERVICE))){
                         invite(a,key.invite());
-                        BluetoothSocket transport=a.add(listener.accept(85000));
+                        BluetoothSocket transport=a.add(listener.accept(ClassicInvitationDeadline.TTL_MS));
                         verify(transport,selected);
                         channel=key.accept(transport.getInputStream(),transport.getOutputStream(),transport,
                             ()->approve(a,selected));
@@ -149,7 +150,7 @@ final class ClassicLinkPanel {
                     channel=ClassicPeerTls.guest(code,transport.getInputStream(),transport.getOutputStream(),transport);
                 }
                 final ClassicAsyncChannel accepted=channel;
-                ui.post(()->ClassicPermissionFence.handoff(usable(),allowed(),pending==a,a.closed.get(),()->{
+                ui.post(()->ClassicPermissionFence.handoff(usable(),allowed(),keepFresh(a),a.closed.get(),()->{
                     pending=null;
                     clearInvitationCopy();
                     hideDialog();
@@ -162,7 +163,7 @@ final class ClassicLinkPanel {
                 }));
             }catch(Exception rejected){
                 if(channel!=null)channel.close();
-                ui.post(()->{if(pending==a){cancel();if(usable())message("No se autorizó o no se pudo conectar por Bluetooth.");}});
+                ui.post(()->{if(keepFresh(a)){cancel();if(usable())message("No se autorizó o no se pudo conectar por Bluetooth.");}});
             }
         }).start();
     }
@@ -172,7 +173,7 @@ final class ClassicLinkPanel {
     }
     private void invite(Attempt a,String code){
         ui.post(()->{
-            if(pending!=a||!usable())return;
+            if(!keepFresh(a)||!usable())return;
             TextView text=new TextView(activity);
             text.setText(code);
             text.setPadding(22,22,22,22);
@@ -183,14 +184,14 @@ final class ClassicLinkPanel {
             popup.setOnDismissListener(d->text.setText(""));
             secureDialog(popup);
             popup.getButton(AlertDialog.BUTTON_POSITIVE).setOnClickListener(v->{
-                if(pending!=a||!usable()||!clipboard.copy(code))return;
+                if(!keepFresh(a)||!usable()||!clipboard.copy(code))return;
                 ++clipboardRetryEpoch;deferredClipboardClear=false;copiedHost=true;
                 Toast.makeText(activity,"Código copiado. Regresa al juego antes de que tu amigo se conecte.",Toast.LENGTH_LONG).show();
             });
         });
     }
     private boolean canApprove(Attempt a){
-        return ClassicPermissionFence.canApprove(usable(),allowed(),pending==a,a.closed.get());
+        return ClassicPermissionFence.canApprove(usable(),allowed(),keepFresh(a),a.closed.get());
     }
     private boolean approve(Attempt a,BluetoothDevice selected){
         CountDownLatch completed=new CountDownLatch(1);
@@ -208,7 +209,7 @@ final class ClassicLinkPanel {
                     yes.set(canApprove(a))).create();
             popup.setOnDismissListener(d->completed.countDown());showDialog(popup);
         });
-        try{return completed.await(20,TimeUnit.SECONDS)&&yes.get()&&!a.closed.get();}
+        try{return completed.await(20,TimeUnit.SECONDS)&&yes.get()&&!a.closed.get()&&a.fresh();}
         catch(InterruptedException e){Thread.currentThread().interrupt();return false;}
     }
     private void message(String detail){
@@ -237,8 +238,16 @@ final class ClassicLinkPanel {
     void resume(){
         // A copied pre-approval attempt may survive a brief background
         // switch. Restore it only while Android still grants this access.
+        if(pending!=null&&!keepFresh(pending))return;
         if(ClassicPermissionFence.mustCancelOnResume(pending!=null||ownsCable(),allowed())){pause();return;}
         if(deferredClipboardClear)retryClipboardClear(++clipboardRetryEpoch,5);
+    }
+    private boolean keepFresh(Attempt a){
+        if(pending!=a)return false;
+        if(a.fresh())return true;
+        cancel();
+        if(usable())message("La invitación caducó. Crea una nueva.");
+        return false;
     }
     private void cancel(){
         Attempt a=pending;pending=null;hideDialog();
@@ -254,6 +263,8 @@ final class ClassicLinkPanel {
         ui.clear();
     }
     private static final class Attempt {
+        private final ClassicInvitationDeadline deadline=new ClassicInvitationDeadline(SystemClock.elapsedRealtime());
+        boolean fresh(){return deadline.fresh(SystemClock.elapsedRealtime());}
         final AtomicBoolean closed=new AtomicBoolean();
         private final List<Closeable> handles=new ArrayList<>();
         synchronized <T extends Closeable> T add(T socket)throws IOException{

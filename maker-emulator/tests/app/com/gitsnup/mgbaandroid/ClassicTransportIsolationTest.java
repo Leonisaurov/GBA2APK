@@ -29,8 +29,28 @@ final class ClassicTransportIsolationTest {
         ClassicPermissionFence.handoff(true,true,true,false,()->paths[0]++,()->paths[1]++);
         check(paths[0]==1 && paths[1]==1); // intact stock grant still admits
     }
+    private static void rejectLateInvitation(){
+        long start=30_000;
+        long end=start+ClassicInvitationDeadline.TTL_MS;
+        ClassicInvitationDeadline lease=new ClassicInvitationDeadline(start);
+        check(lease.fresh(start)&&lease.fresh(end-1));
+        check(!lease.fresh(end)&&!lease.fresh(end+20_000)&&!lease.fresh(start-1));
+        check(ClassicPermissionFence.canApprove(true,true,lease.fresh(end-1),false));
+        check(!ClassicPermissionFence.canApprove(true,true,lease.fresh(end),false));
+        int[] paths={0,0};
+        // The owner returned after the user switched away. Even with a
+        // valid permission and completed TLS, the delayed timer is no excuse.
+        ClassicPermissionFence.handoff(true,true,lease.fresh(end+20_000),false,
+            ()->paths[0]++,()->paths[1]++);
+        check(paths[0]==0&&paths[1]==1);
+        ClassicInvitationDeadline fresh=new ClassicInvitationDeadline(end+20_000);
+        ClassicPermissionFence.handoff(true,true,fresh.fresh(end+20_001),false,
+            ()->paths[0]++,()->paths[1]++);
+        check(paths[0]==1&&paths[1]==1);
+    }
     public static void main(String[] args){
         rejectRevokedBluetooth();
+        rejectLateInvitation();
         DirectCableAttempt a=new DirectCableAttempt();
         long bluetooth=a.reserve(BLUETOOTH);
         check(a.starting()&&a.current(bluetooth)&&!a.revoke(WIFI)&&a.current(bluetooth));
@@ -63,6 +83,6 @@ final class ClassicTransportIsolationTest {
         check(!lease.clearOwned(c)&&c.clears==0); // transient write denial
         c.fail=false;
         check(lease.clearOwned(c)&&c.clears==1); // exact lease after retry
-        System.out.println("PASS scoped transport revocation in pending/live epochs and Bluetooth permission fences plus clipboard retry");
+        System.out.println("PASS scoped transport revocation in pending/live epochs and Bluetooth permission fences plus elapsed invitation expiry and clipboard retry");
     }
 }
