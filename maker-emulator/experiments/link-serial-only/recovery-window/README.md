@@ -72,3 +72,13 @@ Authenticity of the new transport is real here; the past/next logical
 owner fence, current session identity, and approval decision source are
 fixtures (there is no Android UI in this test). It adds no wire format,
 recovery attempts, Android or radio validation to the released Player.
+
+The same carrier holdout also pauses the old host's real TLS approval
+callback, explicitly closes that attempt through `Host.close()`, and
+confirms its guest cannot finish authorizing. A newly issued and
+independently approved invitation succeeds before the old callback is
+released. The old callback then returns true, but cannot hand off its
+socket or reauthorize the canceled window; the replacement can still
+exchange bytes both ways. This models local owner cancellation during
+reauthorization, not a silent radio failure, literal Android dialog,
+or resumed GBA gameplay.
