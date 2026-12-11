@@ -5,7 +5,35 @@ import static app.gbamaker.maker.CoverProvider.*;
 
 public final class CoverComparisonTest {
     private static void check(boolean value,String note){if(!value)throw new AssertionError(note);}
+    private static void sourceFeedback(){
+        CoverComparison<String> comparison=new CoverComparison<>();
+        check(comparison.status(0,0,0,0).isEmpty(),"before any consultation");
+        check(comparison.status(0,0,0,1).equals("Buscando portadas…"),"still searching");
+        comparison.record(LIBRETRO,"Europe",Collections.emptyList(),null);
+        check(comparison.status(0,0,0,0).equals("Sin portadas en línea"),"healthy source returned zero");
+        comparison.failure(LIBRETRO,"Europe","No se pudo consultar");
+        check(comparison.status(0,0,0,0).equals("No se pudo consultar ninguna fuente"),"sole source did not answer");
+        check(!comparison.groups().get(0).note.contains("anteriores"),"never claims an empty old search was retained");
+        comparison.record(WIKIMEDIA,"One",Collections.emptyList(),null);
+        check(comparison.status(0,0,0,0).equals("Sin coincidencias · 1 fuente no disponible"),
+            "one empty response is not proof of universal absence");
+        CoverComparison.Batch<String> result=comparison.record(WIKIMEDIA,"One",Collections.singletonList("Artwork"),null);
+        check(comparison.status(0,1,0,0).equals("Cargando miniaturas…"),"other source can still load");
+        check(comparison.status(0,0,1,0).equals("No se pudieron cargar las miniaturas · 1 fuente no disponible"),
+            "thumbnail error is distinct from catalog error");
+        result.keepPreview(0,new byte[]{1,2,3});
+        check(comparison.status(1,0,0,0).equals("1 portada · 1 fuente no disponible")
+            &&comparison.groups().contains(result)&&result.previews[0]!=null,"partial failure keeps other source selectable");
+        comparison.failure(WIKIMEDIA,"One","No se pudo consultar");
+        check(comparison.status(1,0,0,0).equals("1 portada · 2 fuentes no disponibles")
+            &&result.previews[0]!=null,"both fail but a prior exact-query preview is still usable");
+        comparison.beginSearch(Collections.singletonMap(WIKIMEDIA,"Other"));
+        check(comparison.status(0,0,0,1).equals("Buscando portadas…"),"old failures leave the current search");
+        comparison.record(WIKIMEDIA,"Other",Collections.singletonList("Other art"),null);
+        check(comparison.status(1,0,0,0).equals("1 portada"),"healthy result resets status");
+    }
     public static void main(String[] args){
+        sourceFeedback();
         CoverComparison<String> gallery=new CoverComparison<>();
         check(!gallery.hasConsulted()&&gallery.groups().isEmpty(),"unconsented source not shown or fetched");
         List<String> offered=new ArrayList<>(Arrays.asList("Esmeralda Spain front","Esmeralda Spain title","Esmeralda Spain snap"));

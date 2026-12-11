@@ -46,8 +46,23 @@ final class CoverComparison<T> {
         Batch<T> existing=bySource.get(source);
         if(existing==null||!existing.query.equals(query))
             existing=record(source,query,Collections.emptyList(),note);
-        else existing.note=note+" Se conservan los resultados anteriores.";
+        else existing.note=existing.items.isEmpty()?note:note+" Se conservan los resultados anteriores.";
         existing.state=State.FAILED;
+    }
+    String status(int ready,int waiting,int unavailable,int pending){
+        int failed=0;
+        for(Batch<T> batch:bySource.values())if(batch.state==State.FAILED)failed++;
+        String blocked=failed==1?"1 fuente no disponible":failed+" fuentes no disponibles";
+        if(ready>0){
+            String found=ready==1?"1 portada":"Portadas: "+ready;
+            return failed==0?found:found+" · "+blocked;
+        }
+        if(pending>0)return "Buscando portadas…";
+        if(waiting>0)return "Cargando miniaturas…";
+        if(unavailable>0)return "No se pudieron cargar las miniaturas"+(failed==0?"":" · "+blocked);
+        if(failed>0)return failed==bySource.size()?"No se pudo consultar ninguna fuente":
+            "Sin coincidencias · "+blocked;
+        return !bySource.isEmpty()?"Sin portadas en línea":"";
     }
     boolean hasConsulted(){return !bySource.isEmpty();}
     List<Batch<T>> groups(){return new ArrayList<>(bySource.values());}
