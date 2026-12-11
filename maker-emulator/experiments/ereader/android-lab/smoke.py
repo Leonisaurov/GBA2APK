@@ -33,7 +33,7 @@ def validate_trace(logs):
     expected = [
         f"CREATE 1 {FIRST-1} IDLE", "FIXTURE_READY",
         f"LAUNCHED 1 {FIRST}", f"RESULT 1 {FIRST} 0 true false", "CANCEL_IDLE 1 IDLE",
-        f"LAUNCHED 1 {FIRST+1}", f"DESTROY 1 {FIRST+1}",
+        f"LAUNCHED 1 {FIRST+1}", f"CAPTURED_BEFORE_RECREATE 1 {FIRST+1}", f"DESTROY 1 {FIRST+1}",
         f"CREATE 2 {FIRST+1} IDLE", f"RESULT 2 {FIRST+1} -1 false true",
         f"LAUNCHED 2 {FIRST+2}", f"RESULT 2 {FIRST+2} -1 true true",
         f"QUEUED 2 {FIRST+2} 1872 {DIGEST}", f"DRAIN_DONE 2 {FIRST+2} QUEUED",
@@ -45,9 +45,9 @@ def validate_trace(logs):
         raise AssertionError("Stale or duplicate result reached the queue")
     # Consecutive app and worker log entries may interleave, but the worker
     # completion and visible marker are fenced by the exact request code.
-    begin, cancelled, old_launch, retired, new, stale, fresh = [
-        logs.index(expected[i]) for i in (0,4,5,6,7,8,9)]
-    if not begin < cancelled < old_launch < retired < new < stale < fresh:
+    begin, cancelled, old_launch, held, retired, new, stale, fresh = [
+        logs.index(expected[i]) for i in (0,4,5,6,7,8,9,10)]
+    if not begin < cancelled < old_launch < held < retired < new < stale < fresh:
         raise AssertionError("Unexpected picker/lifecycle order")
 
 
@@ -102,10 +102,8 @@ def run(serial, apk):
     assert adb("shell","getprop","ro.kernel.qemu") == "1", "not an emulator"
     assert adb("shell","getprop","ro.build.version.sdk") == "35", "expected AOSP API 35"
     adb("install", apk, seconds=50)
-    previous=adb("shell","settings","get","global","always_finish_activities")
     try:
         adb("logcat","-c")
-        adb("shell","settings","put","global","always_finish_activities","0")
         adb("shell","am","start","-W","-n",ACTIVITY)
         mark(f"CREATE 1 {FIRST-1} IDLE")
         tap("Create synthetic dots")
@@ -114,14 +112,10 @@ def run(serial, apk):
         documents()
         adb("shell","input","keyevent","4")
         mark("CANCEL_IDLE 1 IDLE")
-        adb("shell","settings","put","global","always_finish_activities","1")
-        tap("Open dot picker")
+        tap("Open then recreate host")
         documents()
-        mark(f"DESTROY 1 {FIRST+1}")
-        # The stopped original is already destroyed. Prevent the newly
-        # created host from being destroyed during the fresh control attempt.
-        adb("shell","settings","put","global","always_finish_activities","0")
         pick_fixture()
+        mark(f"CAPTURED_BEFORE_RECREATE 1 {FIRST+1}")
         mark(f"RESULT 2 {FIRST+1} -1 false true")
         tap("Open dot picker")
         documents()
@@ -130,10 +124,6 @@ def run(serial, apk):
         validate_trace(logs())
         print("EREADER_REAL_DOCUMENTSUI_CANCEL_RECREATE_FRESH_OK")
     finally:
-        if previous in ("0","1"):
-            adb("shell","settings","put","global","always_finish_activities",previous)
-        else:
-            adb("shell","settings","delete","global","always_finish_activities")
         # The workflow discards the entire AVD after diagnostics.
         adb("shell","rm","-f","/data/local/tmp/ereader-saf-qa.xml")
 
@@ -151,7 +141,7 @@ def self_test():
     clean = "\n".join((
         f"CREATE 1 {FIRST-1} IDLE", "FIXTURE_READY", f"LAUNCHED 1 {FIRST}",
         f"RESULT 1 {FIRST} 0 true false", "CANCEL_IDLE 1 IDLE", f"LAUNCHED 1 {FIRST+1}",
-        f"DESTROY 1 {FIRST+1}", f"CREATE 2 {FIRST+1} IDLE", f"RESULT 2 {FIRST+1} -1 false true",
+        f"CAPTURED_BEFORE_RECREATE 1 {FIRST+1}", f"DESTROY 1 {FIRST+1}", f"CREATE 2 {FIRST+1} IDLE", f"RESULT 2 {FIRST+1} -1 false true",
         f"LAUNCHED 2 {FIRST+2}", f"RESULT 2 {FIRST+2} -1 true true",
         f"QUEUED 2 {FIRST+2} 1872 {DIGEST}", f"DRAIN_DONE 2 {FIRST+2} QUEUED",
     ))

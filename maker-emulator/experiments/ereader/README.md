@@ -110,10 +110,11 @@ not a production Activity lifecycle claim.
 
 The isolated `android-lab` Activity uses the exact `ExperimentalEReaderSaf`
 callback with a separate owner thread and I/O thread. It creates one synthetic
-Downloads entry, checks a real Back cancellation, uses Android's
-`always_finish_activities` to destroy the original while DocumentsUI is open,
-then confirms the obsolete result reaches the recreated Activity but not the
-queue. A fresh selection must reach the new owner exactly once with the
+Downloads entry, checks a real Back cancellation, deliberately
+holds an actual successful picker callback in memory, invokes Activity.recreate(),
+then checks forwarding the old callback to the replacement's adapter does not
+reach its queue. The test does not claim Android routes that callback to a new
+Activity on its own. A fresh selection must reach the new owner exactly once with the
 expected length and SHA-256. This is a host queue, not a JNI scanner test.
 It proves no real card, production Activity, permissions, camera or microphone.
 
