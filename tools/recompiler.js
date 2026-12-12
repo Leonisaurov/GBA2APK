@@ -1893,8 +1893,10 @@ function buildBlockTop(addr, thumb, queue, auditRoot, rootedSwitchRoot=false,poi
         }else c=lowerThumbDivisorField(off,half)||c;
       }
       if(half===0xdf0b&&cpuSetSites.has(a)){
-        const guard=cpuSetSites.get(a).map(i=>`NativeCpuSetBank.copy${i}(g)`).join("||");
+        const plans=cpuSetSites.get(a);
+        const guard=plans.map(i=>`NativeCpuSetBank.copy${i}(g)`).join("||");
         c=`if(!(${guard})){ ${c} }`;
+        for(const i of plans)for(const target of cpuSetPlans[i].externalTargets)seedTarget(target);
       }
       if(half===0xdf0b&&windowBorder?.sites.has(a)){
         const guard=windowBorder.sites.get(a).map(i=>`NativeWindowBorderTiles.copy${i}(g)`).join("||");

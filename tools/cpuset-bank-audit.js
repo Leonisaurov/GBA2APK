@@ -146,7 +146,7 @@ function classify(rom,bank,details=false){
             literal.add(p+i);
         }
     }
-    function thumbLocalLiteralTarget(p,rm,prev,keepThumb=false){
+    function thumbLiteralTarget(p,rm,prev,keepThumb=false){
         if(rm>=13||prev!==p-2||((start^bank.dest)&3)!==0)return null;
         let producer=prev,source=rm;
         const copy=h(prev),lowCopy=rm<8&&(copy&0xffc7)===rm;
@@ -163,8 +163,20 @@ function classify(rom,bank,details=false){
         if(at<start||at+4>end)return null;
         const value=w(at),thumb=keepThumb||!!(value&1),width=thumb?2:4,address=(value&~1)>>>0,
             target=start+address-bank.dest;
-        if((address&(width-1))!==0||target<start||target+width>end||
-            target<at+4&&target+width>at||
+        if((address&(width-1))!==0)return null;
+        if(target<start||target+width>end){
+            // Only a direct, adjacent low-register LDR/BX may tail into
+            // ROM. MOV PC stays Thumb and is deliberately not widened.
+            const off=address-ROM;
+            if(keepThumb||producer!==prev||rm>=8||
+                off<0xc0||off+width>rom.length||off<end&&off+width>start||
+                at<p+2&&at+4>producer)return null;
+            const word=thumb?h(off):w(off);
+            if(thumb?(word===0xffff||translateThumb(word,address,off+4<=rom.length?h(off+2):null)===null):
+                (word>>>28===15||translateARM(word,address)===null))return null;
+            return {value,thumb,producer,external:true};
+        }
+        if(target<at+4&&target+width>at||
             (producer!==prev&&(at<p+2&&at+4>producer||target<p+2&&target+width>producer)))return null;
         return {value,target,thumb,producer};
     }
@@ -356,7 +368,7 @@ function classify(rom,bank,details=false){
             }else if((instr&0xf000)===0xd000&&((instr>>8)&15)<14){
                 edge(p+4+2*signed(instr&255,8),true);
             }else if((instr&0xff87)===0x4700){
-                const rm=(instr>>>3)&15,localLiteral=thumbLocalLiteralTarget(p,rm,prev),
+                const rm=(instr>>>3)&15,localLiteral=thumbLiteralTarget(p,rm,prev),
                     highAdr=thumbHighAdrTarget(p,rm,prev);
                 if(rm===15){
                     edge((p+4)&~3,false);stateChanges.add(bank.dest+p-start);
@@ -396,7 +408,9 @@ function classify(rom,bank,details=false){
                     // A variable RAM literal is not a runtime guarantee:
                     // keep the guest load and guard the live BX register.
                     if(localLiteral.producer!==prev)links.set(prev*2+1,localLiteral.producer);
-                    links.set(key,prev);edge(localLiteral.target,localLiteral.thumb);
+                    links.set(key,prev);
+                    if(localLiteral.external)externalTargets.add(localLiteral.value);
+                    else edge(localLiteral.target,localLiteral.thumb);
                     if(!localLiteral.thumb)stateChanges.add(bank.dest+p-start);
                     guardedCalls.push({offset:p-start,reg:rm,target:localLiteral.value});
                 }else if(rm===3&&bank.partialVblank?.ownerCall&&
@@ -485,7 +499,7 @@ function classify(rom,bank,details=false){
                 }else findings.add("control Thumb indirecto");
                 next=false;
             }else if((instr&0xff87)===0x4687&&instr!==0x46ff){
-                const rm=(instr>>>3)&15,local=thumbLocalLiteralTarget(p,rm,prev,true);
+                const rm=(instr>>>3)&15,local=thumbLiteralTarget(p,rm,prev,true);
                 if(local){
                     // Unlike BX, MOV PC ignores bit 0 and never switches ISA.
                     // Keep the live RAM load and permit only the same address.
@@ -890,7 +904,8 @@ module.exports.installable=function(rom){
             if(spans.length&&spans[spans.length-1]===ins.offset)spans[spans.length-1]+=ins.width;
             else spans.push(ins.offset,ins.offset+ins.width);
         }
-        plans.push({...b,instructions:d.instructions,literals:d.literals,values,spans,guardedCalls:d.guardedCalls});
+        plans.push({...b,instructions:d.instructions,literals:d.literals,values,spans,
+            externalTargets:d.externalTargets,guardedCalls:d.guardedCalls});
         if(plans.length>8)return [];
     }
     return plans;
