@@ -640,6 +640,33 @@ function classify(rom,bank,details=false){
                     delta=((byte>>>rotate)|(byte<<((32-rotate)&31)))>>>0;
                 const target=p+8+((instr>>>21&15)===4?delta:-delta);
                 edge(target,false);next=cond!==14;
+            }else if((instr&0x0e10f000)===0x0200f000&&
+                ((instr>>>21&15)===2||(instr>>>21&15)===4)){
+                // An unconditional ADR followed by a second immediate
+                // ADD/SUB can form a PC-relative ARM jump in two pieces.
+                // Keep both actual instructions and the consumer predicate.
+                const rn=instr>>>16&15,prior=prev===p-4?w(prev):0,
+                    op=(prior>>>21)&15,decode=word=>{
+                        const n=(word>>>8&15)*2,b=word&255;
+                        return ((b>>>n)|(b<<((32-n)&31)))>>>0;
+                    };
+                let admitted=false;
+                if(rn<13&&((prior&0xfe1ff000)>>>0)===((0xe20f0000|rn<<12)>>>0)&&
+                    (op===2||op===4)){
+                    const base=(bank.dest+prev-start+8+(op===4?1:-1)*decode(prior))>>>0,
+                        address=(base+((instr>>>21&15)===4?1:-1)*decode(instr))>>>0,
+                        target=start+address-bank.dest;
+                    if(!(base&3)&&base>=bank.dest&&base<bank.dest+bank.bytes&&
+                        !(address&3)&&target>=start&&target+4<=end&&
+                        (target+4<=prev||target>=p+4)){
+                        links.set(key,prev);edge(target,false);
+                        guardedCalls.push({offset:p-start,reg:rn,target:base,
+                            ...(cond===14?{}:{condition:cond})});
+                        admitted=true;
+                    }
+                }
+                if(!admitted)findings.add("control ARM indirecto");
+                next=cond!==14;
             }else if((instr&0x0c000000)===0&&((instr>>>12)&15)===15&&
                      ![8,9,10,11].includes((instr>>>21)&15)){
                 const op=instr&0x0fffffff,ret=op===0x01a0f00e;
