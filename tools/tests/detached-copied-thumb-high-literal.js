@@ -1,5 +1,5 @@
 "use strict";
-// Cold CpuSet installation; a mutable local word feeds a high-register veneer.
+// Cold CpuSet installation; a local word feeds a veneer through either a high or a low register.
 // Optional stock mGBA oracle: copied-thumb-shifted-add-pc-mgba.c
 const assert=require("node:assert/strict"),fs=require("node:fs"),os=require("node:os"),path=require("node:path");
 const {execFileSync}=require("node:child_process"),{classify,installable}=require("../cpuset-bank-audit");
@@ -9,9 +9,9 @@ const java=process.env.JAVA_HOME?path.join(process.env.JAVA_HOME,"bin/java"):"ja
 const run=(bin,args)=>execFileSync(bin,args,{cwd:root,timeout:90000,encoding:"utf8",stdio:["ignore","pipe","pipe"]}).trim();
 const src=d=>fs.readdirSync(d).filter(n=>n.endsWith(".java")).map(n=>path.join(d,n));
 const hex=n=>(n>>>0).toString(16).padStart(8,"0");
-function fixture(id,copy,wrapper,start,dst,kind){
+function fixture(id,copy,wrapper,start,dst,kind,low){
     const rom=Buffer.alloc(0x40100,255),h=(p,x)=>rom.writeUInt16LE(x,p),w=(p,x)=>rom.writeUInt32LE(x>>>0,p);
-    const site=4+id*2,reg=8+id,target=kind==="arm"?24:18+id*2,
+    const site=4+id*2,reg=(low?5:8)+id,target=kind==="arm"?24:18+id*2,
         mark=0x66+id,ret=copy+14,poolOff=48,actual=dst+target+(kind==="thumb"?1:0);
     let pool=copy+24;
     const literal=(p,rd,x)=>{h(p,0x4800|rd<<8|((pool-((p+4)&~3))>>2));w(pool,x);pool+=4;};
@@ -29,7 +29,7 @@ function fixture(id,copy,wrapper,start,dst,kind){
     rom.fill(0xff,start,start+64);
     if(id)h(start,0x46c0);
     h(start+site-4,0x4b00|((poolOff-(site&~3))>>2));
-    h(start+site-2,0x4698|(reg&7)); // MOV R8/R9,R3
+    h(start+site-2,low?0x0018|reg:0x4698|(reg&7)); // LSLS #0 (MOVS) or high MOV
     h(start+site,(kind==="mov"?0x4687:0x4700)|reg<<3);
     h(start+site+2,0x24ee);
     if(kind==="arm"){
@@ -52,9 +52,11 @@ final class CopiedHighLiteralProbe {
         System.out.printf("%08x %08x %08x %08x%n",g.R[0],g.R[3],g.R[4],g.CPSR&0xf000003f);
         int actual=g.R[3],bad=actual+4;
         g.ww(base+pool,bad);g.CPSR=0x3f;g.R[15]=base+site-4;
+        if(reg<8)g.CPSR=0xf000003f;
         if(Program.run(g,(base+site-4)|1)<=0||g.R[3]!=bad||
             Program.run(g,(base+site-2)|1)<=0||g.R[reg]!=bad)
             throw new AssertionError("literal/alias must still load the live pointer");
+        if(reg<8&&g.CPSR!=0x3000003f)throw new AssertionError("MOVS must update NZ and preserve CV/T");
         boolean refused=false;
         try{Program.run(g,(base+site)|1);}catch(IllegalStateException ex){refused=ex.getMessage().contains("destino de llamada RAM no comprobado");}
         if(!refused||g.R[15]!=base+site||(g.CPSR&32)==0)
@@ -64,10 +66,23 @@ final class CopiedHighLiteralProbe {
 `;
 try{
     const check=path.join(tmp,"CopiedHighLiteralProbe.java");fs.writeFileSync(check,probe);
-    for(const loc of [[0,0x220,0x340,0x400,0x03002100],[1,0x280,0x200,0x580,0x03002c00]])
+    const baseline=!!process.env.LOW_LITERAL_BASELINE;
+    for(const low of baseline?[true]:[false,true])for(const loc of [[0,0x220,0x340,0x400,0x03002100],[1,0x280,0x200,0x580,0x03002c00]])
       for(const kind of ["arm","thumb","mov"]){
-        const f=fixture(...loc,kind),bank={source:ROM+f.start,dest:f.dst,bytes:64,entryPoints:[f.dst|1]},
+        const f=fixture(...loc,kind,low),bank={source:ROM+f.start,dest:f.dst,bytes:64,entryPoints:[f.dst|1]},
             p=installable(f.rom);
+        const expected=[f.mark,f.actual,f.dst+1,0x3f].map(hex).join(" ");
+        if(baseline){
+            assert(oracle,"baseline needs stock mGBA");
+            assert.equal(p.length,0);
+            const d=fs.mkdtempSync(path.join(tmp,"baseline-")),cart=path.join(d,"test.gba"),audit=path.join(d,"audit.json");
+            fs.writeFileSync(cart,f.rom);
+            assert.equal(run(oracle,[cart,hex(f.dst+f.target)]),expected);
+            run(process.execPath,["tools/recompiler.js",cart,"180","--java-dir",path.join(d,"java"),"--profile",
+                "tools/profile-empty.json","--no-cartridge","--irq-bootstrap","--audit",audit]);
+            assert.equal(JSON.parse(fs.readFileSync(audit,"utf8")).coverage.codeDomains.installedBanks.banks,0);
+            continue;
+        }
         assert.equal(p.length,1,"only the proved bank is admitted");
         assert.equal(p[0].dest,f.dst);
         assert(p[0].instructions.some(x=>x.offset===f.target&&x.thumb===(kind!=="arm")));
@@ -75,7 +90,7 @@ try{
         assert.deepEqual(p[0].guardedCalls,[{offset:f.site,reg:f.reg,
             ...(kind==="mov"?{targets:[f.actual,f.actual|1]}:{target:f.actual})}]);
         const mutate=(off,h)=>{const image=Buffer.from(f.rom);image.writeUInt16LE(h,f.start+off);return image;};
-        for(const image of [mutate(f.site-4,0x4600),mutate(f.site-2,0x46a0|(f.reg&7)),
+        for(const image of [mutate(f.site-4,0x4600),mutate(f.site-2,low?0x0058|f.reg:0x46a0|(f.reg&7)),
                             mutate(f.site,0x4720)]){
             assert(classify(image,bank,true).findings.length);
             assert.equal(installable(image).length,0);
@@ -97,9 +112,10 @@ try{
         run(java,["-Xmx300m","-XX:ActiveProcessorCount=2","-m","jdk.compiler/com.sun.tools.javac.Main",
             "-source","8","-target","8","-d",classes,...src(gen),...src(path.join(root,"java/src/com/gba2apk/game")),check]);
         const result=run(java,["-Xmx96m","-cp",classes,"com.gba2apk.game.CopiedHighLiteralProbe",hex(f.dst),hex(f.target),String(f.site),String(f.reg),String(f.poolOff)]);
-        const expected=[f.mark,f.actual,f.dst+1,0x3f].map(hex).join(" ");
         assert.equal(result,expected,"detached "+hex(f.dst));
         if(oracle)assert.equal(native,expected,"native "+hex(f.dst));
     }
-    console.log("PASS 6 cold high-register CpuSet veneers in Java; 48 structural and 6 live mutation refusals"+(oracle?"; 6 native mGBA installs matched":""));
+    console.log(baseline?"Baseline rejects 6 low-register literal veneers executed by mGBA":
+        "PASS 12 cold literal veneers, 96 structural and 12 live refusals (high MOV and low MOVS)"+
+        (oracle?"; 12 native mGBA installs matched":""));
 }finally{fs.rmSync(tmp,{recursive:true,force:true});}

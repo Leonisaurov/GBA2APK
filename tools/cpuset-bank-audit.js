@@ -145,10 +145,13 @@ function classify(rom,bank,details=false){
     function thumbLocalLiteralTarget(p,rm,prev,keepThumb=false){
         if(rm>=13||prev!==p-2||((start^bank.dest)&3)!==0)return null;
         let producer=prev,source=rm;
-        if(rm>=8){
-            const copy=h(prev),dst=(copy&7)|(copy>>>4&8);
+        const copy=h(prev),lowCopy=rm<8&&(copy&0xffc7)===rm;
+        if(rm>=8||lowCopy){
+            // Thumb LSLS #0 copies all 32 bits into a low register while
+            // updating the real NZ flags. Leave the instruction in Java.
+            const dst=(copy&7)|(copy>>>4&8);
             source=(copy>>>3)&15;producer-=2;
-            if(producer<start||(copy&0xff00)!==0x4600||dst!==rm||source>=8||
+            if(producer<start||(!lowCopy&&(copy&0xff00)!==0x4600)||dst!==rm||source>=8||
                 origins.get(prev*2+1)?.size!==1||!origins.get(prev*2+1).has(producer))return null;
         }
         if((h(producer)&0xff00)!==(0x4800|(source<<8)))return null;
@@ -158,7 +161,7 @@ function classify(rom,bank,details=false){
             target=start+address-bank.dest;
         if((address&(width-1))!==0||target<start||target+width>end||
             target<at+4&&target+width>at||
-            (rm>=8&&(at<p+2&&at+4>producer||target<p+2&&target+width>producer)))return null;
+            (producer!==prev&&(at<p+2&&at+4>producer||target<p+2&&target+width>producer)))return null;
         return {value,target,thumb,producer};
     }
     function thumbHighAdrTarget(p,rm,prev){
