@@ -1,0 +1,30 @@
+#!/usr/bin/env bash
+set -euo pipefail
+cd "$(dirname "$0")"
+[[ $# == 2 && $1 == emulator-* && -f $2 ]] || exit 64
+: "${ANDROID_SDK35_BUILD_TOOLS:?}"
+a=("${ADB:-adb}" -s "$1")
+[[ $("${a[@]}" shell getprop ro.kernel.qemu | tr -d '\r') == 1 &&
+   $("${a[@]}" shell getprop ro.build.version.sdk | tr -d '\r') == 35 ]] || exit 65
+abi_fixed=app.gbamaker.exactlanstatuslab
+p="$("$ANDROID_SDK35_BUILD_TOOLS/aapt2" dump badging "$2")"
+grep -Fq "package: name='$abi_fixed'" <<<"$p"
+! grep -Eq "^native-code:|^uses-permission: name='android.permission.INTERNET'" <<<"$p"
+if "${a[@]}" shell pm path "$abi_fixed" | grep -q '^package:'; then exit 67; fi
+umask 077
+tmp="$(mktemp -d)"
+installed=0
+cleanup(){
+    if ((installed)); then "${a[@]}" uninstall "$abi_fixed" >/dev/null 2>&1 || true; fi
+    rm -rf -- "$tmp"
+}
+trap cleanup EXIT
+"${a[@]}" install "$2"
+installed=1
+if ! timeout 130 "${a[@]}" shell am instrument -w -r \
+    "$abi_fixed/com.gitsnup.mgbaandroid.ExactStatusHandoffProbe" > "$tmp/receipt" ||
+    ! bash receipt.sh "$tmp/receipt"; then
+    tail -n 25 "$tmp/receipt" >&2
+    timeout 5 "${a[@]}" logcat -d -s MakerExactStatus:V '*:S' -t 80 >&2 || true
+    exit 1
+fi
