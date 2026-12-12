@@ -1,0 +1,22 @@
+name: Maker Link production panel cancel (isolated AOSP 35)
+on:
+  push:
+    branches: [maker-link-preparing-cancel-exact-aosp]
+  workflow_dispatch:
+permissions:
+  contents: read
+concurrency:
+  group: maker-link-preparing-cancel-exact-aosp
+  cancel-in-progress: false
+jobs:
+  cancel:
+    if: github.repository == 'Leonisaurov/GBA2APK' && github.ref == 'refs/heads/maker-link-preparing-cancel-exact-aosp'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          persist-credentials: false
+          fetch-depth: 2
+      - name: Exercise the unmodified candidate Wi-Fi preparation dialog
+        run: bash maker-emulator/experiments/link-serial-only/exact-preparing-cancel/ci-aosp.sh
