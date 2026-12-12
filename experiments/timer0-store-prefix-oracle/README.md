@@ -37,3 +37,17 @@ timer boundary correction as the earlier load-prefix experiment, no new
 store-specific fit. Prefetch is off. This does not cover nonsequential
 execution, multiregister transfers, unaligned accesses, other buses, DMA,
 IRQs, store MMIO effects or hardware. Stock only, no Java timing change.
+
+## Mixed-size ordered slices
+
+Run `ARM_PREFIX=… MGBA_CORE=… ./mixed.sh` to compare 384 more
+observations in two non-uniform instruction orders with a mix of native
+instruction widths (ARM or Thumb) and mixed halfword/word data widths.
+The same-effect address cases check the load receipt, not only timing.
+The verifier consumes the actual ordered disassembly between explicit
+labels and computes a running diagnostic prefix; the counter boundary
+is added separately. An opcode mutated to an unverified multi-load must
+not be timed. Inputs are only the authored, aligned WRAM lanes whose
+addresses were prepared by this fixture; the verifier does not infer
+memory-region ownership for arbitrary assembly. No production scheduler
+or Java timing behavior is changed.

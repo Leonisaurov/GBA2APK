@@ -65,6 +65,30 @@ payload:
 .thumb
 .endif
 str r6,[r0]
+.global timed_begin,timed_end
+timed_begin:
+.ifdef MIXED
+.macro mixed_group
+.if MIXED == 1
+strh r2,[r1,r5]
+nop
+ldrh r3,[r1,r7]
+str r2,[r1,r5]
+nop
+ldr r3,[r1,r7]
+.else
+nop
+ldrh r3,[r1,r7]
+str r2,[r1,r5]
+strh r2,[r1,r5]
+nop
+ldr r3,[r1,r7]
+.endif
+.endm
+.rept PAIRS
+mixed_group
+.endr
+.else
 .rept PAIRS
 .if MODE & 1
 .if WIDTH == 2
@@ -85,6 +109,8 @@ ldr r3,[r1,r7]
 nop
 .endif
 .endr
+.endif
+timed_end:
 ldrh r6,[r0]
 str r6,[r4,#4]
 .if MODE & 2
