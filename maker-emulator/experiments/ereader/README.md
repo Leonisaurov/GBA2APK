@@ -176,3 +176,24 @@ frame count, or SRAM. The guest's explicit B-triggered SCAN release admits
 a later Link attempt even though the rendered dots remain cached. This
 lab does not assume every retail title reliably deasserts the signal; a
 product UI would need a way to explain and safely handle that state.
+
+### Save-state compatibility gate (staged Direct only)
+
+`bash direct-lab/check-state.sh` uses the same `JNI_HEADERS`,
+`MGBA_SOURCE` and `MGBA_HOST` as the Direct scanner witness. It creates a
+genuine checkpoint on an original minimal cart with the native reader
+device, advances with a pending stripe and then reloads the checkpoint.
+The unfenced build rewinds the guest frame counter but not the reader
+queue. This is not a save-file parser issue: the pinned state format
+does not capture the reader's pending input or its scanner state.
+
+The staged core returns a distinct refusal from save/load before file
+I/O whenever it has the native reader device, including with SCAN low
+or while cached dots remain. A no-reader cart still saves and loads,
+and cartridge battery export remains independent and byte-identical
+during the test. This is deliberately stricter than the Link admission
+gate. No Player UI dispatches the new result, and production's tracked
+Direct sources are unchanged. A production opt-in would need to surface
+this limitation (including automatic resume) until the full peripheral
+state can be restored or the reader is completely isolated. No rewind or
+Android verification is claimed by this host receipt.

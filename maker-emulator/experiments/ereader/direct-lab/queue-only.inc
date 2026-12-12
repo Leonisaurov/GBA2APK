@@ -34,3 +34,11 @@ static bool reader_queue(struct Direct* d,const uint8_t* raw,size_t count) {
     // Deliberately no writes to guest SCAN, no frame, and no native trigger.
     return EReaderLabOwnerOffer(d->ereader_owner,d->core,raw,count);
 }
+
+// The pinned snapshot omits the reader's queue, registers and scan data.
+// Even a low SCAN line is not proof that those fields match a snapshot.
+// Preserve ordinary battery handling and all stock (unstaged) behavior.
+enum { EREADER_LAB_STATE_UNCAPTURED=6 };
+static bool reader_snapshot_unavailable(struct Direct* d) {
+    return d && (!pthread_equal(d->ereader_owner,pthread_self()) || reader_device(d));
+}
