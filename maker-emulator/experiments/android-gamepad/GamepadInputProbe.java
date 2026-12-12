@@ -13,6 +13,8 @@ import android.os.SystemClock;
 import android.view.InputDevice;
 import android.view.MotionEvent;
 import java.io.FileOutputStream;
+import java.io.BufferedReader;
+import java.io.InputStreamReader;
 import java.lang.reflect.Field;
 import java.nio.charset.StandardCharsets;
 import java.util.function.BooleanSupplier;
@@ -24,8 +26,28 @@ public final class GamepadInputProbe extends Instrumentation {
     private static final int ABS_X=0, ABS_Y=1, ABS_HAT0X=16, ABS_HAT0Y=17;
     private static final String PKG="app.gbamaker.gamepadinputlab";
     private static final String PREFIX="Maker QA controller ";
-    private final ParcelFileDescriptor[][] descriptors=new ParcelFileDescriptor[3][];
-    private final FileOutputStream[] writers=new FileOutputStream[3];
+    // 0/1 active pads, 2 keyboard, 3..5 differential probes run only on first pad failure.
+    private final FileOutputStream[] writers=new FileOutputStream[6];
+    private final Feed[] out=new Feed[6],err=new Feed[6];
+    private static final class Feed {
+        final StringBuilder text=new StringBuilder();
+        volatile boolean ended;
+        Feed(ParcelFileDescriptor fd,String name){
+            Thread worker=new Thread(()->{
+                try(BufferedReader r=new BufferedReader(new InputStreamReader(
+                    new ParcelFileDescriptor.AutoCloseInputStream(fd),StandardCharsets.UTF_8))){
+                    // uinput emits JSON without a newline; do not block until EOF.
+                    char[] chunk=new char[256];
+                    for(int n;(n=r.read(chunk))!=-1;)synchronized(text){
+                        if(text.length()<3500)text.append(chunk,0,Math.min(n,3500-text.length()));
+                    }
+                }catch(Exception e){synchronized(text){text.append(e.getClass().getSimpleName()).append(';');}}
+                finally{ended=true;}
+            },"guest-uinput-"+name);
+            worker.setDaemon(true);worker.start();
+        }
+        String data(){synchronized(text){return text.toString();}}
+    }
     private void require(boolean ok,String reason){if(!ok)throw new AssertionError(reason);}
     private void await(String condition,BooleanSupplier predicate) {
         long stop=SystemClock.uptimeMillis()+12000;
@@ -40,24 +62,69 @@ public final class GamepadInputProbe extends Instrumentation {
         return "{\"code\":"+code+",\"info\":{\"value\":0,\"minimum\":"+(-bound)
             +",\"maximum\":"+bound+",\"fuzz\":0,\"flat\":"+flat+",\"resolution\":0}}";
     }
+    private static String layout(int slot,String bus,boolean axes){
+        return "{\"command\":\"register\",\"id\":1,\"name\":\""+PREFIX+slot
+            +"\",\"vid\":4660,\"pid\":"+(21504+slot)+",\"bus\":\""+bus
+            +"\",\"configuration\":[{\"type\":\"UI_SET_EVBIT\",\"data\":[\"EV_KEY\""
+            +(axes?",\"EV_ABS\"]},":"]},")
+            +"{\"type\":\"UI_SET_KEYBIT\",\"data\":[304,305,307,308,310,311,314,315]}"
+            +(axes?",{\"type\":\"UI_SET_ABSBIT\",\"data\":[0,1,16,17]}],\"abs_info\":["
+            +abs(ABS_X,100,12)+","+abs(ABS_Y,100,12)+","+abs(ABS_HAT0X,1,0)+","+abs(ABS_HAT0Y,1,0)+"]}":"]}");
+    }
+    private void open(int slot,String config)throws Exception{
+        ParcelFileDescriptor[] pipes=getUiAutomation().executeShellCommandRwe("uinput -");
+        require(pipes!=null&&pipes.length==3,"guest shell did not expose independent stdout and stderr");
+        out[slot]=new Feed(pipes[0],slot+"-out");err[slot]=new Feed(pipes[2],slot+"-err");
+        writers[slot]=new ParcelFileDescriptor.AutoCloseOutputStream(pipes[1]);
+        write(slot,config);
+        write(slot,"{\"command\":\"sync\",\"id\":1,\"syncToken\":\"maker-hid-"+slot+"\"}");
+    }
     private void register(int slot)throws Exception{
-        if(descriptors[slot]!=null){descriptors[slot][0].close();descriptors[slot]=null;}
-        descriptors[slot]=getUiAutomation().executeShellCommandRw("uinput -");
-        writers[slot]=new ParcelFileDescriptor.AutoCloseOutputStream(descriptors[slot][1]);
-        write(slot,"{\"command\":\"register\",\"id\":1,\"name\":\""+PREFIX+slot
-            +"\",\"vid\":4660,\"pid\":"+(21504+slot)+",\"bus\":\""+(slot==0?"bluetooth":"usb")
-            +"\",\"configuration\":[{\"type\":100,\"data\":[1,3]},"
-            +"{\"type\":101,\"data\":[304,305,307,308,310,311,314,315]},"
-            +"{\"type\":103,\"data\":[0,1,16,17]}],\"abs_info\":["
-            +abs(ABS_X,100,12)+","+abs(ABS_Y,100,12)+","+abs(ABS_HAT0X,1,0)+","+abs(ABS_HAT0Y,1,0)+"]}");
+        open(slot,layout(slot,slot==0?"bluetooth":"usb",true));
     }
     private void keyboard()throws Exception{
-        descriptors[2]=getUiAutomation().executeShellCommandRw("uinput -");
-        writers[2]=new ParcelFileDescriptor.AutoCloseOutputStream(descriptors[2][1]);
-        write(2,"{\"command\":\"register\",\"id\":1,\"name\":\""+PREFIX+"2"
+        open(2,"{\"command\":\"register\",\"id\":1,\"name\":\""+PREFIX+"2"
             +"\",\"vid\":4660,\"pid\":21506,\"bus\":\"usb\",\"configuration\":["
             +"{\"type\":100,\"data\":[1]},{\"type\":101,\"data\":["
             +"16,17,18,19,20,21,22,23,24,25,30,31,32,33,34,35,36,37,38,44,45,46,47,48,49,50]}]}");
+    }
+    private boolean synced(int slot){return out[slot]!=null&&out[slot].data().contains("\"maker-hid-"+slot+"\"");}
+    private void available(InputManager im,int slot,String name){
+        long stop=SystemClock.uptimeMillis()+20000;
+        do{
+            if(synced(slot)&&lookup(im,slot)!=null)return;
+            if(out[slot].ended&&lookup(im,slot)==null)break;
+            SystemClock.sleep(120);
+        }while(SystemClock.uptimeMillis()<stop);
+        throw new AssertionError(name+": registered="+(lookup(im,slot)!=null)+" synced="+synced(slot));
+    }
+    private void describe(InputManager im,Bundle result){
+        for(int slot=0;slot<writers.length;slot++)if(out[slot]!=null){
+            InputDevice device=lookup(im,slot);
+            result.putString("uinput_"+slot,"found="+(device!=null)
+                +" source=0x"+Integer.toHexString(device==null?0:device.getSources())
+                +" synced="+synced(slot)+" exit="+out[slot].ended+" stdout="+out[slot].data()+" stderr="+err[slot].data());
+        }
+        StringBuilder list=new StringBuilder();
+        for(int id:im.getInputDeviceIds()){
+            InputDevice d=im.getInputDevice(id);
+            if(d!=null&&list.length()<1400)list.append(d.getId()).append(':').append(d.getName())
+                .append(':').append(d.getVendorId()).append('/').append(d.getProductId()).append(':')
+                .append(Integer.toHexString(d.getSources())).append(';');
+        }
+        result.putString("input_manager_inventory",list.toString());
+    }
+    private void differential(InputManager im)throws Exception{
+        // Same payload except ABS vs no ABS or BT vs USB. No result downgrades the full test.
+        open(3,layout(3,"bluetooth",false));
+        open(4,layout(4,"usb",true));
+        open(5,layout(5,"usb",false));
+        long stop=SystemClock.uptimeMillis()+15000;
+        do{
+            if((synced(3)||out[3].ended)&&(synced(4)||out[4].ended)&&(synced(5)||out[5].ended))break;
+            SystemClock.sleep(150);
+        }while(SystemClock.uptimeMillis()<stop);
+        SystemClock.sleep(750);
     }
     private void send(int slot,int type,int code,int value)throws Exception{
         write(slot,"{\"command\":\"inject\",\"id\":1,\"events\":["+type+","+code+","+value+",0,0,0]}");
@@ -162,7 +229,7 @@ public final class GamepadInputProbe extends Instrumentation {
         });
         phase("real Player opened");
         keyboard();
-        await("keyboard registered by Android",()->lookup(im,2)!=null);
+        available(im,2,"keyboard registration control");
         InputDevice keys=lookup(im,2);
         require(keys.supportsSource(InputDevice.SOURCE_KEYBOARD)
             &&!keys.supportsSource(InputDevice.SOURCE_GAMEPAD)
@@ -171,7 +238,13 @@ public final class GamepadInputProbe extends Instrumentation {
         send(2,EV_KEY,45,0);check(state,0,"keyboard X fallback releases");
         remove(2);await("keyboard removal",()->lookup(im,2)==null);
         register(0);
-        await("shell uinput registration, Bluetooth-labelled evdev",()->lookup(im,0)!=null);
+        phase("guest keyboard input and detach passed");
+        try{available(im,0,"full Bluetooth-labelled evdev registration");}
+        catch(AssertionError failed){
+            phase("distinguishing Bluetooth bus from EV_ABS registration");
+            try{differential(im);}catch(Exception diagnostics){failed.addSuppressed(diagnostics);}
+            throw failed;
+        }
         InputDevice pad=lookup(im,0);
         require(pad.supportsSource(InputDevice.SOURCE_GAMEPAD)&&pad.supportsSource(InputDevice.SOURCE_JOYSTICK),"actual Android source classification");
         for(int axis:new int[]{MotionEvent.AXIS_X,MotionEvent.AXIS_Y,MotionEvent.AXIS_HAT_X,MotionEvent.AXIS_HAT_Y})
@@ -215,12 +288,12 @@ public final class GamepadInputProbe extends Instrumentation {
         try{
             a=(DirectActivity)startActivitySync(new Intent(getTargetContext(),DirectActivity.class).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK));
             verify(a);result.putString("maker_gamepad","MAKER_GAMEPAD_EVDEV_MENU_AOSP_OK");status=-1;
-        }catch(Throwable t){result.putString("maker_gamepad_error",android.util.Log.getStackTraceString(t));}
+        }catch(Throwable t){
+            result.putString("maker_gamepad_error",android.util.Log.getStackTraceString(t));
+            if(a!=null)describe(a.getSystemService(InputManager.class),result);
+        }
         finally{
-            for(int i=0;i<3;i++){
-                try{remove(i);}catch(Exception ignored){}
-                if(descriptors[i]!=null)try{descriptors[i][0].close();}catch(Exception ignored){}
-            }
+            for(int i=0;i<writers.length;i++)try{remove(i);}catch(Exception ignored){}
             if(a!=null){DirectActivity close=a;runOnMainSync(close::finish);}
             finish(status,result);
         }

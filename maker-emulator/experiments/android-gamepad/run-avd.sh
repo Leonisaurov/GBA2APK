@@ -23,7 +23,7 @@ trap cleanup EXIT
 installed=1
 # Keep both streams visible and record ADB/tee status separately from the
 # instrumentation's own status; an ADB timeout must never be mistaken for PASS.
-if timeout -k 10 290 "${a[@]}" shell am instrument -w -r \
+if timeout -k 10 320 "${a[@]}" shell am instrument -w -r \
     "$abi_fixed/com.gitsnup.mgbaandroid.GamepadInputProbe" 2>&1 |
     tee "$tmp/receipt"; then
     statuses=("${PIPESTATUS[@]}")
@@ -36,6 +36,7 @@ if [[ ${statuses[0]} != 0 || ${statuses[1]} != 0 ]] ||
     ! grep -Fxq "INSTRUMENTATION_RESULT: maker_gamepad=MAKER_GAMEPAD_EVDEV_MENU_AOSP_OK" "$tmp/receipt" ||
     [[ "$(grep -c '^INSTRUMENTATION_CODE:' "$tmp/receipt")" != 1 ]] ||
     ! grep -Fxq "INSTRUMENTATION_CODE: -1" "$tmp/receipt"; then
-    timeout -k 5 15 "${a[@]}" shell dumpsys activity instrumentation >&2 || true
+    timeout -k 5 15 "${a[@]}" shell dumpsys input >&2 || true
+    timeout -k 5 15 "${a[@]}" logcat -d -s Uinput:V UinputDevice:V uinput:V UinputJsonStyleParser:V EventHub:V InputReader:V "*:S" | tail -n 100 >&2 || true
     exit 1
 fi
