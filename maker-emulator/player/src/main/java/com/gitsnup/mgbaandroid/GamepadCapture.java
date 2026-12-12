@@ -12,7 +12,8 @@ final class GamepadCapture {
         key=code;downTime=time;
     }
     boolean up(int code,long time,boolean canceled){
-        if(committed||key<0||key!=code)return false;
+        // An older delayed UP belongs to a retired gesture, not the current press.
+        if(committed||key<0||key!=code||time<downTime)return false;
         boolean accept=!canceled&&downTime==time;
         clear();
         if(accept)committed=true;

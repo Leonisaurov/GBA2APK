@@ -32,6 +32,16 @@ public final class GamepadCaptureTest {
         check(s.up(96,109,false),"legitimate press with auto-repeat failed");
         s.down(96,110,0,false);
         check(!s.up(96,110,false),"dismissed chooser could commit twice");
+        GamepadCapture reattached=new GamepadCapture();
+        reattached.down(96,200,0,false);
+        reattached.clear(); // The previous capture was invalidated by a focus/lifecycle cut.
+        reattached.down(96,210,0,false);
+        check(!reattached.up(96,200,false),"old release cannot authorize a new gesture");
+        check(reattached.up(96,210,false),"old release discarded the fresh down");
+        GamepadCapture canceledOld=new GamepadCapture();
+        canceledOld.down(96,220,0,false);
+        check(!canceledOld.up(96,219,true),"old canceled release cannot authorize a new gesture");
+        check(canceledOld.up(96,220,false),"old canceled release discarded a current press");
         System.out.println("PASS remap cancellation, orphan release, exact downTime, focus reset and one-shot; checks="+checks);
     }
 }

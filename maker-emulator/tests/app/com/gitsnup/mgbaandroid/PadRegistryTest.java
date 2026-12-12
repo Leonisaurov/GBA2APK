@@ -22,6 +22,48 @@ public final class PadRegistryTest {
         check(r.refresh(Arrays.asList(replacement,changed),9)&&replacement.name.equals("Mando"));
         check(!r.note(9,"beta")&&r.note(9,"other")&&r.used(replacement));
         check(r.refresh(Collections.emptyList(),-1)&&!r.owns(replacement)&&!r.note(9,"other"));
-        System.out.println("PASS HID registry labels, activity, duplicates, device change, removal, ID reuse and foreground rebuild");
+        profileReconnect();
+        System.out.println("PASS HID registry labels, activity, duplicates, device change, removal, ID reuse and foreground rebuild; profile reuse, twin edit lock, released held and pending input");
+    }
+
+    private static void profileReconnect(){
+        PadRegistry r=new PadRegistry();
+        InputState input=new InputState();
+        java.util.HashMap<String,Integer> prefs=new java.util.HashMap<String,Integer>();
+        PadRegistry.Pad old=new PadRegistry.Pad(20,"same","Mando");
+        PadRegistry.Pad other=new PadRegistry.Pad(21,"different","Mando");
+        PadRegistry.Pad replacement=new PadRegistry.Pad(35,"same","Mando");
+        PadRegistry.Pad twin=new PadRegistry.Pad(36,"same","Mando");
+        final int button=96;
+        r.refresh(Arrays.asList(old,other),-1);
+        check(r.editable(old)&&r.editable(other)); // UI names alone don't collide.
+        prefs.put(GamepadProfile.bindingKey(old.descriptor,button),InputState.B);
+        prefs.put(GamepadProfile.bindingKey(other.descriptor,button),InputState.L);
+
+        input.key(old.id,button,mapped(prefs,old,button));
+        input.motion(old.id,1,0,0,0);
+        input.key(other.id,button,mapped(prefs,other,button));
+        check(input.held()==(InputState.B|InputState.RIGHT|InputState.L));
+        input.disconnect(old.id);
+        r.refresh(Collections.singletonList(other),old.id);
+        check(!r.editable(old)&&input.held()==InputState.L&&input.frame()==InputState.L);
+        r.refresh(Arrays.asList(other,replacement),replacement.id);
+        check(r.editable(replacement)&&mapped(prefs,replacement,button)==InputState.B);
+        check(input.frame()==InputState.L); // Reconnect restores bindings, not the old press.
+        input.key(replacement.id,button,mapped(prefs,replacement,button));
+        check(input.frame()==(InputState.B|InputState.L));
+        input.disconnect(replacement.id);
+        r.refresh(Arrays.asList(other,replacement,twin),twin.id);
+        check(!r.editable(replacement)&&!r.editable(twin)&&r.editable(other));
+        check(mapped(prefs,twin,button)==InputState.B); // Android shares this stored profile.
+        r.refresh(Arrays.asList(other,twin),replacement.id);
+        check(!r.editable(replacement)&&r.editable(twin));
+        prefs.keySet().removeIf(k->k.startsWith(GamepadProfile.bindingPrefix(twin.descriptor)));
+        check(mapped(prefs,twin,button)==InputState.A&&mapped(prefs,replacement,button)==InputState.A);
+        check(mapped(prefs,other,button)==InputState.L); // Reset leaves other profiles intact.
+    }
+
+    private static int mapped(java.util.Map<String,Integer> prefs,PadRegistry.Pad pad,int button){
+        return GamepadProfile.mapped(prefs.getOrDefault(GamepadProfile.bindingKey(pad.descriptor,button),0),InputState.A);
     }
 }
