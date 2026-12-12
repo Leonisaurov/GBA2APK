@@ -1,5 +1,5 @@
 "use strict";
-// Cold CpuSet installation; ARM conditional BX through a live literal alias.
+// Cold CpuSet installation; ARM BX through a live literal with optional MOV alias.
 // Optional stock mGBA oracle: copied-thumb-shifted-add-pc-mgba.c
 const assert=require("node:assert/strict"),fs=require("node:fs"),os=require("node:os"),path=require("node:path");
 const {execFileSync}=require("node:child_process"),{classify,installable}=require("../cpuset-bank-audit");
@@ -9,7 +9,7 @@ const java=process.env.JAVA_HOME?path.join(process.env.JAVA_HOME,"bin/java"):"ja
 const run=(bin,args)=>execFileSync(bin,args,{cwd:root,timeout:90000,encoding:"utf8",stdio:["ignore","pipe","pipe"]}).trim();
 const src=d=>fs.readdirSync(d).filter(n=>n.endsWith(".java")).map(n=>path.join(d,n));
 const hex=n=>(n>>>0).toString(16).padStart(8,"0");
-function fixture(id,copy,wrapper,start,dst,alias){
+function fixture(id,copy,wrapper,start,dst,alias,cond){
     const rom=Buffer.alloc(0x40100,255),h=(p,x)=>rom.writeUInt16LE(x,p),w=(p,x)=>rom.writeUInt32LE(x>>>0,p);
     const site=alias?28:24,target=(alias?40:36)+id*4,mark=0x66+id,ret=copy+14,poolOffset=id?8:48,
         raw=dst+target+id;
@@ -32,7 +32,7 @@ function fixture(id,copy,wrapper,start,dst,alias){
     const load=alias?site-8:site-4,offset=poolOffset-(load+8);
     w(start+load,(offset>=0?0xe59f0000:0xe51f0000)|((alias?(id?8:5):3)<<12)|Math.abs(offset));
     if(alias)w(start+site-4,id?0xe1a03008:0xe1a03005);
-    w(start+site,0x012fff13); // BXEQ R3
+    w(start+site,(cond<<28)|0x012fff13); // BX or BXEQ R3
     w(start+site+4,0xe3a00042);w(start+site+8,0xe12fff1e);
     if(id){h(start+target,0x2000|mark);h(start+target+2,0x4770);}
     else{w(start+target,0xe3a00000|mark);w(start+target+4,0xe12fff1e);}
@@ -45,6 +45,7 @@ final class CopiedArmLitAliasBxProbe {
     public static void main(String[] a){
         int base=Integer.parseUnsignedInt(a[0],16),site=base+Integer.parseInt(a[1]),
             target=base+Integer.parseInt(a[2]),pool=base+Integer.parseInt(a[3]),load=base+Integer.parseInt(a[4]),tag=Integer.parseInt(a[5]),raw=target|tag;
+        boolean predicated=a[6].equals("0");
         Game g=new Game(new byte[0]);
         if(!Program.NO_CARTRIDGE)throw new AssertionError("not detached");
         g.stepFrame(700000);
@@ -67,9 +68,11 @@ final class CopiedArmLitAliasBxProbe {
                 boolean reject=false;
                 try{Program.run(g,site);}catch(IllegalStateException e){reject=e.getMessage().contains("destino de llamada RAM");}
                 if(!reject||g.R[15]!=site||g.CPSR!=0x4000001f)throw new AssertionError("invalid literal reached PC");
-                g.CPSR=0x1f;
-                if(Program.run(g,site)<=0||g.R[15]!=site+4||g.CPSR!=0x1f)
-                    throw new AssertionError("false predicate must not test the destination");
+                if(predicated){
+                    g.CPSR=0x1f;
+                    if(Program.run(g,site)<=0||g.R[15]!=site+4||g.CPSR!=0x1f)
+                        throw new AssertionError("false predicate must not test the destination");
+                }
             }
         }
     }
@@ -77,13 +80,26 @@ final class CopiedArmLitAliasBxProbe {
 `;
 try{
     const check=path.join(tmp,"CopiedArmLitAliasBxProbe.java");fs.writeFileSync(check,probe);
-    for(const alias of [true])for(const loc of [[0,0x220,0x340,0x400,0x03002100],[1,0x280,0x200,0x580,0x03002c00]]){
-        const f=fixture(...loc,alias),bank={source:ROM+f.start,dest:f.dst,bytes:64,entryPoints:[f.dst|1]},
+    const baseline=!!process.env.COPIED_LOCAL_BX_BASELINE;
+    for(const cond of baseline?[14]:[0,14])for(const alias of [false,true])for(const loc of [[0,0x220,0x340,0x400,0x03002100],[1,0x280,0x200,0x580,0x03002c00]]){
+        const f=fixture(...loc,alias,cond),bank={source:ROM+f.start,dest:f.dst,bytes:64,entryPoints:[f.dst|1]},
             p=installable(f.rom);
+        const expected=[f.mark,f.raw,f.dst+1,0x2000003f].map(hex).join(" ");
+        if(baseline){
+            assert.equal(p.length,0,"baseline copied local BX incorrectly admitted");
+            assert(oracle,"baseline needs stock mGBA");
+            const d=fs.mkdtempSync(path.join(tmp,"baseline-")),cart=path.join(d,"test.gba"),audit=path.join(d,"audit.json");
+            fs.writeFileSync(cart,f.rom);
+            assert.equal(run(oracle,[cart,hex(f.dst+f.target)]),expected);
+            run(process.execPath,["tools/recompiler.js",cart,"180","--java-dir",path.join(d,"java"),"--profile",
+                "tools/profile-empty.json","--no-cartridge","--irq-bootstrap","--audit",audit]);
+            assert.equal(JSON.parse(fs.readFileSync(audit,"utf8")).coverage.codeDomains.installedBanks.banks,0);
+            continue;
+        }
         assert.equal(p.length,1,"only the proved bank is admitted");
         assert.equal(p[0].dest,f.dst);
         assert(p[0].instructions.some(x=>x.offset===f.target&&x.thumb===!!loc[0]));
-        assert.deepEqual(p[0].guardedCalls,[{offset:f.site,reg:3,target:f.raw,condition:0}]);
+        assert.deepEqual(p[0].guardedCalls,[{offset:f.site,reg:3,target:f.raw,...(cond===0?{condition:0}:{})}]);
         const mutate=(off,word)=>{const image=Buffer.from(f.rom);image.writeUInt32LE(word>>>0,f.start+off);return image;};
         const producer=f.rom.readUInt32LE(f.start+f.load);
         for(const image of [mutate(f.site,0x01b0f003),mutate(f.site,0x01a0f083),
@@ -122,10 +138,11 @@ try{
         fs.unlinkSync(cart);fs.mkdirSync(classes);
         run(java,["-Xmx300m","-XX:ActiveProcessorCount=2","-m","jdk.compiler/com.sun.tools.javac.Main",
             "-source","8","-target","8","-d",classes,...src(gen),...src(path.join(root,"java/src/com/gba2apk/game")),check]);
-        const result=run(java,["-Xmx96m","-XX:-UsePerfData","-cp",classes,"com.gba2apk.game.CopiedArmLitAliasBxProbe",hex(f.dst),String(f.site),String(f.target),String(f.poolOffset),String(f.load),String(loc[0])]);
-        const expected=[f.mark,f.raw,f.dst+1,0x2000003f].map(hex).join(" ");
+        const result=run(java,["-Xmx96m","-XX:-UsePerfData","-cp",classes,"com.gba2apk.game.CopiedArmLitAliasBxProbe",hex(f.dst),String(f.site),String(f.target),String(f.poolOffset),String(f.load),String(loc[0]),String(cond)]);
         assert.equal(result,expected,"detached "+hex(f.dst));
         if(oracle)assert.equal(native,expected,"native "+hex(f.dst));
     }
-    console.log("PASS 2 cold copied ARM literal MOV alias BX (ARM and Thumb); structural negatives and six runtime refusals, exact tag and false predicates"+(oracle?"; 2 native mGBA installs matched":""));
+    console.log(baseline?"Baseline rejects 4 local A32 BX banks executed by stock mGBA":
+        "PASS 8 cold copied ARM literal BX (AL/EQ, direct/MOV, ARM/Thumb), 108 structural and 24 runtime refusals"+
+        (oracle?"; 8 native mGBA installs matched":""));
 }finally{fs.rmSync(tmp,{recursive:true,force:true});}
