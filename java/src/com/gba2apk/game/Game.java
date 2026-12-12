@@ -3407,6 +3407,12 @@ public final class Game {
             raster[line+GREEN_MAP_SAMPLE]>>>(1+5*bg)&31:cfg>>>8&31;
         return base*0x800;
     }
+    private static int bgCharacterOffset(int cfg,int bg,int[] raster,int y){
+        int line=y*RASTER_FIELDS;
+        int selector=raster!=null&&(raster[line+DISPLAY_SAMPLE]&3)!=0?
+            (raster[line+MOSAIC_CHAR_SAMPLE]>>>(8+2*bg))&3:(cfg>>>2)&3;
+        return selector*0x4000;
+    }
     private void tiles(int bg,int[] raster) {
         int cfg=raw16(io,8+2*bg);
         int h=raw16(io,16+4*bg)&511,v=raw16(io,18+4*bg)&511;
@@ -3416,8 +3422,7 @@ public final class Game {
             int cols=(size&1)!=0?512:256,rows=(size&2)!=0?512:256;
             boolean sampled=raster!=null&&(raster[line+DISPLAY_SAMPLE]&3)!=0;
             boolean deep=sampled?(raster[line+MOSAIC_CHAR_SAMPLE]&(1<<(16+bg)))!=0:(cfg&128)!=0;
-            int selector=sampled?raster[line+MOSAIC_CHAR_SAMPLE]>>>(8+2*bg)&3:cfg>>>2&3;
-            int chr=selector*0x4000,screen=bgMapOffset(cfg,bg,raster,y),p=bgRenderPriority(cfg,bg,raster,y);
+            int chr=bgCharacterOffset(cfg,bg,raster,y),screen=bgMapOffset(cfg,bg,raster,y),p=bgRenderPriority(cfg,bg,raster,y);
             int scroll=raster==null?h|(v<<9):raster[line+bg];
             int yy=(mosaicAnchor(y,mv)+(scroll>>>9))&(rows-1),sx=scroll&511;
             byte[] colors=layerPalette(raster,y);
@@ -3436,14 +3441,13 @@ public final class Game {
         int off=0x20+(bg-2)*0x10,cfg=raw16(io,8+bg*2);
         int dx=raw16(io,off)|(raw16(io,off+4)<<16),pb=(short)raw16(io,off+2),pd=(short)raw16(io,off+6);
         int ox=affineReference(off+8),oy=affineReference(off+12),sample=AFFINE_SAMPLE+(bg-2)*3;
-        int chr=(cfg>>>2&3)*0x4000;
         int mv=bgMosaic(cfg,4);
         for(int y=0;y<H;y++){
             int display=raster==null?0:raster[y*RASTER_FIELDS+DISPLAY_SAMPLE];
             boolean wrap=(display&3)==0?(cfg&0x2000)!=0:(display&(AFFINE_WRAP_BIT<<(bg-2)))!=0;
             int size=128<<bgSizeField(cfg,bg,raster,y);
             int mh=bgHorizontalMosaic(cfg,raster,y),p=bgRenderPriority(cfg,bg,raster,y),
-                map=bgMapOffset(cfg,bg,raster,y);
+                map=bgMapOffset(cfg,bg,raster,y),chr=bgCharacterOffset(cfg,bg,raster,y);
             int sy=mosaicAnchor(y,mv),line=sy*RASTER_FIELDS+sample;
             int ix=raster==null?ox+sy*pb:raster[line],iy=raster==null?oy+sy*pd:raster[line+1];
             int step=raster==null?dx:raster[y*RASTER_FIELDS+sample+2],pa=(short)step,pc=step>>16;
