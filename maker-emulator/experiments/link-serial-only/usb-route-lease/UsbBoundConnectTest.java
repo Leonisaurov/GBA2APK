@@ -9,7 +9,8 @@ import java.util.concurrent.atomic.AtomicReference;
 
 public final class UsbBoundConnectTest {
     static final int LOCAL=0xc0a83102,PEER=0xc0a83103;
-    static final UsbRouteLease.Route ROUTE=new UsbRouteLease.Route("usb0",LOCAL,24);
+    static final UsbRouteLease.Route ROUTE=new UsbRouteLease.Route("usb0",LOCAL,24,
+        java.util.Collections.singletonList(new UsbRouteLease.Path("usb0",LOCAL,24,false,true)));
     static final String USB="selected-usb",DEFAULT="default-wifi";
     static int controls;
     static void check(boolean yes,String message){controls++;if(!yes)throw new AssertionError(message);}
@@ -69,6 +70,15 @@ public final class UsbBoundConnectTest {
         Wire s=new Wire(false);
         m.binder.wires.add(s);
         check(m.dial.select(USB,ROUTE,false)==null,"implicit consent");
+        UsbRouteLease.Route defaultOnly=new UsbRouteLease.Route("usb0",LOCAL,24,
+            java.util.Collections.singletonList(new UsbRouteLease.Path("usb0",0,0,true,true)));
+        var noPath=m.dial.select(USB,defaultOnly,true);
+        m.lease.capabilities(noPath.ticket(),USB,true);
+        m.lease.address(noPath.ticket(),USB,defaultOnly);
+        m.lease.blocked(noPath.ticket(),USB,false);
+        check(!m.dial.start(noPath,PEER,5555,()->true,m.receipt)&&m.binder.allocations==0
+            &&m.workers.isEmpty(),"prefix alone reached socket allocator");
+        m.lease.retire(noPath.ticket());
         var a=m.dial.select(USB,ROUTE,true);
         check(!m.dial.start(a,PEER,5555,()->true,m.receipt)&&m.binder.allocations==0,"before callback readiness");
         m.lease.retire(a.ticket());
