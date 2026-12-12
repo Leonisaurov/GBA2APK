@@ -150,6 +150,8 @@ if len(sys.argv)==4 and sys.argv[3]=="--lifecycle-probe":
     }
     boolean labProbePostToOwner(Runnable r){return queue!=null&&queue.post(r);}
     boolean labProbeOwnsCable(){return cable.running();}
+    void labProbeRetireActiveWifi(){stopLanLink();}
+    void labProbeRetireActiveBluetooth(){stopLink(DirectCableAttempt.Transport.BLUETOOTH);}
 
     void labProbeStage(DirectLinkOwner.Channel channel){
         if(!labProbeReady()){channel.close();return;}

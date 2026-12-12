@@ -27,12 +27,12 @@ public final class RecoveryLifecycleProbe extends Instrumentation {
         public void close(){closed.set(true);}
     }
     private static final class ReplacementChannel implements DirectLinkOwner.Channel {
-        final AtomicInteger closed=new AtomicInteger(), modes=new AtomicInteger(), other=new AtomicInteger();
+        final AtomicInteger closed=new AtomicInteger(), modes=new AtomicInteger(), other=new AtomicInteger(), polls=new AtomicInteger();
         public boolean send(DirectLinkOwner.Packet p){
             if(p.kind==DirectLinkOwner.MODE)modes.incrementAndGet();else other.incrementAndGet();
             return !isClosed();
         }
-        public DirectLinkOwner.Packet poll(){return null;}
+        public DirectLinkOwner.Packet poll(){polls.incrementAndGet();return null;}
         public boolean isClosed(){return closed.get()!=0;}
         public void close(){closed.incrementAndGet();}
     }
@@ -100,7 +100,17 @@ public final class RecoveryLifecycleProbe extends Instrumentation {
         Log.i(TAG,"replacement_owner_drained");
         eventually(()->player.labProbeOwnsCable()&&next.modes.get()>0,4000,"replacement did not announce native mode");
         requiredReplacementState(old,next);
-        checkedMain(player::stopLink);
+        CountDownLatch staleStopDrained=new CountDownLatch(1);
+        checkedMain(()->{
+            player.labProbeRetireActiveWifi();
+            require(player.labProbePostToOwner(staleStopDrained::countDown),"could not queue active scoped-stop receipt");
+        });
+        require(staleStopDrained.await(4,TimeUnit.SECONDS),"owner did not drain retired transport stop");
+        int previousPolls=next.polls.get();
+        eventually(()->player.labProbeOwnsCable()&&next.polls.get()>previousPolls,4000,
+                "stale Wi-Fi stop interrupted the active Bluetooth-owned cable");
+        requiredReplacementState(old,next);
+        checkedMain(player::labProbeRetireActiveBluetooth);
         eventually(()->!player.labProbeCableStarted()&&next.closed.get()==1,4000,"replacement did not retire normally");
         require(next.closed.get()==1&&old.traffic.get()==0,"retirement acted on the wrong channel");
     }
@@ -151,6 +161,7 @@ public final class RecoveryLifecycleProbe extends Instrumentation {
             retired(player,background,stale);
 
             out.putString("recovery_lifecycle","RECOVERY_PLAYER_LIFECYCLE_OK");
+            out.putString("link_scoped_stop","LINK_ACTIVITY_ACTIVE_SCOPED_STOP_OK");
             out.putString("link_replacement","LINK_ACTIVITY_REPLACEMENT_FIFO_OK");
             out.putString("stream","\nLINK_ACTIVITY_REPLACEMENT_FIFO_OK\nRECOVERY_PLAYER_LIFECYCLE_OK\n");
             finish(Activity.RESULT_OK,out);

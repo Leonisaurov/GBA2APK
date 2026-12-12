@@ -349,3 +349,10 @@ old channel to close without traffic, and the new owner to publish a native MODE
 on a synthetic endpoint before normal teardown. The separate raw receipt is
 `LINK_ACTIVITY_REPLACEMENT_FIFO_OK`. This exercises admission, not Bluetooth
 pairing/radio, framework permission changes, or Player recovery in production.
+
+The separate `LINK_ACTIVITY_ACTIVE_SCOPED_STOP_OK` receipt requires that a
+second, late Wi-Fi stop after the replacement is already active survive an
+owner-queue barrier and that the replacement still polls afterward. The
+matching Bluetooth stop must instead release that cable exactly once. Both
+endpoints are synthetic; this does not test Bluetooth radio or OS permission
+revocation.
