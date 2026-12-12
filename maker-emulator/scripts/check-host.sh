@@ -39,6 +39,9 @@ bash player/native/tests/check-secondary-menu.sh
 bash tests/check-coop-profile.sh
 bash player/native/tests/check-coop-chat-framing.sh
 bash tests/chat-owner/check.sh
+"$JAVA" -m jdk.compiler/com.sun.tools.javac.Main -source 8 -target 8 -d "$OUT" \
+  "$P/DirectChatPolicy.java" tests/app/com/gitsnup/mgbaandroid/DirectChatPolicyTest.java
+"$JAVA" -cp "$OUT" com.gitsnup.mgbaandroid.DirectChatPolicyTest
 python3 scripts/check-public-coop-apk.py
 "$JAVA" -m jdk.compiler/com.sun.tools.javac.Main -source 8 -target 8 -d "$OUT" \
   "$P"/{DirectCableAttempt,ClassicInvitationRetention,ClassicPermissionFence}.java \

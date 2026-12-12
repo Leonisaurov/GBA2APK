@@ -22,9 +22,10 @@ final class DirectChatPolicy {
         generation=token;seen=0;active=true;line=null;deadline=0;return true;
     }
     void close(){active=false;line=null;deadline=0;}
-    boolean put(long token,long deliveryId,String text,long now){
-        if(!active||token!=generation||deliveryId<=seen||now<0||now>Long.MAX_VALUE-TTL||!valid(text))return false;
-        seen=deliveryId;line=text;deadline=now+TTL;return true;
+    boolean put(long token,long deliveryId,String text,long dequeuedAt,long now){
+        if(!active||token!=generation||deliveryId<=seen||dequeuedAt<0||now<dequeuedAt
+                ||dequeuedAt>Long.MAX_VALUE-TTL||now-dequeuedAt>=TTL||!valid(text))return false;
+        seen=deliveryId;line=text;deadline=dequeuedAt+TTL;return true;
     }
     String read(long now){
         if(!active||now<deadline-TTL||now>=deadline){line=null;deadline=0;}

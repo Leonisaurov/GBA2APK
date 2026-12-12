@@ -46,14 +46,18 @@ final class DirectChatOverlay extends FrameLayout {
     void endScope(){
         requireUi();captions.close();refresh();
     }
-    boolean onVerifiedText(long generation,long deliveryId,String plain){
+    boolean onVerifiedText(long generation,long deliveryId,String plain,long dequeuedAt){
         requireUi();
-        if(!isAttachedToWindow()||!captions.put(generation,deliveryId,plain,SystemClock.uptimeMillis()))return false;
-        refresh();removeCallbacks(expire);postDelayed(expire,DirectChatPolicy.TTL);
+        long now=SystemClock.elapsedRealtime();
+        if(!isAttachedToWindow()||!captions.put(generation,deliveryId,plain,dequeuedAt,now))return false;
+        removeCallbacks(expire);
+        refresh();
+        if(text.getVisibility()==View.VISIBLE)
+            postDelayed(expire,Math.max(0,DirectChatPolicy.TTL-(SystemClock.elapsedRealtime()-dequeuedAt)));
         return true;
     }
     private void refresh(){
-        String line=captions.read(SystemClock.uptimeMillis());
+        String line=captions.read(SystemClock.elapsedRealtime());
         if(!TextUtils.equals(text.getText(),line))text.setText(line);
         text.setVisibility(line==null?View.GONE:View.VISIBLE);
         if(line==null)removeCallbacks(expire);
