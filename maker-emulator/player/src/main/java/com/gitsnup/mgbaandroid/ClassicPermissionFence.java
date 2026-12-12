@@ -13,6 +13,10 @@ final class ClassicPermissionFence {
     static boolean invitationClipboard(boolean currentPrompt,boolean focused,boolean foreground,boolean granted){
         return currentPrompt&&focused&&foreground&&granted;
     }
+    static boolean voluntaryDeparture(boolean currentDialog,boolean currentCable,boolean foreground,
+                                          java.util.function.BooleanSupplier cableClosed){
+        return currentDialog&&currentCable&&foreground&&!cableClosed.getAsBoolean();
+    }
     static boolean mustCancelOnResume(boolean hasBluetoothLease,boolean granted) {
         return hasBluetoothLease && !granted;
     }

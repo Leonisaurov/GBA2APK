@@ -51,11 +51,14 @@ final class ClassicLinkPanel {
     void show(){
         if(!usable())return;
         if(current!=null && !current.isClosed()){
+            ClassicAsyncChannel shown=current;
             showDialog(new AlertDialog.Builder(activity).setTitle("Link Bluetooth")
                 .setMessage("Cable conectado. Abre el multijugador por cable dentro del juego.")
                 .setNegativeButton("Volver",null).setPositiveButton("Desconectar",(d,w)->{
-                    ClassicAsyncChannel old=current;current=null;
-                    if(old!=null&&!leaveByUser.getAsBoolean())old.close();
+                    if(!ClassicPermissionFence.voluntaryDeparture(dialog!=null&&dialog==d&&dialog.isShowing(),current==shown,usable(),shown::isClosed))
+                        return;
+                    current=null;
+                    if(!leaveByUser.getAsBoolean())shown.close();
                 }).create());
             return;
         }
