@@ -24,15 +24,15 @@ public final class TextOffsetProbe {
             for(String line;(line=rows.readLine())!=null;){
                 String[] a=line.split(" ");
                 int thumb=Integer.parseInt(a[0]),layout=Integer.parseInt(a[1]),cut=Integer.parseInt(a[2]);
-                int old=Integer.parseInt(a[3],16),next=Integer.parseInt(a[4],16);
+                int axis=Integer.parseInt(a[3]),old=Integer.parseInt(a[4],16),next=Integer.parseInt(a[5],16);
                 int bg=layout==0?0:3,wide=layout==0?64:32;
-                int io=0x04000000,vram=0x06000000,pal=0x05000000,address=io+16+4*bg;
+                int io=0x04000000,vram=0x06000000,pal=0x05000000,offset=io+16+4*bg,address=offset+2*axis,sibling=offset+2*(1-axis);
                 Game g=new Game(new byte[0]);
                 if(g.rom.length!=0)throw new AssertionError("ROM attached");
                 g.wh(io,0x100<<bg);
                 g.wh(io+8+2*bg,layout==0?0xd000:0x9080);
                 for(int i=0;i<256;i++)g.wh(pal+i*2,color(i==0?63:i&63));
-                g.wh(address,old);g.wh(address+2,251);
+                g.wh(address,old);g.wh(sibling,251);
                 for(int t=0;t<64;t++)for(int y=0;y<8;y++) {
                     int span=layout==0?4:8,stride=layout==0?4:8;
                     for(int x=0;x<span;x+=2){
@@ -49,7 +49,7 @@ public final class TextOffsetProbe {
                     g.wh(vram+0x8000+2*(sector*1024+(y&31)*32+(x&31)),tile|flip|(bank<<12));
                 }
                 final boolean[] changed={false};
-                final boolean checkBoundary=checks++==0;
+                final boolean checkBoundary=checks++%7==0;
                 g.blockObserver=key->{
                     if(changed[0]||g.rh(0x04000006)!=cut||(g.rh(0x04000004)&2)!=0)return;
                     changed[0]=true;
@@ -87,8 +87,9 @@ public final class TextOffsetProbe {
                     Game resumed=new Game(new byte[0]);
                     Headless.checkpointOutsideRaster(resumed,snapshot,false);
                     int latch= (resumed.io[address-io]&255)|((resumed.io[address-io+1]&1)<<8);
-                    if(resumed.frames()!=g.frames()||latch!=(next&511)||!Arrays.equals(resumed.rgb,g.rgb))
-                        throw new AssertionError("boundary checkpoint lost the completed frame or effective horizontal offset");
+                    int other=(resumed.io[sibling-io]&255)|((resumed.io[sibling-io+1]&1)<<8);
+                    if(resumed.frames()!=g.frames()||latch!=(next&511)||other!=251||!Arrays.equals(resumed.rgb,g.rgb))
+                        throw new AssertionError("boundary checkpoint lost the completed frame or effective register pair");
                     g.stepFrame(20000);resumed.stepFrame(20000);
                     if(!Arrays.equals(resumed.rgb,g.rgb))
                         throw new AssertionError("different next frame after resuming checkpoint");
@@ -102,12 +103,13 @@ public final class TextOffsetProbe {
 function fixtures(){
     const rows=[],answer=[];
     for(let thumb=0;thumb<2;thumb++)for(let l=0;l<2;l++)
-    for(const [cut,old,next] of [[1,0,0xfeff],[27,0x1ff,0xf001],[63,8,0xe1fd],[79,254,0xab09],
+    for(let axis=0;axis<2;axis++)for(const [cut,old,next] of [[1,0,0xfeff],[27,0x1ff,0xf001],[63,8,0xe1fd],[79,254,0xab09],
                                 [99,0x1fe,257],[137,0x5a09,0x7809],[159,10,255]]){
-        rows.push([thumb,l,cut,old.toString(16),next.toString(16)].join(" "));
+        rows.push([thumb,l,cut,axis,old.toString(16),next.toString(16)].join(" "));
         const bits=[],wide=l===0?64:32;
         for(let y=0;y<160;y++)for(let x=0;x<240;x++){
-            const u=(x+(y<cut?old:next))&(wide*8-1),v=(y+251)&511,
+            const active=y<cut?old:next;
+            const u=(x+(axis===0?active:251))&(wide*8-1),v=(y+(axis===1?active:251))&511,
                 tx=u>>3,ty=v>>3,sector=(tx>>5)+(ty>>5)*(wide>>5),
                 t=(tx*13+ty*17+sector*23)&63,
                 px=(tx&1)?7-(u&7):u&7, py=(ty&1)?7-(v&7):v&7,
@@ -147,5 +149,5 @@ try{
             "-d",classes,...src(gen),...src(path.join(root,"java/src/com/gba2apk/game")),path.join(root,"java/tests/Headless.java"),check]);
         verify(run(java,["-Xmx96m","-cp",classes,"com.gba2apk.game.TextOffsetProbe",p.toString(16),matrix]),answer,rows,"JVM "+off);
     }
-    console.log("56 detached text-offset cases, 2150400 pixels"+(oracle?", 2150400 exact mGBA pixel comparisons":""));
+    console.log("112 detached text-offset cases (56 per axis), 4300800 pixels"+(oracle?", 4300800 exact mGBA pixel comparisons":""));
 }finally{fs.rmSync(tmp,{recursive:true,force:true});}

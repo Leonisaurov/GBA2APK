@@ -31,12 +31,12 @@ int main(int argc,char **argv) {
     const uint32_t p=(uint32_t)strtoul(argv[2],NULL,16);
     FILE *rows=fopen(argv[3],"r");
     if(!rows)return 5;
-    unsigned thumb,layout,cut,old,newV;
-    while(fscanf(rows,"%u %u %u %x %x",&thumb,&layout,&cut,&old,&newV)==5){
+    unsigned thumb,layout,cut,axis,old,newV;
+    while(fscanf(rows,"%u %u %u %u %x %x",&thumb,&layout,&cut,&axis,&old,&newV)==6){
         c->reset(c);
         uint32_t io=0x04000000,vram=0x06000000,pal=0x05000000;
         unsigned bg=layout==0?0:3,wide=layout==0?64:32;
-        uint32_t offset=io+16+4*bg,status=0xa00000df|(thumb?32:0),pc=p+8*thumb;
+        uint32_t pair=io+16+4*bg,offset=pair+2*axis,status=0xa00000df|(thumb?32:0),pc=p+8*thumb;
         c->busWrite16(c,io,0x100<<bg);
         c->busWrite16(c,io+8+2*bg,layout==0?0xd000:0x9080);
         for(unsigned i=0;i<256;i++){
@@ -44,7 +44,7 @@ int main(int argc,char **argv) {
             c->busWrite16(c,pal+i*2,(q&3)*10+((q>>2&3)*10<<5)+((q>>4&3)*10<<10));
         }
         c->busWrite16(c,offset,old);
-        c->busWrite16(c,offset+2,251);
+        c->busWrite16(c,pair+2*(1-axis),251);
         unsigned span=layout==0?4:8;
         for(unsigned t=0;t<64;t++)for(unsigned y=0;y<8;y++)for(unsigned x=0;x<span;x+=2){
             unsigned count=layout==0?4:2,bits=layout==0?4:8,word=0;

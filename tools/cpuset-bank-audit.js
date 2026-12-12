@@ -606,14 +606,22 @@ function classify(rom,bank,details=false){
                     next=cond!==14;
                 }
             }else if((instr&0x0c10f000)===0x0410f000){
-                // ADR [; MOV alias]; LDR{cc} PC,[Rn,#±imm]: one
+                // ADR [; MOV alias or ADD/SUB immediate]; LDR{cc} PC,[Rn,#±imm]: one
                 // local live word, no writeback or register indexing.
                 const rn=(instr>>>16)&15;
-                let admitted=false,producer=p-4,rd=rn;
+                let admitted=false,producer=p-4,rd=rn,adjust=0;
+                const imm=word=>{
+                    const byte=word&255,rotate=(word>>>8&15)*2;
+                    return ((byte>>>rotate)|(byte<<((32-rotate)&31)))>>>0;
+                };
                 if(prev===p-4&&p-8>=start){
-                    const copy=w(prev),source=copy&15;
+                    const copy=w(prev),source=copy&15,alu=(copy&0xfff00000)>>>0;
                     if(source<13&&((copy&0xfffffff0)>>>0)===((0xe1a00000|(rn<<12))>>>0)){
                         producer-=4;rd=source;
+                    }else if((alu===0xe2800000||alu===0xe2400000)&&
+                        (copy>>>12&15)===rn&&(copy>>>16&15)<13){
+                        producer-=4;rd=copy>>>16&15;
+                        adjust=(alu===0xe2800000?1:-1)*imm(copy);
                     }
                 }
                 const prior=prev===p-4&&producer>=start?w(producer):0,alu=(prior&0xfff00000)>>>0;
@@ -621,10 +629,10 @@ function classify(rom,bank,details=false){
                     ((prior>>>16)&15)===15&&((prior>>>12)&15)===rd&&
                     (alu===0xe2800000||alu===0xe2400000)&&
                     (producer===prev||origins.get(prev*2)?.size===1&&origins.get(prev*2).has(producer))){
-                    const byte=prior&255,rotate=(prior>>>8&15)*2,d=((byte>>>rotate)|(byte<<(32-rotate)))>>>0,
-                        base=producer+8+(alu===0xe2800000?d:-d),
-                        at=base+((instr&0x00800000)?1:-1)*(instr&4095);
-                    if(base>=start&&base<end&&at>=start&&at+4<=end&&((at|base)&3)===0&&
+                    const initial=producer+8+(alu===0xe2800000?1:-1)*imm(prior),
+                        base=initial+adjust,at=base+((instr&0x00800000)?1:-1)*(instr&4095);
+                    if(initial>=start&&initial<end&&!(initial&3)&&
+                        base>=start&&base<end&&at>=start&&at+4<=end&&((at|base)&3)===0&&
                         (at+4<=producer||at>=p+4)){
                         const target=w(at),site=start+target-bank.dest;
                         if(!(target&3)&&site>=start&&site+4<=end&&site!==at&&

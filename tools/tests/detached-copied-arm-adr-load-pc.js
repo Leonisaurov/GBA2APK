@@ -29,8 +29,10 @@ function fixture(id,copy,wrapper,start,dst,alias){
     rom.fill(0xff,start,start+64);
     h(start,0x4778);
     w(start+4,0xe3500001); // CMP r0,#1, selected by the cold caller.
-    w(start+8,(alias?0xe28f5000:0xe28f3000)|(baseOff-16));
-    if(alias)w(start+12,0xe1a03005); // unshifted MOV keeps ADR provenance.
+    const adjust=alias===2?(id?-8:8):0;
+    w(start+8,(alias?0xe28f5000:0xe28f3000)|(baseOff-adjust-16));
+    if(alias===1)w(start+12,0xe1a03005);
+    if(alias===2)w(start+12,id?0xe2453008:0xe2853008);
     w(start+site,(id?0x0513f004:0x0593f004)); // LDREQ PC,[R3,#±4]
     w(start+site+4,0xe3a00042);w(start+site+8,0xe12fff1e);
     w(start+target,0xe3a00000|mark);w(start+target+4,0xe12fff1e);
@@ -73,7 +75,7 @@ final class CopiedArmAdrLoadProbe {
 `;
 try{
     const check=path.join(tmp,"CopiedArmAdrLoadProbe.java");fs.writeFileSync(check,probe);
-    for(const alias of [false,true])for(const loc of [[0,0x220,0x340,0x400,0x03002100],[1,0x280,0x200,0x580,0x03002c00]]){
+    for(const alias of [0,1,2])for(const loc of [[0,0x220,0x340,0x400,0x03002100],[1,0x280,0x200,0x580,0x03002c00]]){
         const f=fixture(...loc,alias),bank={source:ROM+f.start,dest:f.dst,bytes:64,entryPoints:[f.dst|1]},
             p=installable(f.rom);
         assert.equal(p.length,1,"only the proved bank is admitted");
@@ -95,6 +97,14 @@ try{
                 const image=mutate(f.site-4,copy);
                 assert(classify(image,bank,true).findings.length);
                 assert.equal(installable(image).length,0);
+            }
+            if(alias===2){
+                for(const adjusted of [0x02853008,0xe2953008,0xe2853001,0xe2853c01,
+                                       0xe2843008,0xe3853008,0xe285310f]){
+                    const image=mutate(f.site-4,adjusted);
+                    assert(classify(image,bank,true).findings.length);
+                    assert.equal(installable(image).length,0);
+                }
             }
             const bypass=mutate(56,0xea000000|(((f.site-4-56-8)>>2)&0xffffff));
             for(const roots of [[f.dst|1,f.dst+56],[f.dst+56,f.dst|1]])
@@ -121,5 +131,5 @@ try{
         assert.equal(result,expected,"detached "+hex(f.dst));
         if(oracle)assert.equal(native,expected,"native "+hex(f.dst));
     }
-    console.log("PASS 4 cold ADR-fed ARM PC loads in Java (2 via MOV); 50 structural and 8 live mutation refusals"+(oracle?"; 4 native mGBA installs matched":""));
+    console.log("PASS 6 cold ADR-fed ARM PC loads in Java (2 MOV, 2 ADD/SUB); 96 structural and 12 live mutation refusals"+(oracle?"; 6 native mGBA installs matched":""));
 }finally{fs.rmSync(tmp,{recursive:true,force:true});}
