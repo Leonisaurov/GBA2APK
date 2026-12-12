@@ -649,8 +649,7 @@ public final class DirectActivity extends Activity implements InputManager.Input
         final CheatSelectionSession draft;
         final CheatProviders.Provider provider;
         final CheatIndex.Cart cart;
-        final boolean sourced;
-        String title,reasons,catalogEmpty,catalogStamp="";
+        String title,reasons,catalogEmpty,catalogStamp="",revision;
         int unsupportedFormat;
         boolean cached,refreshing,refreshFailed;
         long checkedAtMillis;
@@ -662,19 +661,19 @@ public final class DirectActivity extends Activity implements InputManager.Input
                 b.title,b.reasons,b.catalogEmpty,b.unsupportedFormat,b.draft.entries);
         }
         void confirmedUnchanged(CheatResults next){
-            checkedAtMillis=next.checkedAtMillis;catalogStamp=next.catalogStamp;
+            checkedAtMillis=next.checkedAtMillis;catalogStamp=next.catalogStamp;revision=next.revision;
             cached=false;pending=null;
         }
         int adopt(CheatResults next){
             int withdrawn=draft.replace(next.draft.entries);
-            title=next.title;reasons=next.reasons;catalogStamp=next.catalogStamp;checkedAtMillis=next.checkedAtMillis;
+            title=next.title;reasons=next.reasons;catalogStamp=next.catalogStamp;revision=next.revision;checkedAtMillis=next.checkedAtMillis;
             cached=next.cached;catalogEmpty=next.catalogEmpty;unsupportedFormat=next.unsupportedFormat;
             pending=null;refreshFailed=false;
             return withdrawn;
         }
-        CheatResults(java.util.List<CheatCatalog.Entry> rows,String title,boolean sourced,String reasons,
+        CheatResults(java.util.List<CheatCatalog.Entry> rows,String title,String reasons,
                 CheatProviders.Provider provider,CheatIndex.Cart cart){
-            draft=new CheatSelectionSession(rows);this.title=title;this.sourced=sourced;this.reasons=reasons;
+            draft=new CheatSelectionSession(rows);this.title=title;this.reasons=reasons;
             this.provider=provider;this.cart=cart;
         }
     }
@@ -749,7 +748,8 @@ public final class DirectActivity extends Activity implements InputManager.Input
                     String empty=CheatDiagnostics.catalogEmpty(provider.label,result.edition,result.artifact,
                         result.report,admitted.size());
                     String reasons=result.artifact==null?empty:CheatDiagnostics.explanation(result.report,admitted.size(),refusals);
-                    final CheatResults fresh=new CheatResults(admitted,result.heading(),false,reasons,provider,cart);
+                    final CheatResults fresh=new CheatResults(admitted,result.heading(),reasons,provider,cart);
+                    fresh.revision=result.revision;
                     fresh.catalogStamp="\n\nFuente: "+provider.owner
                         +(result.revision==null?"":" · "+result.revision.substring(0,Math.min(12,result.revision.length())));
                     fresh.checkedAtMillis=result.checkedAtMillis;fresh.cached=offline;fresh.catalogEmpty=empty;
@@ -880,15 +880,12 @@ public final class DirectActivity extends Activity implements InputManager.Input
                 runOnUiThread(()->{
                     if(isFinishing()||isDestroyed())return;
                     if(entries.isEmpty())cheatMessage(catalog?"Ninguna fila coincide con esta ROM exacta":"No encontré códigos en ese formato");
-                    else showCheatChoices(entries,catalog?"Catálogo local · tu edición":"Trucos del archivo",false);
+                    else showCheatChoices(new CheatResults(entries,catalog?"Catálogo local · tu edición":"Trucos del archivo",null,null,cart));
                 });
             }catch(IOException|SecurityException ex){
                 runOnUiThread(()->{if(!isFinishing()&&!isDestroyed())cheatMessage(catalog?"No pude leer el catálogo .tsv":"No pude leer la colección");});
             }
         },"LocalCheatImport").start();
-    }
-    private void showCheatChoices(java.util.List<CheatCatalog.Entry> entries,String title,boolean sourced){
-        showCheatChoices(new CheatResults(entries,title,sourced,null,null,cheatCart));
     }
     // Reopening from Trucos does not issue any new requests.
     private boolean hasCheatResultDraft(){return lastCheatResults!=null&&lastCheatResults.cart==cheatCart;}
@@ -950,11 +947,11 @@ public final class DirectActivity extends Activity implements InputManager.Input
             if(selection.size()==0)return;
             sheet.dialog.dismiss();saveSelectedCheats(selection.selected());
         });
-        if(result.reasons!=null||result.sourced){
+        if(result.reasons!=null||result.provider!=null){
             Button info=sheet.button("ⓘ",()->{
-                if(result.reasons==null){showCheatAttribution();return;}
+                if(result.reasons==null){showCheatAttribution(result);return;}
                 new AlertDialog.Builder(this).setTitle("Compatibilidad de códigos").setMessage(result.reasons+result.catalogStamp)
-                    .setNegativeButton(result.sourced?"Fuente":null,(d,w)->showCheatAttribution())
+                    .setNegativeButton(result.provider==null?null:"Fuente",(d,w)->showCheatAttribution(result))
                     .setPositiveButton("Cerrar",null).show();
             });
             info.setTextSize(19);info.setContentDescription(result.reasons==null?"Fuente y licencia":"Detalles de compatibilidad");
@@ -1015,10 +1012,14 @@ public final class DirectActivity extends Activity implements InputManager.Input
         refresh.run();sheet.show();
         sheet.list.post(()->sheet.list.setSelectionFromTop(selection.firstVisible,selection.scrollTop));
     }
-    private void showCheatAttribution(){
-        new AlertDialog.Builder(this).setTitle("Fuente y licencia")
-            .setMessage("Libretro Database · Revise la fuente y la edición de cada código.\n"
-               +CheatCatalog.SOURCE+"\nhttps://creativecommons.org/licenses/by-sa/4.0/")
+    private void showCheatAttribution(CheatResults result){
+        CheatProviders.Provider provider=result.provider;
+        if(provider==null)return;
+        String source=provider.sourcePage(result.revision);
+        String license=provider==CheatProviders.LIBRETRO?"\nhttps://creativecommons.org/licenses/by-sa/4.0/":"";
+        new AlertDialog.Builder(this).setTitle("Fuente · "+provider.label)
+            .setMessage(result.title+"\n"+provider.owner+"\n"+source+license)
+            .setNeutralButton("Abrir fuente",(dialog,which)->openCheatSource(source))
             .setPositiveButton("Cerrar",null).show();
     }
     private void saveSelectedCheats(java.util.List<CheatCatalog.Entry> selection){

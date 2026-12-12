@@ -17,6 +17,11 @@ final class CheatProviders {
             this.consent=consent;this.lookup=lookup;
         }
         boolean enabled(){return lookup!=null;}
+        // Use the registered source, never a link from a downloaded catalog.
+        String sourcePage(String revision){
+            return "libretro".equals(id)&&revision!=null&&revision.matches("[a-f0-9]{40}")
+                ?home+"/tree/"+revision:home;
+        }
         Result find(CheatIndex.Cart cart)throws IOException{
             if(!enabled())throw new IOException(disabledReason);
             return lookup.find(this,cart);

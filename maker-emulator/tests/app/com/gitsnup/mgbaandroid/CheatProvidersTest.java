@@ -26,6 +26,10 @@ public final class CheatProvidersTest {
         CheatProviders.Result r=p.find(BPEE);
         check(r.provider==p&&r.provider.owner.equals("Libretro Database")&&r.heading().equals("Libretro · "+title));
         check(rev.equals(r.revision)&&r.artifact.contains(rev+"/cht/")&&r.rows.size()==1);
+        check(p.sourcePage(r.revision).equals(CheatCatalog.SOURCE+"/tree/"+rev));
+        for(String untrusted:new String[]{null,"", "abcdef", "../main", "https://invalid.example/"})
+            check(p.sourcePage(untrusted).equals(CheatCatalog.SOURCE));
+        check(CheatProviders.MISTER.sourcePage(rev).equals(CheatProviders.MISTER.home));
         check(p.find(BPES).artifact==null);
         Random rng=new Random(20261210);
         int combinations=0;
