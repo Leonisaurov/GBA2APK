@@ -798,9 +798,32 @@ function classify(rom,bank,details=false){
                     site:bank.dest+p-start,condition:cond,baseReg:(instr>>>16)&15,
                     writeback:!!(instr&0x00200000),registerMask:instr&0xffff,
                     modeSource:"SPSR",targetSource:"memory",proof:"unproved"});
+                // An owned singleton LDM Rn,{PC} with no writeback has
+                // exactly one bus transaction. Its address is the proved
+                // adjacent ADR plus the block mode's singleton lane.
+                const rn=(instr>>>16)&15,adr=prev===p-4?w(prev):0,alu=(adr&0xfff00000)>>>0;
+                let admitted=false;
+                if(rn<13&&(instr&0x0060ffff)===0x8000&&
+                    (alu===0xe2800000||alu===0xe2400000)&&(adr>>>16&15)===15&&(adr>>>12&15)===rn){
+                    const byte=adr&255,rot=(adr>>>8&15)*2,
+                        imm=((byte>>>rot)|(byte<<((32-rot)&31)))>>>0,
+                        base=p+4+(alu===0xe2800000?imm:-imm),
+                        at=base+((instr&0x01000000)?((instr&0x00800000)?4:-4):0);
+                    if(base>=start&&base<end&&at>=start&&at+4<=end&&((base|at)&3)===0&&
+                        (at+4<=prev||at>=p+4)){
+                        const target=w(at),site=start+target-bank.dest;
+                        if(!(target&3)&&site>=start&&site+4<=end&&site!==at&&
+                            (site+4<=prev||site>=p+4)){
+                            links.set(key,prev);pool(at);edge(site,false);
+                            guardedCalls.push({offset:p-start,reg:rn,baseAddress:bank.dest+base-start,
+                                literalOffset:at-start,target,...(cond===14?{}:{condition:cond})});
+                            admitted=true;
+                        }
+                    }
+                }
                 // Empty LDM also fetches a PC from memory. Unlike the
                 // ordinary LDM SP!,{...,PC} form, don't assume a return.
-                if(!(instr&65535)||((instr>>>16)&15)!==13){
+                if(!admitted&&(!(instr&65535)||rn!==13)){
                     findings.add("control ARM indirecto");
                     unresolved.add(bank.dest+p-start);
                 }
