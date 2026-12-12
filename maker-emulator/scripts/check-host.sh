@@ -47,3 +47,6 @@ python3 scripts/check-public-coop-apk.py
   "$P"/{DirectCableAttempt,ClassicInvitationRetention,ClassicPermissionFence}.java \
   tests/app/com/gitsnup/mgbaandroid/ClassicTransportIsolationTest.java
 "$JAVA" -cp "$OUT" com.gitsnup.mgbaandroid.ClassicTransportIsolationTest
+"$JAVA" -m jdk.compiler/com.sun.tools.javac.Main -source 8 -target 8 -d "$OUT" \
+  "$P/DirectCoopInvitationCancel.java" tests/app/com/gitsnup/mgbaandroid/DirectCoopInvitationCancelTest.java
+"$JAVA" -cp "$OUT" com.gitsnup.mgbaandroid.DirectCoopInvitationCancelTest

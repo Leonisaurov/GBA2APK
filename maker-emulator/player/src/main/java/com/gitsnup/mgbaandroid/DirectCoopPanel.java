@@ -188,8 +188,8 @@ final class DirectCoopPanel {
                 if(current(p)){
                     String code=host.invite.encode();
                     AlertDialog invitation=new AlertDialog.Builder(activity).setTitle("Tu invitación de un solo uso")
-                        .setMessage(code).setNegativeButton("Cancelar",(d,w)->stop())
-                        .setPositiveButton("Copiar",null).setOnCancelListener(d->stop()).create();
+                        .setMessage(code).setNegativeButton("Cancelar",(d,w)->cancelHostInvitation(p,d))
+                        .setPositiveButton("Copiar",null).setOnCancelListener(d->cancelHostInvitation(p,d)).create();
                     show(invitation);
                     invitation.getButton(AlertDialog.BUTTON_POSITIVE).setOnClickListener(v->{
                         ClipboardManager cb=(ClipboardManager)activity.getSystemService(Context.CLIPBOARD_SERVICE);
@@ -216,6 +216,10 @@ final class DirectCoopPanel {
                 catch(InterruptedException ex){Thread.currentThread().interrupt();return false;}
             });
         }finally{p.host=null;}
+    }
+    private void cancelHostInvitation(Attempt expected,android.content.DialogInterface prompting){
+        // OnCancel may be delivered after the prompt was hidden; identity, not visibility, owns it.
+        DirectCoopInvitationCancel.run(dialog==prompting,current(expected),this::stop);
     }
     void stop(){
         Attempt p=attempt;attempt=null;if(p!=null)p.stop();
