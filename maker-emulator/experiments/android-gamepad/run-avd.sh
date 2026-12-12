@@ -23,7 +23,7 @@ trap cleanup EXIT
 installed=1
 # Keep both streams visible and record ADB/tee status separately from the
 # instrumentation's own status; an ADB timeout must never be mistaken for PASS.
-if timeout -k 10 320 "${a[@]}" shell am instrument -w -r \
+if timeout -k 10 420 "${a[@]}" shell am instrument -w -r \
     "$abi_fixed/com.gitsnup.mgbaandroid.GamepadInputProbe" 2>&1 |
     tee "$tmp/receipt"; then
     statuses=("${PIPESTATUS[@]}")

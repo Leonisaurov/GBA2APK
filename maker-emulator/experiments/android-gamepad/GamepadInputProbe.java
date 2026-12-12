@@ -8,6 +8,8 @@ import android.graphics.Rect;
 import android.view.View;
 import android.view.accessibility.AccessibilityNodeInfo;
 import android.os.Bundle;
+import android.os.Handler;
+import android.os.HandlerThread;
 import android.os.ParcelFileDescriptor;
 import android.os.SystemClock;
 import android.view.InputDevice;
@@ -18,6 +20,7 @@ import java.io.InputStreamReader;
 import java.lang.reflect.Field;
 import java.nio.charset.StandardCharsets;
 import java.util.function.BooleanSupplier;
+import java.util.concurrent.ConcurrentLinkedDeque;
 
 /** Starts real Player; writes to the stock AOSP guest uinput tool as shell, never as host root. */
 public final class GamepadInputProbe extends Instrumentation {
@@ -29,6 +32,11 @@ public final class GamepadInputProbe extends Instrumentation {
     // 0/1 active pads, 2 keyboard, 3..5 differential probes run only on first pad failure.
     private final FileOutputStream[] writers=new FileOutputStream[6];
     private final Feed[] out=new Feed[6],err=new Feed[6];
+    private final ConcurrentLinkedDeque<String> publication=new ConcurrentLinkedDeque<>();
+    private final long[] submitted=new long[6];
+    private HandlerThread inputObserverThread;
+    private InputManager.InputDeviceListener inputObserver;
+    private InputManager observedManager;
     private static final class Feed {
         final StringBuilder text=new StringBuilder();
         volatile boolean ended;
@@ -76,6 +84,7 @@ public final class GamepadInputProbe extends Instrumentation {
         require(pipes!=null&&pipes.length==3,"guest shell did not expose independent stdout and stderr");
         out[slot]=new Feed(pipes[0],slot+"-out");err[slot]=new Feed(pipes[2],slot+"-err");
         writers[slot]=new ParcelFileDescriptor.AutoCloseOutputStream(pipes[1]);
+        submitted[slot]=SystemClock.uptimeMillis();
         write(slot,config);
         write(slot,"{\"command\":\"sync\",\"id\":1,\"syncToken\":\"maker-hid-"+slot+"\"}");
     }
@@ -89,14 +98,44 @@ public final class GamepadInputProbe extends Instrumentation {
             +"16,17,18,19,20,21,22,23,24,25,30,31,32,33,34,35,36,37,38,44,45,46,47,48,49,50]}]}");
     }
     private boolean synced(int slot){return out[slot]!=null&&out[slot].data().contains("\"maker-hid-"+slot+"\"");}
+    private void watchPublicInputManager(InputManager im){
+        observedManager=im;
+        inputObserverThread=new HandlerThread("HID application publication observer");
+        inputObserverThread.start();
+        inputObserver=new InputManager.InputDeviceListener(){
+            private void capture(String kind,int id){
+                InputDevice d=im.getInputDevice(id);
+                publication.add(SystemClock.uptimeMillis()+":"+kind+":"+id+":"+(d==null?"none":
+                    d.getName()+":"+d.getVendorId()+"/"+d.getProductId()+":"+Integer.toHexString(d.getSources())));
+                while(publication.size()>32)publication.poll();
+            }
+            @Override public void onInputDeviceAdded(int id){capture("added",id);}
+            @Override public void onInputDeviceChanged(int id){capture("changed",id);}
+            @Override public void onInputDeviceRemoved(int id){capture("removed",id);}
+        };
+        im.registerInputDeviceListener(inputObserver,new Handler(inputObserverThread.getLooper()));
+    }
     private void available(InputManager im,int slot,String name){
-        long stop=SystemClock.uptimeMillis()+20000;
+        // Guest uinput sync confirms that its device command ran. Shell creation
+        // and InputReader logging do not mean an application's cached IDs changed.
+        long stop=SystemClock.uptimeMillis()+30000;
+        while(!synced(slot)&&!out[slot].ended&&SystemClock.uptimeMillis()<stop)SystemClock.sleep(200);
+        require(synced(slot),name+": no stock uinput sync, exited="+out[slot].ended);
+        long ack=SystemClock.uptimeMillis();
+        phase(name+": guest sync after "+(ack-submitted[slot])+" ms");
+        stop=ack+35000;
         do{
-            if(synced(slot)&&lookup(im,slot)!=null)return;
-            if(out[slot].ended&&lookup(im,slot)==null)break;
-            SystemClock.sleep(120);
+            InputDevice device=lookup(im,slot);
+            if(device!=null){
+                phase(name+": Android API published exact "+device.getName()+" id="+device.getId()
+                    +" at +"+(SystemClock.uptimeMillis()-ack)+" ms");
+                return;
+            }
+            if(out[slot].ended)break;
+            SystemClock.sleep(200);
         }while(SystemClock.uptimeMillis()<stop);
-        throw new AssertionError(name+": registered="+(lookup(im,slot)!=null)+" synced="+synced(slot));
+        throw new AssertionError(name+": guest sync received but exact Android InputManager id never published; exited="
+            +out[slot].ended+"; "+publication);
     }
     private void describe(InputManager im,Bundle result){
         for(int slot=0;slot<writers.length;slot++)if(out[slot]!=null){
@@ -105,6 +144,7 @@ public final class GamepadInputProbe extends Instrumentation {
                 +" source=0x"+Integer.toHexString(device==null?0:device.getSources())
                 +" synced="+synced(slot)+" exit="+out[slot].ended+" stdout="+out[slot].data()+" stderr="+err[slot].data());
         }
+        result.putString("android_input_callbacks",publication.toString());
         StringBuilder list=new StringBuilder();
         for(int id:im.getInputDeviceIds()){
             InputDevice d=im.getInputDevice(id);
@@ -193,11 +233,11 @@ public final class GamepadInputProbe extends Instrumentation {
         openPadMenu(a);
         await("empty HID state",()->node("Ningún mando detectado")!=null);
         keyboard();
-        await("keyboard recognized by Android",()->lookup(im,2)!=null);
+        available(im,2,"keyboard while menu open");
         require(node(PREFIX+"2")==null&&node("Ningún mando detectado")!=null,"keyboard surfaced as gamepad");
         remove(2);await("keyboard detached",()->lookup(im,2)==null);
-        register(0);await("Bluetooth-labelled HID appears in open Player menu",()->node(PREFIX+"0")!=null);
-        register(1);await("USB-labelled HID appears beside first pad",()->node(PREFIX+"1")!=null&&node(PREFIX+"0")!=null);
+        register(0);available(im,0,"Bluetooth-labelled pad while menu open");await("Bluetooth-labelled HID appears in open Player menu",()->node(PREFIX+"0")!=null);
+        register(1);available(im,1,"USB-labelled pad while menu open");await("USB-labelled HID appears beside first pad",()->node(PREFIX+"1")!=null&&node(PREFIX+"0")!=null);
         tapLabel("Cerrar Mando físico");
         await("Player focus after closing menu",()->{
             boolean[] yes={false};runOnMainSync(()->yes[0]=a.hasWindowFocus());return yes[0];
@@ -221,6 +261,7 @@ public final class GamepadInputProbe extends Instrumentation {
         Field core=DirectActivity.class.getDeclaredField("core");core.setAccessible(true);
         InputState state=(InputState)input.get(a);
         InputManager im=a.getSystemService(InputManager.class);
+        watchPublicInputManager(im);
         await("real Player initial focus and initialized native core",()->{
             final boolean[] active={false};
             runOnMainSync(()->{try{active[0]=a.hasWindowFocus()&&core.getLong(a)!=0;}
@@ -262,7 +303,7 @@ public final class GamepadInputProbe extends Instrumentation {
         send(0,EV_ABS,ABS_X,0);
 
         register(1);
-        await("second USB-labelled Android device",()->lookup(im,1)!=null);
+        available(im,1,"second USB-labelled Android device");
         send(1,EV_KEY,BTN_EAST,1);check(state,B,"gamepad B down on second pad");
         send(0,EV_KEY,BTN_SOUTH,1);check(state,A|B,"two devices preserve independent holds");
         remove(0);await("actual Android device removal",()->lookup(im,0)==null);
@@ -294,6 +335,8 @@ public final class GamepadInputProbe extends Instrumentation {
         }
         finally{
             for(int i=0;i<writers.length;i++)try{remove(i);}catch(Exception ignored){}
+            if(inputObserver!=null)observedManager.unregisterInputDeviceListener(inputObserver);
+            if(inputObserverThread!=null)inputObserverThread.quitSafely();
             if(a!=null){DirectActivity close=a;runOnMainSync(close::finish);}
             finish(status,result);
         }

@@ -7,7 +7,7 @@ top="$(git rev-parse --show-toplevel)"
 jar="$ANDROID_SDK35_DIR/android.jar"
 test -s "$jar"
 grep -Eq '^AndroidVersion.ApiLevel[[:space:]]*=[[:space:]]*35$' "$ANDROID_SDK35_DIR/source.properties"
-test "$(git -C "$top" rev-parse HEAD^^^{tree})" = 79dc86051689f54211d3b2aeb4176d350fd7de4a
+test "$(git -C "$top" rev-parse HEAD^^^^{tree})" = 79dc86051689f54211d3b2aeb4176d350fd7de4a
 # Check all Player/shared sources equal the parent candidate. Compilation uses
 # those exact files (not copies modified by the instrumentation test).
 test -z "$(git -C "$top" diff --name-only HEAD^ -- maker-emulator/player maker-emulator/shared)"

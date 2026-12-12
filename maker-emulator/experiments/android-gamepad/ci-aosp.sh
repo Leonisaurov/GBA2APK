@@ -5,7 +5,7 @@ cd "$(dirname "$0")"
 branch=refs/heads/maker-gamepad-hid-exact-aosp
 [[ ${GITHUB_ACTIONS:-} == true && ${GITHUB_REPOSITORY:-} == Leonisaurov/GBA2APK && ${GITHUB_REF:-} == "$branch" ]] || exit 64
 : "${RUNNER_TEMP:?}" "${GITHUB_SHA:?}" "${JAVA_HOME_21_X64:?}"
-[[ "$(git rev-parse HEAD)" == "$GITHUB_SHA" && "$(git rev-parse HEAD^^{tree})" == 2f487b2d181a37cf85acb599e1d185dc1938d597 && "$(git rev-parse HEAD^^^{tree})" == 79dc86051689f54211d3b2aeb4176d350fd7de4a ]] || exit 65
+[[ "$(git rev-parse HEAD)" == "$GITHUB_SHA" && "$(git rev-parse HEAD^^{tree})" == d7eadfa547855cc1f45b526d97dd81fb7a27e8aa && "$(git rev-parse HEAD^^^{tree})" == 2f487b2d181a37cf85acb599e1d185dc1938d597 && "$(git rev-parse HEAD^^^^{tree})" == 79dc86051689f54211d3b2aeb4176d350fd7de4a ]] || exit 65
 test -z "$(git diff --name-only HEAD^ HEAD | grep -Ev '^([.]github/workflows/maker-gamepad-hid-exact-aosp[.]yml|maker-emulator/experiments/android-gamepad/[^/]+)$' || true)"
 umask 077
 lab="$(mktemp -d "$RUNNER_TEMP/maker-gamepad-hid.XXXXXXXX")"
