@@ -27,13 +27,38 @@ public final class CoverComparisonTest {
         comparison.failure(WIKIMEDIA,"One","No se pudo consultar");
         check(comparison.status(1,0,0,0).equals("1 portada · 2 fuentes no disponibles")
             &&result.previews[0]!=null,"both fail but a prior exact-query preview is still usable");
-        comparison.beginSearch(Collections.singletonMap(WIKIMEDIA,"Other"));
+        comparison.beginSearch(Collections.singletonMap(WIKIMEDIA,"Other"),true);
         check(comparison.status(0,0,0,1).equals("Buscando portadas…"),"old failures leave the current search");
         comparison.record(WIKIMEDIA,"Other",Collections.singletonList("Other art"),null);
         check(comparison.status(1,0,0,0).equals("1 portada"),"healthy result resets status");
     }
+    private static void canceledExplicitSearch(){
+        CoverComparison<String> fresh=new CoverComparison<>();
+        check(fresh.shouldAutoloadDefault(),"new draft allows automatic default");
+        fresh.beginSearch(Collections.singletonMap(LIBRETRO,"Default · Cualquier región"),false);
+        check(fresh.shouldAutoloadDefault(),"interrupted automatic lookup can retry");
+        fresh.beginSearch(Collections.emptyMap(),true);
+        check(fresh.shouldAutoloadDefault(),"empty unsubmitted filters don't disable the default");
+        fresh.record(LIBRETRO,"Default · Cualquier región",Collections.singletonList("Old art"),null)
+            .keepPreview(0,new byte[]{1,2});
+        fresh.beginSearch(Collections.singletonMap(WIKIMEDIA,"Exact user title"),true);
+        check(fresh.groups().isEmpty(),"custom source immediately detaches previous default art");
+        check(fresh.status(0,0,0,1).equals("Buscando portadas…"),"while the visible lookup is pending");
+        // The gallery cancels its workers on dismissal: no callback writes a row.
+        check(!fresh.hasConsulted()&&!fresh.shouldAutoloadDefault(),
+            "restored empty draft must not contact a deselected default source");
+        check(fresh.status(0,0,0,0).contains("Filtros guardados"),"the user can retry from the retained filters");
+        fresh.beginSearch(Collections.singletonMap(WIKIMEDIA,"Exact user title"),true);
+        CoverComparison.Batch<String> result=fresh.record(WIKIMEDIA,"Exact user title",
+            Collections.singletonList("Exact art"),null);
+        result.keepPreview(0,new byte[]{3,4});
+        check(!fresh.shouldAutoloadDefault()&&fresh.groups().equals(Collections.singletonList(result)),
+            "only explicit exact-source results can appear after retry");
+        check(new CoverComparison<>().shouldAutoloadDefault(),"intent does not leak to another draft");
+    }
     public static void main(String[] args){
         sourceFeedback();
+        canceledExplicitSearch();
         CoverComparison<String> gallery=new CoverComparison<>();
         check(!gallery.hasConsulted()&&gallery.groups().isEmpty(),"unconsented source not shown or fetched");
         List<String> offered=new ArrayList<>(Arrays.asList("Esmeralda Spain front","Esmeralda Spain title","Esmeralda Spain snap"));
@@ -59,10 +84,10 @@ public final class CoverComparisonTest {
         selected.put(LIBRETRO,"Pokémon Esmeralda · España");
         selected.put(WIKIMEDIA,"Pokémon Emerald");
         selected.put(OPENVERSE,"green gemstone");
-        gallery.beginSearch(selected);
+        gallery.beginSearch(selected,true);
         check(gallery.groups().contains(retail)&&retail.previews[0]!=null,"same query keeps visible preview while retrying");
         selected.put(LIBRETRO,"Esmeralda · Europa");
-        gallery.beginSearch(selected);
+        gallery.beginSearch(selected,true);
         check(gallery.groups().equals(Arrays.asList(commons,themed)),"hide old edition while fetching new query");
         gallery.failure(LIBRETRO,"Esmeralda · Europa","HTTP 429");
         CoverComparison.Batch<String> failed=gallery.groups().get(0);
@@ -80,19 +105,19 @@ public final class CoverComparisonTest {
         check(longBatch.items.size()==CoverSearchPlan.MAX_RESULTS,"bounded per-provider result limit");
         selected.put(LIBRETRO,"test");
         selected.remove(OPENVERSE);
-        gallery.beginSearch(selected);
+        gallery.beginSearch(selected,true);
         check(gallery.groups().equals(Arrays.asList(longBatch,commons))
             &&commons.previews[0]!=null,"only opted-in providers stay together while exact-query results are retained");
         selected.remove(WIKIMEDIA);
         selected.put(LIBRETRO,"Otro juego · Japón");
-        gallery.beginSearch(selected);
+        gallery.beginSearch(selected,true);
         check(gallery.groups().isEmpty(),"new search hides both deselected providers and old selected results");
         gallery.failure(LIBRETRO,"Otro juego · Japón","HTTP 429");
         check(gallery.groups().size()==1&&gallery.groups().get(0).items.isEmpty(),
             "failure cannot expose a deselected source");
         selected.put(WIKIMEDIA,"Pokémon Emerald");
-        gallery.beginSearch(selected);
+        gallery.beginSearch(selected,true);
         check(gallery.groups().size()==1,"re-selecting a provider requires a new response");
-        System.out.println("PASS opt-in gallery selection, same-query retention, no stale source/region, failure and memory bounds");
+        System.out.println("PASS opt-in gallery selection, same-query retention, no stale source/region, restored canceled source search, failure and memory bounds");
     }
 }

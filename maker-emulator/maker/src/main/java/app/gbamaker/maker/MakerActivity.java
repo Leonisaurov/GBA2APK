@@ -613,14 +613,14 @@ public final class MakerActivity extends Activity {
         if(!coverDialogActive(stage,owner))return;
         CoverGallery gallery=new CoverGallery(stage,title,owner,search,result,chooseOwnImage);
         gallery.open();
-        if(!stage.coverComparison.hasConsulted()){
+        if(stage.coverComparison.shouldAutoloadDefault()){
             String name=stage.coverIdentity.suggestedQuery(title,stage.patch!=null).trim();
             if(name.length()<2||name.indexOf('/')>=0||name.indexOf('\\')>=0){
                 gallery.setStatus("Edita el título en Filtros y fuentes.",false);
             }else{
                 java.util.EnumMap<CoverProvider,ProviderQuery> defaults=new java.util.EnumMap<>(CoverProvider.class);
                 defaults.put(CoverProvider.LIBRETRO,retailQuery(stage,name,name,0));
-                gallery.load(defaults);
+                gallery.load(defaults,false);
             }
         }
     }
@@ -719,7 +719,7 @@ public final class MakerActivity extends Activity {
             stage.lastCoverSources=java.util.EnumSet.copyOf(chosen.keySet());
             stage.lastCoverTitle=name;stage.lastCoverMotif=theme;stage.lastCoverRegion=region;
             consent.dismiss();
-            gallery.load(chosen);
+            gallery.load(chosen,true);
         });
         refresh.run();
     }
@@ -868,7 +868,7 @@ public final class MakerActivity extends Activity {
             for(java.util.concurrent.Future<?> task:tasks)task.cancel(true);
             tasks.clear();loadingBatches.clear();unavailableTiles.clear();
         }
-        void load(java.util.EnumMap<CoverProvider,ProviderQuery> queries){
+        void load(java.util.EnumMap<CoverProvider,ProviderQuery> queries,boolean explicit){
             if(queries.isEmpty()||!isOpen())return;
             cancelTasks();
             int epoch=searchEpoch;
@@ -876,7 +876,7 @@ public final class MakerActivity extends Activity {
             java.util.EnumMap<CoverProvider,String> requested=new java.util.EnumMap<>(CoverProvider.class);
             for(java.util.Map.Entry<CoverProvider,ProviderQuery> item:queries.entrySet())
                 requested.put(item.getKey(),item.getValue().summary);
-            stage.coverComparison.beginSearch(requested);
+            stage.coverComparison.beginSearch(requested,explicit);
             render(remaining[0]);
             for(java.util.Map.Entry<CoverProvider,ProviderQuery> item:queries.entrySet()){
                 CoverProvider provider=item.getKey();

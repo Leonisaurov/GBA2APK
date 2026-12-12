@@ -24,9 +24,13 @@ final class CoverComparison<T> {
     }
 
     private final EnumMap<CoverProvider,Batch<T>> bySource=new EnumMap<>(CoverProvider.class);
-    void beginSearch(Map<CoverProvider,String> selected){
+    private boolean explicitSearchSubmitted;
+    void beginSearch(Map<CoverProvider,String> selected,boolean explicit){
         // A filter submission is the whole current search, not an addition.
         // Inactive provider cards must disappear before any new callback.
+        if(selected.isEmpty())return;
+        // Keep the user's source choice even if they dismiss before results.
+        if(explicit)explicitSearchSubmitted=true;
         bySource.keySet().retainAll(selected.keySet());
         for(Map.Entry<CoverProvider,String> request:selected.entrySet())
             begin(request.getKey(),request.getValue());
@@ -62,8 +66,10 @@ final class CoverComparison<T> {
         if(unavailable>0)return "No se pudieron cargar las miniaturas"+(failed==0?"":" · "+blocked);
         if(failed>0)return failed==bySource.size()?"No se pudo consultar ninguna fuente":
             "Sin coincidencias · "+blocked;
-        return !bySource.isEmpty()?"Sin portadas en línea":"";
+        if(hasConsulted())return "Sin portadas en línea";
+        return explicitSearchSubmitted?"Filtros guardados. Usa Filtros para volver a buscar.":"";
     }
     boolean hasConsulted(){return !bySource.isEmpty();}
+    boolean shouldAutoloadDefault(){return !explicitSearchSubmitted&&!hasConsulted();}
     List<Batch<T>> groups(){return new ArrayList<>(bySource.values());}
 }
