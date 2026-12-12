@@ -451,6 +451,21 @@ function classify(rom,bank,details=false){
                 const delta=(h(p-4)&255)<<((h(prev)>>>6)&31);
                 links.set(prev*2+1,p-4);links.set(key,prev);
                 edge(p+4+(delta&~1),true);next=false;
+            }else if((instr&0xffc7)===0x4487&&prev===p-2&&p-4>=start&&
+                (h(prev)&0xffc7)===(0x4240|((instr>>>3)&7))&&
+                (h(p-4)&0xff00)===(0x2000|((h(prev)>>>3)&7)<<8)&&
+                origins.get(prev*2+1)?.size===1&&origins.get(prev*2+1).has(p-4)){
+                // MOVS; NEGS; ADD PC: ARMv4T uses PC+4 and clears only
+                // bit 0 of the sum. Keep both flag-setting instructions.
+                const delta=-(h(p-4)&255),target=p+4+(delta&~1),rm=(instr>>>3)&7;
+                if(target>=start&&target+2<=end&&(target+2<=p-4||target>=p+2)){
+                    links.set(prev*2+1,p-4);links.set(key,prev);edge(target,true);
+                    guardedCalls.push({offset:p-start,reg:rm,targets:[delta>>>0]});
+                }else{
+                    findings.add("desplazamiento Thumb copiado fuera de límite");
+                    unresolved.add(bank.dest+p-start+1);
+                }
+                next=false;
             }else if((instr&0xffc7)===0x4487){
                 const rm=(instr>>>3)&7,local=thumbLocalLiteralDisplacement(p,rm,prev);
                 if(local){
