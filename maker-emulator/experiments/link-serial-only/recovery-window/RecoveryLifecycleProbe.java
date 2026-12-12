@@ -153,6 +153,55 @@ public final class RecoveryLifecycleProbe extends Instrumentation {
         checkedMain(player::stopLink);
         eventually(()->fresh.closed.get()==1&&!player.labProbeCableStarted(),4000,"fresh cable did not retire cleanly");
     }
+    private void pausedFreshAdmission(DirectActivity player,Intent original) throws InterruptedException {
+        CountDownLatch entered=new CountDownLatch(1), release=new CountDownLatch(1), drained=new CountDownLatch(1);
+        AtomicBoolean expired=new AtomicBoolean();
+        ReplacementChannel stale=new ReplacementChannel(), fresh=new ReplacementChannel();
+        long successfulStarts=player.labProbeCableStarts();
+        try{
+            checkedMain(()->require(player.labProbePostToOwner(()->{
+                entered.countDown();
+                try{if(!release.await(15,TimeUnit.SECONDS))expired.set(true);}
+                catch(InterruptedException interrupted){Thread.currentThread().interrupt();expired.set(true);}
+            }),"owner barrier did not queue"));
+            require(entered.await(3,TimeUnit.SECONDS),"owner barrier did not enter");
+            checkedMain(()->{
+                player.labProbeOpenWifi(stale);
+                require(player.labProbeCableStarted()&&!player.labProbeOwnsCable()&&stale.closed.get()==0,
+                        "old reservation was not queued before Home");
+            });
+            Log.i(TAG,"fresh_admission_reserved_before_home");
+            require(getUiAutomation().performGlobalAction(AccessibilityService.GLOBAL_ACTION_HOME),
+                    "Home did not dispatch with a pending new cable");
+            eventually(()->!player.labProbeForeground()&&!player.labProbeCableStarted(),4000,
+                    "pause did not synchronously revoke the queued admission");
+            require(stale.closed.get()==0&&stale.livenessChecks.get()==0,
+                    "the blocked owner unexpectedly consulted the old endpoint");
+            Intent front=new Intent(original).addFlags(Intent.FLAG_ACTIVITY_REORDER_TO_FRONT);
+            checkedMain(()->getTargetContext().startActivity(front));
+            eventually(player::labProbeForeground,4000,"same Player Activity did not resume");
+            require(!expired.get(),"owner barrier expired before foreground resumed");
+            checkedMain(()->{
+                player.labProbeOpenWifi(fresh);
+                require(player.labProbeCableStarted()&&!player.labProbeOwnsCable()&&fresh.closed.get()==0,
+                        "fresh approval failed to reserve while old callback was still queued");
+                require(player.labProbePostToOwner(drained::countDown),"owner receipt did not queue");
+            });
+        }finally{release.countDown();}
+        require(drained.await(5,TimeUnit.SECONDS)&&!expired.get(),"owner did not drain the lifecycle callbacks");
+        eventually(()->player.labProbeOwnsCable()&&fresh.modes.get()>0&&fresh.polls.get()>0,4000,
+                "new admission did not survive lifecycle drain");
+        long frames=player.labProbeCableFrames();
+        eventually(()->player.labProbeOwnsCable()&&player.labProbeCableFrames()>frames+2,4000,
+                "fresh cable stopped producing native frames");
+        require(player.labProbeCableStarts()==successfulStarts+1&&stale.closed.get()==1&&
+                stale.livenessChecks.get()==0&&stale.polls.get()==0&&stale.modes.get()==0&&stale.other.get()==0&&
+                fresh.closed.get()==0&&fresh.other.get()==0,
+                "stale admission consulted transport or started a native owner after Home/return");
+        checkedMain(player::stopLink);
+        eventually(()->fresh.closed.get()==1&&!player.labProbeCableStarted(),4000,
+                "fresh cable did not retire once");
+    }
     @Override public void onStart(){
         Bundle out=new Bundle();
         try{
@@ -186,6 +235,8 @@ public final class RecoveryLifecycleProbe extends Instrumentation {
             Log.i(TAG,"replacement_verified_start_transport_eof");
             activePeerEof(player);
             Log.i(TAG,"transport_eof_verified");
+            pausedFreshAdmission(player,intent);
+            Log.i(TAG,"pending_admission_home_return_verified");
 
             DeniedChannel background=new DeniedChannel();
             AlertDialog stale=prompt(player,background);
@@ -200,6 +251,7 @@ public final class RecoveryLifecycleProbe extends Instrumentation {
             out.putString("recovery_lifecycle","RECOVERY_PLAYER_LIFECYCLE_OK");
             out.putString("link_active_eof","LINK_ACTIVITY_ACTIVE_EOF_SOLO_OK");
             out.putString("link_eof_late_inbox","LINK_ACTIVITY_EOF_LATE_INBOX_OK");
+            out.putString("link_home_fresh_admission","LINK_ACTIVITY_HOME_FRESH_ADMISSION_OK");
             out.putString("link_scoped_stop","LINK_ACTIVITY_ACTIVE_SCOPED_STOP_OK");
             out.putString("link_replacement","LINK_ACTIVITY_REPLACEMENT_FIFO_OK");
             out.putString("stream","\nLINK_ACTIVITY_REPLACEMENT_FIFO_OK\nRECOVERY_PLAYER_LIFECYCLE_OK\n");

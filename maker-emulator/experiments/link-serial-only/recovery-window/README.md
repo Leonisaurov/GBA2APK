@@ -372,3 +372,13 @@ continue through at least three poll and native-frame advances. The old packet
 must remain unread, and the retired endpoint must not be polled, checked,
 written, or closed again. This is an isolated Activity/JNI ownership test, not
 a real Wi-Fi, Bluetooth, or USB transport test.
+
+`LINK_ACTIVITY_HOME_FRESH_ADMISSION_OK` fences a fresh approval queued but
+not committed when the user presses Home. The core owner is held until the
+same actual Activity returns to the foreground. While that old admission
+callback is still queued, a second synthetic approval reserves a new
+Wi-Fi generation. After release, the old endpoint must close exactly once
+without any liveness or IO call; the new endpoint is the only native start
+and continues through at least three native frames. This is distinct from
+closing a recovery invitation overlay on Home and from an active transport
+loss. It uses no real Wi-Fi peer or radio and changes no production sources.

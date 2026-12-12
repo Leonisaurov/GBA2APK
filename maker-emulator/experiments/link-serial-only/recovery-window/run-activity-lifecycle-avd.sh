@@ -39,15 +39,17 @@ replacement='INSTRUMENTATION_RESULT: link_replacement=LINK_ACTIVITY_REPLACEMENT_
 scoped_stop='INSTRUMENTATION_RESULT: link_scoped_stop=LINK_ACTIVITY_ACTIVE_SCOPED_STOP_OK'
 active_eof='INSTRUMENTATION_RESULT: link_active_eof=LINK_ACTIVITY_ACTIVE_EOF_SOLO_OK'
 late_inbox='INSTRUMENTATION_RESULT: link_eof_late_inbox=LINK_ACTIVITY_EOF_LATE_INBOX_OK'
+home_admission='INSTRUMENTATION_RESULT: link_home_fresh_admission=LINK_ACTIVITY_HOME_FRESH_ADMISSION_OK'
 code='INSTRUMENTATION_CODE: -1'
 if [[ "$(grep -c '^INSTRUMENTATION_RESULT: recovery_lifecycle=' "$tmp/normalized")" != 1 ||
       "$(grep -c '^INSTRUMENTATION_RESULT: link_replacement=' "$tmp/normalized")" != 1 ||
       "$(grep -c '^INSTRUMENTATION_RESULT: link_scoped_stop=' "$tmp/normalized")" != 1 ||
       "$(grep -c '^INSTRUMENTATION_RESULT: link_active_eof=' "$tmp/normalized")" != 1 ||
       "$(grep -c '^INSTRUMENTATION_RESULT: link_eof_late_inbox=' "$tmp/normalized")" != 1 ||
+      "$(grep -c '^INSTRUMENTATION_RESULT: link_home_fresh_admission=' "$tmp/normalized")" != 1 ||
       "$(grep -c '^INSTRUMENTATION_CODE:' "$tmp/normalized")" != 1 ]] ||
-   ! grep -Fxq "$marker" "$tmp/normalized" || ! grep -Fxq "$replacement" "$tmp/normalized" || ! grep -Fxq "$scoped_stop" "$tmp/normalized" || ! grep -Fxq "$active_eof" "$tmp/normalized" || ! grep -Fxq "$late_inbox" "$tmp/normalized" || ! grep -Fxq "$code" "$tmp/normalized"; then
+   ! grep -Fxq "$marker" "$tmp/normalized" || ! grep -Fxq "$replacement" "$tmp/normalized" || ! grep -Fxq "$scoped_stop" "$tmp/normalized" || ! grep -Fxq "$active_eof" "$tmp/normalized" || ! grep -Fxq "$late_inbox" "$tmp/normalized" || ! grep -Fxq "$home_admission" "$tmp/normalized" || ! grep -Fxq "$code" "$tmp/normalized"; then
   diagnose "$tmp/normalized";exit 1
 fi
-printf '%s\n' "$marker" "$replacement" "$scoped_stop" "$active_eof" "$late_inbox" "$code"
+printf '%s\n' "$marker" "$replacement" "$scoped_stop" "$active_eof" "$late_inbox" "$home_admission" "$code"
 echo 'PASS AOSP lifecycle: local decline, Wi-Fi opt-out, Home pause, and stale consent are fenced'

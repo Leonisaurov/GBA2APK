@@ -142,7 +142,8 @@ if len(sys.argv)==4 and sys.argv[3]=="--lifecycle-probe":
     void labProbeDisableWifi(){disableLanLink();}
     long labProbeSoloFrames(){return labProbeSoloFrames;}
     long labProbeCableFrames(){return labProbeCableFrames;}
-    private volatile long labProbeSoloFrames,labProbeCableFrames;
+    long labProbeCableStarts(){return labProbeCableStarts;}
+    private volatile long labProbeSoloFrames,labProbeCableFrames,labProbeCableStarts;
     void labProbeOpenWifi(DirectLinkOwner.Channel channel){
         startAuthenticatedLink(0,channel,DirectCableAttempt.Transport.WIFI);
     }
@@ -174,6 +175,8 @@ if len(sys.argv)==4 and sys.argv[3]=="--lifecycle-probe":
         }))channel.close();
     }
 ''')
+    inject("                clearActiveCheats();\n                queue.removeCallbacks(tick);",
+           "                ++labProbeCableStarts;\n                clearActiveCheats();\n                queue.removeCallbacks(tick);")
     inject("            if(frame==DirectLinkOwner.SOLO)frame=nativeFrame(core,keys,pixels);",
            "            if(frame==DirectLinkOwner.SOLO){frame=nativeFrame(core,keys,pixels);if(frame>=0)++labProbeSoloFrames;}\n"
            "            else if(frame>=0&&cable.running())++labProbeCableFrames;")
