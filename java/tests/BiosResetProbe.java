@@ -19,7 +19,11 @@ public final class BiosResetProbe {
             g.wb(0x0e000113,(byte)0x19);
             g.wh(IO+0x4,0x5638);
             g.wh(IO+0x20,0x4718);g.wh(IO+0x28,0x4619);
-            g.wh(IO+0x80,0x5555);g.wh(IO+0x128,0x4020);
+            // SOUNDCNT_L is writable only when the PSG is on and masks
+            // reserved bits; compare with the established pre-reset value.
+            g.wh(IO+0x84,0x80);g.wh(IO+0x80,0x5577);g.wh(IO+0x128,0x4020);
+            int soundBefore=g.ldrh(IO+0x80);
+            need(soundBefore!=0,"nonzero sound control setup",mask);
             g.keys(1);g.wh(IO+0x132,0x4001);
             for(int ch=0;ch<4;ch++){
                 int d=IO+0xb0+12*ch,t=IO+0x100+4*ch;
@@ -38,7 +42,7 @@ public final class BiosResetProbe {
             need(g.ldrh(0x03007e00)==0x9c71,"IWRAM BIOS stack boundary",mask);
             need(g.rb(0x0e000113)==0x19,"cartridge save preserved",mask);
             need(g.ldrh(IO)==0x80,"forced blank",mask);
-            need(g.ldrh(IO+0x80)==0x5555&&g.ldrh(IO+0x128)==0x4020,"sound/serial groups not selected",mask);
+            need(g.ldrh(IO+0x80)==soundBefore&&g.ldrh(IO+0x128)==0x4020,"sound/serial groups not selected",mask);
             need(g.keysRegister()==0x3fe,"live held input",mask);
             need(g.ldrh(IO+0x20)==(general?0x100:0x4718),"affine matrix reset",mask);
             need(g.ldrh(IO+0x28)==(general?0:0x4619),"affine origin reset",mask);
@@ -49,7 +53,8 @@ public final class BiosResetProbe {
                 need(raw16(g.io,d+10)==(general?0:0x9000),"DMA control "+ch,mask);
                 need(g.dmaSrc[ch]==(general?0:0x02000100+4*ch),"DMA source latch "+ch,mask);
                 need(g.dmaDst[ch]==(general?0:0x02000200+4*ch),"DMA destination latch "+ch,mask);
-                need(g.ldrh(t)==(general?0:0x4000+ch)&&g.ldrh(t+2)==(general?0:0xc1),"timer "+ch,mask);
+                need(g.ldrh(t)==0x4000+ch&&g.ldrh(t+2)==(general?0:0xc1),"timer frozen count/control "+ch,mask);
+                need(raw16(g.io,t-IO)==(general?0:0x4000+ch),"timer reload "+ch,mask);
             }
             need(g.ldrh(IO+0x200)==(general?0:0x58)&&g.ldrh(IO+0x208)==(general?0:1),"IRQ enable reset",mask);
             need(g.ldrh(IO+0x204)==(general?0:0x4045),"wait-state reset",mask);

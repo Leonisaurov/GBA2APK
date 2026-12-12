@@ -1001,8 +1001,10 @@ public final class Game {
         if(timedVideoArmCount!=null)Arrays.fill(timedVideoArmCount,-1);
         Arrays.fill(dmaSrc,0);Arrays.fill(dmaDst,0);Arrays.fill(dmaRunning,false);
         Arrays.fill(dmaPcm,null);
+        // Clear timer reload/control via the reset, but retain the
+        // stopped counters until a new enable edge loads the zero latch.
         Arrays.fill(io,0x100,0x110,(byte)0);
-        Arrays.fill(timers,0);Arrays.fill(timerTicks,0);
+        Arrays.fill(timerTicks,0);
         put16(io,0x200,0);put16(io,0x202,0);
         put16(io,0x204,0);put16(io,0x208,0);
     }
