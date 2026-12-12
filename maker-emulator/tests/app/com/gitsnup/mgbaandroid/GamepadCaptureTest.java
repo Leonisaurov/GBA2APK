@@ -1,0 +1,37 @@
+package com.gitsnup.mgbaandroid;
+
+public final class GamepadCaptureTest {
+    private static int checks;
+    private static void check(boolean b,String why){checks++;if(!b)throw new AssertionError(why);}
+    private static final class Old {
+        int pressed;
+        void down(int code){pressed=code;}
+        boolean up(int code,boolean canceled){return pressed==code&&!canceled;}
+    }
+    public static void main(String[] args){
+        Old legacy=new Old();
+        legacy.down(96);
+        check(!legacy.up(96,true)&&legacy.up(96,false),"confirm old listener wrongly accepts orphan UP after cancellation");
+        GamepadCapture s=new GamepadCapture();
+        s.down(96,100,0,false);
+        check(!s.up(96,100,true),"canceled UP accepted");
+        check(!s.up(96,100,false),"late duplicate after cancel authorized");
+        s.down(96,102,1,false);
+        check(!s.up(96,102,false),"repeat with no original DOWN authorized");
+        s.down(96,103,0,true);
+        check(!s.up(96,103,false),"canceled DOWN authorized");
+        s.down(96,104,0,false);
+        check(!s.up(96,106,false),"orphan UP from different press authorized");
+        check(!s.up(96,104,false),"abandoned DOWN revived");
+        s.down(96,107,0,false);
+        s.clear(); // Android dialog temporarily loses focus.
+        check(!s.up(96,107,false),"press crossed window focus loss");
+        s.down(96,109,0,false);
+        check(!s.up(97,109,false),"different button completed press");
+        s.down(96,109,1,false);
+        check(s.up(96,109,false),"legitimate press with auto-repeat failed");
+        s.down(96,110,0,false);
+        check(!s.up(96,110,false),"dismissed chooser could commit twice");
+        System.out.println("PASS remap cancellation, orphan release, exact downTime, focus reset and one-shot; checks="+checks);
+    }
+}
