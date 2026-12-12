@@ -63,7 +63,7 @@ public final class DirectActivity extends Activity implements InputManager.Input
     // sockets or expose a menu. UI-thread entry, core-owner execution.
     private void startAuthenticatedLink(int role,DirectLinkOwner.Channel channel,DirectCableAttempt.Transport transport){
         if(channel==null)return;
-        if(!active || closed || cableAttempt.starting() || cable.running() || coopOwner!=null){
+        if(!active || closed || channel.isClosed() || cableAttempt.starting() || cable.running() || coopOwner!=null){
             channel.close(); return;
         }
         final long attempt=cableAttempt.reserve(transport);

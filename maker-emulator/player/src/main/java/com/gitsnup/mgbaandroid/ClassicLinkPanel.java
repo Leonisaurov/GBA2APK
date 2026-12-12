@@ -154,16 +154,27 @@ final class ClassicLinkPanel {
                     channel=ClassicPeerTls.guest(code,transport.getInputStream(),transport.getOutputStream(),transport);
                 }
                 final ClassicAsyncChannel accepted=channel;
-                ui.post(()->ClassicPermissionFence.handoff(usable(),allowed(),keepFresh(a),a.closed.get(),()->{
+                ui.post(()->ClassicPermissionFence.handoff(usable(),allowed(),keepFresh(a),a.closed.get(),
+                    accepted::isClosed,()->{
                     pending=null;
                     clearInvitationCopy();
                     hideDialog();
+                    // Cleanup above can involve Android IPC; RX may have closed in the meantime.
+                    if(accepted.isClosed()){
+                        accepted.close();
+                        message("El otro dispositivo cerró Link Bluetooth antes de conectar.");
+                        return;
+                    }
                     current=accepted;
-                    Toast.makeText(activity,"Bluetooth autorizado. Abre Link dentro del juego.",Toast.LENGTH_SHORT).show();
                     peer.paired(host?0:1,accepted);
+                    if(!accepted.isClosed())
+                        Toast.makeText(activity,"Bluetooth autorizado. Abre Link dentro del juego.",Toast.LENGTH_SHORT).show();
                 },()->{
                     accepted.close();
-                    if(pending==a)cancel();
+                    if(pending==a){
+                        cancel();
+                        if(usable()&&allowed())message("No se pudo completar Link Bluetooth.");
+                    }
                 }));
             }catch(Exception rejected){
                 if(channel!=null)channel.close();

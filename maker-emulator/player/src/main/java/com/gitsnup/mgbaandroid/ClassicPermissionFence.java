@@ -5,9 +5,9 @@ final class ClassicPermissionFence {
     static boolean canApprove(boolean foreground, boolean granted, boolean current, boolean closed) {
         return foreground && granted && current && !closed;
     }
-    static void handoff(boolean foreground, boolean granted, boolean current, boolean closed,
-                        Runnable admitBluetooth, Runnable closeBluetooth) {
-        if(canApprove(foreground,granted,current,closed))admitBluetooth.run();
+    static void handoff(boolean foreground, boolean granted, boolean current, boolean attemptClosed,
+                        java.util.function.BooleanSupplier channelClosed,Runnable admitBluetooth,Runnable closeBluetooth) {
+        if(canApprove(foreground,granted,current,attemptClosed)&&!channelClosed.getAsBoolean())admitBluetooth.run();
         else closeBluetooth.run();
     }
     static boolean invitationClipboard(boolean currentPrompt,boolean focused,boolean foreground,boolean granted){

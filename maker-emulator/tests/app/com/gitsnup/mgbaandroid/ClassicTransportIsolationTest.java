@@ -24,9 +24,9 @@ final class ClassicTransportIsolationTest {
         check(ClassicPermissionFence.mustCancelOnResume(true,granted));
         check(!ClassicPermissionFence.mustCancelOnResume(false,granted));
         int[] paths={0,0};
-        ClassicPermissionFence.handoff(true,granted,true,false,()->paths[0]++,()->paths[1]++);
+        ClassicPermissionFence.handoff(true,granted,true,false,()->false,()->paths[0]++,()->paths[1]++);
         check(paths[0]==0 && paths[1]==1 && cable.current(wifi) && !cable.starting());
-        ClassicPermissionFence.handoff(true,true,true,false,()->paths[0]++,()->paths[1]++);
+        ClassicPermissionFence.handoff(true,true,true,false,()->false,()->paths[0]++,()->paths[1]++);
         check(paths[0]==1 && paths[1]==1); // intact stock grant still admits
     }
     private static void rejectLateInvitation(){
@@ -40,15 +40,28 @@ final class ClassicTransportIsolationTest {
         int[] paths={0,0};
         // The owner returned after the user switched away. Even with a
         // valid permission and completed TLS, the delayed timer is no excuse.
-        ClassicPermissionFence.handoff(true,true,lease.fresh(end+20_000),false,
-            ()->paths[0]++,()->paths[1]++);
+        ClassicPermissionFence.handoff(true,true,lease.fresh(end+20_000),false,()->false,()->paths[0]++,()->paths[1]++);
         check(paths[0]==0&&paths[1]==1);
         ClassicInvitationDeadline fresh=new ClassicInvitationDeadline(end+20_000);
-        ClassicPermissionFence.handoff(true,true,fresh.fresh(end+20_001),false,
-            ()->paths[0]++,()->paths[1]++);
+        ClassicPermissionFence.handoff(true,true,fresh.fresh(end+20_001),false,()->false,()->paths[0]++,()->paths[1]++);
         check(paths[0]==1&&paths[1]==1);
     }
+    private static void rejectDeadTransportBeforePublication(){
+        java.util.ArrayDeque<Runnable> ui=new java.util.ArrayDeque<>();
+        java.util.concurrent.atomic.AtomicBoolean acceptedClosed=new java.util.concurrent.atomic.AtomicBoolean();
+        int[] approvalsAndDrops={0,0};
+        Runnable task=()->ClassicPermissionFence.handoff(true,true,true,false,acceptedClosed::get,
+            ()->approvalsAndDrops[0]++,()->approvalsAndDrops[1]++);
+        ui.add(task);
+        acceptedClosed.set(true); // RX observes EOF before delayed UI invokes the handoff.
+        ui.remove().run();
+        check(approvalsAndDrops[0]==0&&approvalsAndDrops[1]==1);
+        acceptedClosed.set(false);
+        task.run();
+        check(approvalsAndDrops[0]==1&&approvalsAndDrops[1]==1);
+    }
     public static void main(String[] args){
+        rejectDeadTransportBeforePublication();
         rejectRevokedBluetooth();
         rejectLateInvitation();
         DirectCableAttempt a=new DirectCableAttempt();
