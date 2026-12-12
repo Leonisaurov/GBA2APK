@@ -5,7 +5,7 @@ cd "$(dirname "$0")"
 branch=refs/heads/maker-cheat-provenance-exact-aosp
 [[ ${GITHUB_ACTIONS:-} == true && ${GITHUB_REPOSITORY:-} == Leonisaurov/GBA2APK && ${GITHUB_REF:-} == "$branch" ]] || exit 64
 : "${RUNNER_TEMP:?}" "${GITHUB_SHA:?}" "${JAVA_HOME_21_X64:?}"
-[[ "$(git rev-parse HEAD)" == "$GITHUB_SHA" && "$(git rev-parse HEAD^)" == a0b8cba042208dd0a143abc9535a7d10f863fd59 ]] || exit 65
+[[ "$(git rev-parse HEAD)" == "$GITHUB_SHA" && "$(git rev-parse HEAD^)" == 00ccb8f4fa63800f11c2ae341cfedd44c8a87984 ]] || exit 65
 test -z "$(git diff --name-only HEAD^ HEAD | grep -Ev '^([.]github/workflows/maker-cheat-provenance-exact-aosp[.]yml|maker-emulator/experiments/android-cheat-provenance/[^/]+)$' || true)"
 umask 077
 lab="$(mktemp -d "$RUNNER_TEMP/maker-cheat-provenance.XXXXXXXX")"

@@ -15,18 +15,27 @@ umask 077
 tmp="$(mktemp -d)"
 installed=0
 cleanup(){
-    if ((installed)); then "${a[@]}" uninstall "$abi_fixed" >/dev/null 2>&1 || true; fi
+    if ((installed)); then timeout -k 5 20 "${a[@]}" uninstall "$abi_fixed" >/dev/null 2>&1 || true; fi
     rm -rf -- "$tmp"
 }
 trap cleanup EXIT
 "${a[@]}" install "$2"
 installed=1
-if ! timeout 90 "${a[@]}" shell am instrument -w -r \
-    "$abi_fixed/com.gitsnup.mgbaandroid.CheatProvenanceProbe" > "$tmp/receipt" ||
+# Keep both streams visible and record ADB/tee status separately from the
+# instrumentation's own status; an ADB timeout must never be mistaken for PASS.
+if timeout -k 10 210 "${a[@]}" shell am instrument -w -r \
+    "$abi_fixed/com.gitsnup.mgbaandroid.CheatProvenanceProbe" 2>&1 |
+    tee "$tmp/receipt"; then
+    statuses=("${PIPESTATUS[@]}")
+else
+    statuses=("${PIPESTATUS[@]}")
+fi
+printf 'Maker chooser instrumentation: adb=%s receipt=%s bytes=%s\n' \
+    "${statuses[0]}" "${statuses[1]}" "$(wc -c < "$tmp/receipt")" >&2
+if [[ ${statuses[0]} != 0 || ${statuses[1]} != 0 ]] ||
     ! grep -Fxq "INSTRUMENTATION_RESULT: maker_cheat_provenance=MAKER_CHEAT_PROVENANCE_EXACT_AOSP_OK" "$tmp/receipt" ||
     [[ "$(grep -c '^INSTRUMENTATION_CODE:' "$tmp/receipt")" != 1 ]] ||
     ! grep -Fxq "INSTRUMENTATION_CODE: -1" "$tmp/receipt"; then
-    tail -n 25 "$tmp/receipt" >&2
+    timeout -k 5 15 "${a[@]}" shell dumpsys activity instrumentation >&2 || true
     exit 1
 fi
-cat "$tmp/receipt"

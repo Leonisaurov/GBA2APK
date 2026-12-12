@@ -92,6 +92,12 @@ public final class CheatProvenanceProbe extends Instrumentation {
     private void absent(String name){
         need(rectNode(getUiAutomation().getRootInActiveWindow(),name,false)==null,"unexpected visible "+name);
     }
+    private void phase(String name){
+        Bundle update=new Bundle();
+        update.putString("maker_cheat_provenance_stage",name);
+        android.util.Log.i("MakerCheatProbe",name);
+        sendStatus(1,update);
+    }
     private void verify(DirectActivity a)throws Exception{
         Field installed=field(ACTIVITY,"cheatCart"),library=field(ACTIVITY,"savedCheats"),prefs=field(ACTIVITY,"cheatPrefs");
         long deadline=SystemClock.uptimeMillis()+18000;
@@ -106,6 +112,7 @@ public final class CheatProvenanceProbe extends Instrumentation {
         File original=new File(a.getFilesDir(),"cartridge.gba");
         need(cart!=null&&sb[0]!=null&&sb[0].entries().isEmpty()&&cart.size==512&&cart.rev==1
              &&"QACA".equals(cart.code)&&digest(original).equals(cart.sha),"authored native Player startup");
+        phase("authored native cart ready");
         CheatIndex.Cart other=new CheatIndex.Cart(cart.code,cart.rev+1,cart.size,
             "1111111111111111111111111111111111111111111111111111111111111111");
         String returnState="Exact synthetic catalog · "+cart.code+" · rev. "+cart.rev;
@@ -119,6 +126,7 @@ public final class CheatProvenanceProbe extends Instrumentation {
         Field last=field(ACTIVITY,"lastCheatResults");
         main(()->{show.invoke(a,first);});
         find(returnState,false,null);
+        phase("chooser opened");
         find(ALPHA,true,false);
         tap(find(BETA,true,false));
         find(BETA,true,true);
@@ -132,14 +140,17 @@ public final class CheatProvenanceProbe extends Instrumentation {
             Method changed=result.getDeclaredMethod("changed");changed.setAccessible(true);changed.invoke(first);
         });
         absent("Outside selected edition");
+        phase("first offer and foreign edition checked");
         tap(find("Ver nuevos",false,null));
         find(RENAMED,true,true);
         find(ALPHA,true,false);
         absent(BETA);
+        phase("refresh retained provenance");
         tap(find("Seleccionar todos",false,null));
         find(ALPHA,true,true);find(RENAMED,true,true);
         tap(find("Guardar apagados",false,null));
         find("Trucos",false,null);
+        phase("save invoked");
         find(RENAMED,false,null);
         absent(ALPHA);
         String provenance="Archivo local · "+SOURCE_B+" · QACA · rev. 1";
@@ -162,11 +173,16 @@ public final class CheatProvenanceProbe extends Instrumentation {
         DirectActivity activity=null;
         try{
             Intent go=new Intent(getTargetContext(),DirectActivity.class).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
+            phase("launching Player");
             activity=(DirectActivity)startActivitySync(go);
             verify(activity);
+            phase("all assertions passed, finishing Player");
             done.putString("maker_cheat_provenance","MAKER_CHEAT_PROVENANCE_EXACT_AOSP_OK");
             status=-1;
-        }catch(Throwable t){done.putString("maker_cheat_provenance_failure",t.toString());}
+        }catch(Throwable t){
+            android.util.Log.e("MakerCheatProbe","Assertion or instrumentation failure",t);
+            done.putString("maker_cheat_provenance_failure",android.util.Log.getStackTraceString(t));
+        }
         finally{
             if(activity!=null){DirectActivity close=activity;runOnMainSync(close::finish);}
             finish(status,done);
