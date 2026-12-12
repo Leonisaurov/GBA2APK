@@ -605,6 +605,34 @@ function classify(rom,bank,details=false){
                     }
                     next=cond!==14;
                 }
+            }else if(cond<15&&(instr&0x0f7ff070)===0x071ff000){
+                // LDR{cc} PC,[PC,±Rm,LSL #imm]. The architectural PC
+                // supplies the relocated base; the adjacent unconditional
+                // MOV and the runtime index guard establish the same lane.
+                const rm=instr&15,producer=prev===p-4&&prev>=start?w(prev):0;
+                let admitted=false;
+                if(rm<13&&(producer&0xfffff000)>>>0===((0xe3a00000|(rm<<12))>>>0)){
+                    const rotation=(producer>>>8&15)*2,imm=producer&255,
+                        value=((imm>>>rotation)|(imm<<((32-rotation)&31)))>>>0,
+                        magnitude=(value<<((instr>>>7)&31))>>>0,
+                        at=p+8+((instr&0x00800000)?magnitude:-magnitude);
+                    if(magnitude<=bank.bytes&&at>=start&&at+4<=end&&!(at&3)&&
+                        (at+4<=prev||at>=p+4)){
+                        const target=w(at),site=start+target-bank.dest;
+                        if(!(target&3)&&site>=start&&site+4<=end&&site!==at&&
+                            (site+4<=prev||site>=p+4)){
+                            links.set(key,prev);pool(at);edge(site,false);
+                            guardedCalls.push({offset:p-start,reg:rm,baseAddress:value,
+                                literalOffset:at-start,target,...(cond===14?{}:{condition:cond})});
+                            admitted=true;
+                        }
+                    }
+                }
+                if(!admitted){
+                    findings.add("lectura ARM indirecta al PC");
+                    unresolved.add(bank.dest+p-start);
+                }
+                next=cond!==14;
             }else if((instr&0x0c10f000)===0x0410f000){
                 // ADR [; MOV alias or ADD/SUB immediate]; LDR{cc} PC,[Rn,#±imm]: one
                 // local live word, no writeback or register indexing.
