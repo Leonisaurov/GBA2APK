@@ -63,8 +63,11 @@ final class ClassicLinkPanel {
         if(!allowed()){
             showDialog(new AlertDialog.Builder(activity).setTitle("Link Bluetooth experimental")
                 .setMessage("Solo se conectará con un dispositivo que ya emparejaste. Activa Bluetooth en Android. Para conectar, primero concede el permiso de dispositivos cercanos.")
-                .setNegativeButton("Volver",null).setPositiveButton("Continuar",(d,w)->
-                    activity.requestPermissions(new String[]{Manifest.permission.BLUETOOTH_CONNECT},REQUEST)).create());
+                .setNegativeButton("Volver",null).setPositiveButton("Continuar",(d,w)->{
+                    // Android may dispatch the retired prompt after Home/replacement.
+                    if(dialog==d&&usable()&&!activity.isFinishing()&&!allowed())
+                        activity.requestPermissions(new String[]{Manifest.permission.BLUETOOTH_CONNECT},REQUEST);
+                }).create());
             return;
         }
         BluetoothManager manager=activity.getSystemService(BluetoothManager.class);
