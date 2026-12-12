@@ -24,7 +24,11 @@ str r2,[r1,r5]
 ldr r2,load_seed
 str r2,[r1,r7]
 .endif
+.ifdef OVERFLOW_WAIT
+ldr r6,overflow_boot
+.else
 mov r6,#0x00800000
+.endif
 .if WRAM
 ldr r3,payload_pointer
 ldr r2,payload_limit
@@ -50,6 +54,9 @@ entry: .word payload + T32
 payload_pointer: .word payload
 payload_limit: .word payload_end
 waitcnt: .word CFG
+.ifdef OVERFLOW_WAIT
+overflow_boot: .word (0x00800000 | (OVERFLOW_IRQ << 22) | ((-OVERFLOW_WAIT)&0xffff))
+.endif
 store_seed: .word 0x81e817ee
 load_seed: .word 0xa65d783f
 store_value: .word 0x492eca73
@@ -118,6 +125,18 @@ ldrh r6,[r0]
 str r6,[r4,#4]
 .if MODE & 2
 str r3,[r4,#8]
+.endif
+.ifdef OVERFLOW_WAIT
+.if T32
+movs r3,#1
+lsls r3,#8
+adds r3,#2
+ldrh r3,[r0,r3]
+.else
+add r3,r0,#0x100
+ldrh r3,[r3,#2]
+.endif
+str r3,[r4,#16]
 .endif
 ldr r5,[r1,r5]
 str r5,[r4,#12]

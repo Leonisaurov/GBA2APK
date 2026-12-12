@@ -99,3 +99,26 @@ not be conflated. A real branch is an intentional control, not a
 production repair or exact emulation of a zero-cycle emitted split.
 No timing guess, flag change, runtime instrumentation or global
 scheduling change is part of this experiment.
+
+## Data-beat-driven Timer0 overflow at the detached sample cut
+
+Run `ARM_PREFIX=… MGBA_CORE=… ./overflow-cut.sh` to isolate the consequence
+of the missing WRAM data cost instead of only comparing counter totals.
+The original synthetic payload has a real branch to its Timer0 sample.
+Its aligned store and load operands move together between IWRAM and
+EWRAM, while the assembled timed opcode stream remains identical.
+Each group incurs exactly 14 more stock cycles for EWRAM, for 112 total.
+The four ARM/Thumb × WAITCNT lanes first measure a zero-reload pair,
+then set the overflow period midway between each pair. In stock mGBA
+only the slow lane sets Timer0 IF by the sample. A slow lane with the
+Timer0 IRQ request disabled wraps to the same value but leaves IF clear.
+
+The run checks eight native calibration receipts, 12 native threshold
+receipts and 12 detached functional receipts. Detached Java has an exact
+sample dispatch entry, no ROM (fixture files removed), the empty profile,
+`--audit`, and both timer opt-ins plus cartridge-fetch timing. Java still
+reports a fetch-only count, equal across banks; it misses the stock slow
+lane's Timer0 IF. The fixture checks the data stores/loads and final PC so
+a failure to execute is not a substitute for observing the timing gap.
+CPU IRQ service is not used. No runtime change, IRQ delivery claim,
+global data bus estimate or physical hardware claim.

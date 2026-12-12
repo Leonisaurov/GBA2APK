@@ -14,6 +14,8 @@ public final class MixedTimerProbe {
         final int end = Integer.parseUnsignedInt(args[2],16);
         if (g.R[15] != end) throw new AssertionError(String.format("wrong terminal PC: %08x != %08x",g.R[15],end));
         if (Integer.compareUnsigned(start,end) >= 0) throw new AssertionError("invalid timed span");
-        System.out.println(g.rh(off + 4));
+        if(args.length==4&&args[3].equals("if"))
+            System.out.println(g.rh(off+4)+" "+(g.rw(off+16)&8));
+        else System.out.println(g.rh(off + 4));
     }
 }

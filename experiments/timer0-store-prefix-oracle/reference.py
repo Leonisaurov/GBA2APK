@@ -60,7 +60,10 @@ try:
         if alias:
             readback = written & (0xffff if width == 2 else 0xffffffff)
         assert (mark, loaded, stored) == (1, readback, written), (mark, hex(loaded), hex(stored))
-        print(elapsed)
+        if len(sys.argv)>7 and sys.argv[7]=="if":
+            print(elapsed, struct.unpack_from("<I",state,0x21310)[0]&8)
+        else:
+            print(elapsed)
     finally:
         core.retro_unload_game()
 finally:
