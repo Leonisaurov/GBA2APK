@@ -7,6 +7,8 @@ import hashlib
 import os
 import re
 import struct
+import time
+import xml.etree.ElementTree as ET
 import tempfile
 import zipfile
 from pathlib import Path
@@ -62,9 +64,99 @@ class Player(resume.Device):
     submit_android28_save = retail.Device.submit_android28_save
 
 
+MAKER_ACTIVITY = re.compile(r"(?:^|[\s{])" + re.escape(history.MAKER) + r"/(?:"
+                            + re.escape(history.MAKER) + r")?\.MakerActivity(?=[\s}]|$)")
+
+
+def window_owner(snapshots, activity):
+    for snapshot in snapshots:
+        values = [v for v in re.findall(r"(?m)^\s*mCurrentFocus\s*=\s*(.+)$", snapshot)
+                  if v.strip() != "null"]
+        if not values:
+            continue
+        # Reject a visible foreign or ambiguous foreground; don't use a
+        # resumed record to override an explicitly focused dialog/app.
+        return "maker-window" if len(values) == 1 and MAKER_ACTIVITY.search(values[0]) else "other-window"
+    top = re.findall(r"(?m)^\s*topResumedActivity\s*[:=]\s*(.+)$", activity)
+    top = [value for value in top if value.strip() != "null"]
+    if not top:
+        top = re.findall(r"(?m)^\s*mResumedActivity\s*[:=]\s*(.+)$", activity)
+        top = [value for value in top if value.strip() != "null"]
+    return "maker-resumed" if len(top) == 1 and MAKER_ACTIVITY.search(top[0]) else "unverified"
+
+
+def row_seen(tree, title, package, action):
+    maker = [n for n in tree.iter("node") if n.get("package") == history.MAKER]
+    texts = [n.get("text") for n in maker]
+    buttons = [n for n in maker if n.get("content-desc") == f"{action}: {title}"]
+    return (("home" if any(t in ("GBA2APK Maker", "Juegos anteriores") for t in texts) else "no-home"),
+            f"title={texts.count(title)}", f"package={texts.count(package)}",
+            f"action={len(buttons)}", f"enabled={sum(n.get('enabled') == 'true' for n in buttons)}",
+            "empty-history" if "Todavía no hay juegos en el historial." in texts else "no-empty-marker")
+
+
 class Maker(history.Device):
     # API35 picker behavior already exercised by the isolated battery lab.
     submit_android28_save = retail.Device.submit_android28_save
+
+    def history_foreground(self):
+        def probe(*command):
+            try:
+                return self.run("shell", "dumpsys", *command, timeout=5)
+            except (subprocess.CalledProcessError, subprocess.TimeoutExpired):
+                return ""
+        snapshots = []
+        for section in (("windows",), ("displays",), ()):
+            snapshots.append(probe("window", *section))
+            owner = window_owner(snapshots, "")
+            if owner != "unverified":
+                return owner
+        return window_owner(snapshots, probe("activity", "activities"))
+
+    def cold_history(self, title, package):
+        # Reopen from a fresh Maker process, like the green history check.
+        # Changing the game viewport never defines Maker's portrait gesture.
+        maker = history.MAKER
+        self.run("shell", "am", "force-stop", maker, timeout=15)
+        self.wait_process(stopped=True)
+        self.run("shell", "wm", "size", "400x820")
+        self.screen = (400, 820)
+        start = self.run("shell", "am", "start", "-W", "-n", f"{maker}/{maker}.MakerActivity", timeout=35)
+        assert re.search(r"(?m)^Status:\s*ok\s*$", start), "Cold Maker launch not acknowledged"
+        self.wait_process()
+        print("PASS cold Maker launch acknowledged before history selection", flush=True)
+        action = "Regenerar APK"
+        until = time.monotonic() + 65
+        attempts = moves = 0
+        observed = set()
+        while time.monotonic() < until:
+            try:
+                owner = self.history_foreground()
+                observed.add(owner)
+                if owner not in ("maker-window", "maker-resumed"):
+                    time.sleep(.35)
+                    continue
+                tree = self.fresh_ui_tree("/data/local/tmp/maker-combined-history.xml")
+                attempts += 1
+                state = row_seen(tree, title, package, action)
+                observed.add(" ".join(state))
+                node = history.history_action(tree, title, package, action)
+                # Even the resumed fallback needs the exact unique title,
+                # package and button in one tile of the fresh Maker XML.
+                if node is not None and self.history_foreground() in ("maker-window", "maker-resumed"):
+                    print(f"PASS same Maker history tile has exact title, package and enabled regenerate action ({owner})", flush=True)
+                    return node
+                if state[0] == "home" and attempts % 2 == 0:
+                    # Begin near the leading edge to scroll Maker's outer
+                    # page, not the nested History scroller.
+                    downward = moves % 6 < 4
+                    y0, y1 = (670, 280) if downward else (280, 670)
+                    self.run("shell", "input", "swipe", "50", str(y0), "50", str(y1), "270", timeout=8)
+                    moves += 1
+            except (subprocess.CalledProcessError, subprocess.TimeoutExpired, ET.ParseError):
+                observed.add("ui-probe-unavailable")
+            time.sleep(.35)
+        raise AssertionError("History exact-row witness unavailable: " + "; ".join(sorted(observed)))
 
 
 def app_identity(args, apk, pattern):
@@ -152,10 +244,15 @@ def run(args):
         d.run("shell", "am", "force-stop", pkg, timeout=15)
         d.wait_processes("stopped")
         seed_cache(args, d, pkg, rom, work)
-        ui.open_maker()
-        ui.click(ui.history(title, pkg, "Regenerar APK"))
         rebuilt = work / "regenerated.apk"
-        ui.exported(rebuilt)
+        # AOSP35 Catalog uses ordinary shell for UIAutomator after the
+        # narrow, synthetic cache seed. Restore root only for state reads.
+        catalog.shell_identity(ui, False)
+        try:
+            ui.click(ui.cold_history(title, pkg))
+            ui.exported(rebuilt)
+        finally:
+            catalog.shell_identity(ui, True)
         assert app_identity(args, rebuilt, GAME) == (pkg, title, signer)
         with zipfile.ZipFile(rebuilt) as z:
             assert z.read("assets/game.gba") == data
@@ -163,6 +260,8 @@ def run(args):
         d.wait_processes("stopped")
         assert uid(d, pkg) == old_uid
         assert d.state_fingerprint("quick") == saved, "Quick state changed before the regenerated Player started"
+        d.run("shell", "wm", "size", "400x720")
+        d.wake()
         d.open(pkg)
         d.wait_processes("new", original_pid)
         d.screen = catalog.catalog_viewport(d)
@@ -220,6 +319,25 @@ def self_test():
     assert struct.unpack_from("<I", rom, 0xec)[0] == 0xeb00001b
     assert struct.unpack_from("<I", rom, 0x174)[0] == 0xeaffffde
     assert rom.count(b"SRAM_V113") == 1
+    component = history.MAKER + "/.MakerActivity"
+    activity = f"topResumedActivity=ActivityRecord{{abc u0 {component} t1}}"
+    assert window_owner(("mCurrentFocus=null", f"mCurrentFocus=Window{{ab u0 {component}}}"), "") == "maker-window"
+    assert window_owner(("mCurrentFocus=null", ""), activity) == "maker-resumed"
+    assert window_owner(("mCurrentFocus=Window{ab u0 com.android.documentsui/.Files}",), activity) == "other-window"
+    assert window_owner((), activity + "\n" + activity) == "unverified"
+    assert window_owner((), activity.replace(".MakerActivity", ".OtherActivity")) == "unverified"
+    def sample(t, p, desc):
+        m = history.MAKER
+        return (f'<node package="{m}"><node package="{m}" text="{t}"/><node package="{m}" text="{p}"/>'
+                f'<node package="{m}" class="android.widget.ImageButton" enabled="true" clickable="true" '
+                f'bounds="[10,10][60,60]" content-desc="{desc}"/></node>')
+    game, pkg, action = "Combined", "app.gbamaker.game.g0123456789abcdef", "Regenerar APK"
+    desc = f"{action}: {game}"
+    good = ET.fromstring("<hierarchy>" + sample(game, pkg, desc) + "</hierarchy>")
+    assert history.history_action(good, game, pkg, action) is not None
+    split = ET.fromstring("<hierarchy>" + sample(game, "wrong", desc) + sample("wrong", pkg, "wrong") + "</hierarchy>")
+    assert history.history_action(split, game, pkg, action) is None
+    assert row_seen(split, game, pkg, action)[1:4] == ("title=1", "package=1", "action=1")
     print("PASS combined fixture's exact cold/quick branch and authored SRAM oracle; no Android ran")
 
 
