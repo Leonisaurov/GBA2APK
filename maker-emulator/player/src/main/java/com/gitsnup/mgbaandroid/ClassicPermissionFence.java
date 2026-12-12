@@ -13,6 +13,9 @@ final class ClassicPermissionFence {
     static boolean invitationClipboard(boolean currentPrompt,boolean focused,boolean foreground,boolean granted){
         return currentPrompt&&focused&&foreground&&granted;
     }
+    static boolean invitationSubmit(boolean currentPrompt,boolean foreground,boolean granted){
+        return currentPrompt&&foreground&&granted;
+    }
     static boolean invitationCancel(boolean currentPrompt, boolean currentAttempt, boolean foreground) {
         return currentPrompt && currentAttempt && foreground;
     }

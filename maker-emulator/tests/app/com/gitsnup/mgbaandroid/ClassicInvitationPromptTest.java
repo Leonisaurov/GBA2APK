@@ -53,8 +53,38 @@ public final class ClassicInvitationPromptTest {
         f.cancel(f.prompt,f.attempt);
         need(f.cancelled,"current foreground invitation stopped honoring explicit Cancel");
     }
+    private static final class SubmitFlow {
+        final Object old=new Object(),current=new Object();
+        Object shown=current;
+        boolean foreground=true,granted=true;
+        int reads, invalidNotices, starts;
+        void submit(Object prompt, boolean valid){
+            if(!ClassicPermissionFence.invitationSubmit(shown==prompt,foreground,granted))return;
+            readAndDispatch(valid);
+        }
+        void readAndDispatch(boolean valid){
+            reads++;
+            if(valid)starts++;else {invalidNotices++;shown=new Object();}
+        }
+    }
+    private static void checkSubmit(){
+        SubmitFlow f=new SubmitFlow();
+        f.readAndDispatch(false); // Previous listener parsed even a dismissed/cleared input.
+        need(f.invalidNotices==1&&f.shown!=f.current,"baseline stale callback did not dismiss replacement");
+        f.shown=f.current;f.invalidNotices=0;f.reads=0;
+        f.submit(f.old,false);f.submit(f.old,true);
+        need(f.shown==f.current&&f.invalidNotices==0&&f.starts==0&&f.reads==0,"retired Submit reached parser");
+        f.foreground=false;f.submit(f.current,true);
+        f.foreground=true;f.granted=false;f.submit(f.current,true);
+        need(f.starts==0&&f.reads==0,"background/revoked Submit reached parser");
+        f.granted=true;f.submit(f.current,true);
+        need(f.starts==1&&f.reads==1,"current Submit lost valid invitation");
+        f.submit(f.current,false);
+        need(f.invalidNotices==1&&f.reads==2,"current invalid invitation no longer reported");
+    }
     public static void main(String[] ignored){
         checkCancel();
+        checkSubmit();
         Flow old=new Flow();
         old.showApproval();old.oldCopy(old.attempt);
         need(old.writes==1&&old.copiedHost,"original callback must reproduce stale clipboard write and retention");

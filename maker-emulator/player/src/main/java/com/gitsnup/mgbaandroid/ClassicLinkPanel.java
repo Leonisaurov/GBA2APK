@@ -113,6 +113,7 @@ final class ClassicLinkPanel {
         entry.setImportantForAutofill(android.view.View.IMPORTANT_FOR_AUTOFILL_NO);
         AlertDialog popup=new AlertDialog.Builder(activity).setTitle("Invitación Bluetooth")
             .setView(entry).setNegativeButton("Cancelar",null).setPositiveButton("Conectar",(d,w)->{
+                if(!ClassicPermissionFence.invitationSubmit(dialog==d,usable(),allowed()))return;
                 String code=entry.getText().toString().trim();
                 entry.setText("");
                 try{byte[][] checked=ClassicPeerTls.decode(code);Arrays.fill(checked[1],(byte)0);}
