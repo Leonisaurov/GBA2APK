@@ -33,3 +33,27 @@ including the difference between ROM, copied executable RAM, branch/IRQ
 boundaries, and recently retired DMA. This oracle does not measure those
 contexts, timings, high stores, or physical silicon. It intentionally
 leaves runtime unchanged.
+
+## Straight-line code installed in work RAM
+`node tools/tests/detached-high-read-wram-diagnostic.js [stock-wram-driver]`
+requires a separate native driver, `tools/tests/high-read-wram-mgba.c`,
+built with the same pinned core and C flags. Each constructed image
+cold-installs original, three-instruction probe groups by a genuine guest
+CpuSet and returns to a marker before observation. The two Thumb locations
+have opposite halfword phases. The probe instructions are LDRB, LDRH, and
+LDR; the latter two use aligned and unaligned addresses. The separate
+model transforms the bus source by each access width/lane.
+
+The native results cover 576 reads in IWRAM and EWRAM, of which 384 are
+high addresses. With ARM the model sees the later prefetched word.
+With Thumb in EWRAM it sees the later halfword twice. With Thumb in IWRAM
+the 32-bit bus holds **both** successive halfwords in an order selected
+by the PC's bit 1. For the two tested Thumb LDR sites, that yields
+`24132563` and `256b241b`; duplicating the later halfword across both halves
+fails 32 comparisons. This is one straight-line corridor, not a general
+model of writes near the fetch pipeline, recent DMA, IRQ, or contention.
+
+The AOT startup proof for this CpuSet refuses EWRAM as a code destination,
+so only the 288 IWRAM comparisons include generated Java. Its 96 true
+WRAM lane controls agree; the 192 high reads still falsely alias. The
+EWRAM observations are native-only. No production open-bus policy is added.
