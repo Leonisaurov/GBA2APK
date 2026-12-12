@@ -583,6 +583,30 @@ public final class Game {
         else fetchCycles++;
         fetchNext=address+width;fetchWidth=width;
     }
+    // Only generated --workram-beat-accounting sites call these wrappers.
+    // No host/device edge may be synthesized for a skipped or failed access.
+    private int workramBeat(int a,int width){
+        int wait=raw16(io,0x204);
+        if(!Program.NO_CARTRIDGE||(wait&0x4000)!=0||
+            ((wait&0x000c)!=0&&(wait&0x000c)!=4)||
+            fetchNext<=0x08000000||fetchNext>=0x0a000000||wordObserver!=null||
+            iwramReadObserver!=null||timedRamDma!=null||irqInFlight()||raw16(io,0x208)!=0||
+            (a&(width-1))!=0)return 0;
+        for(int i=0;i<4;i++)if(dmaRunning[i]||(raw16(io,0xba+12*i)&0x8000)!=0)return 0;
+        if(a>=0x02000000&&a<=0x02040000-width)return width==4?6:3;
+        if(a>=0x03000000&&a<=0x03007e00-width)return 1;
+        return 0;
+    }
+    private void finishWorkramBeat(int beats,boolean load){
+        if(beats!=0){
+            fetchCycles+=beats+(load?1:0);
+            fetchNext=-1; // WRAM transfer broke Game Pak sequential fetching.
+        }
+    }
+    void beat_wh(int a,int v){int n=workramBeat(a,2);wh(a,v);finishWorkramBeat(n,false);}
+    void beat_ww(int a,int v){int n=workramBeat(a,4);ww(a,v);finishWorkramBeat(n,false);}
+    int beat_ldrh(int a){int n=workramBeat(a,2),v=ldrh(a);finishWorkramBeat(n,true);return v;}
+    int beat_rw(int a){int n=workramBeat(a,4),v=rw(a);finishWorkramBeat(n,true);return v;}
     boolean endBlock(){return true;}
     void unsupported(String reason) {
         StringBuilder e=new StringBuilder(reason+" PC="+Integer.toHexString(key&~1)

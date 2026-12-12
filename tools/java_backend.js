@@ -298,7 +298,18 @@ function irqTimerMmioCuts(blocks,rom,mixedTimerPrefix=false){
   return out;
 }
 
-module.exports = function emit(dir, rom, entry, blocks, noCartridge, cartFetchTiming, stackFlashLoops=false,strings=[],stringCopies=[],cpuCheckpoints=false,irqScalarBoundaries=false,irqTimerMmioBoundaries=false,experimentalLeaf=null,mixedTimerPrefix=false,fragmentedThumbEntry=false) {
+// Only unshifted, non-writeback register offset scalar transfers. The
+// generated guest operation remains unchanged apart from its timing wrapper.
+function workramBeatOperation(rom,off,thumb){
+  if(off<0||off+(thumb?2:4)>rom.length)return null;
+  const op=thumb?rom.readUInt16LE(off):rom.readUInt32LE(off);
+  if(thumb)return ({0x5000:"ww",0x5200:"wh",0x5800:"rw",0x5a00:"ldrh"})[op&0xfe00]||null;
+  const kind=({0xe7800000:"ww",0xe7900000:"rw"})[(op&0xfff00ff0)>>>0]||
+      ({0xe18000b0:"wh",0xe19000b0:"ldrh"})[(op&0xfff00ff0)>>>0];
+  return kind&&((op>>>16)&15)<13&&((op>>>12)&15)<13&&(op&15)<13?kind:null;
+}
+
+module.exports = function emit(dir, rom, entry, blocks, noCartridge, cartFetchTiming, stackFlashLoops=false,strings=[],stringCopies=[],cpuCheckpoints=false,irqScalarBoundaries=false,irqTimerMmioBoundaries=false,experimentalLeaf=null,mixedTimerPrefix=false,fragmentedThumbEntry=false,workramBeatAccounting=false) {
   if(fragmentedThumbEntry&&(!noCartridge||experimentalLeaf))throw Error("Registro WRAM requiere Java ordinario sin cartucho");
   if(mixedTimerPrefix&&!irqTimerMmioBoundaries)throw Error("Prefijo mixto requiere límites de temporizador");
   if(experimentalLeaf&&irqTimerMmioBoundaries)throw Error("No se pueden combinar ambos modos experimentales");
@@ -351,6 +362,7 @@ module.exports = function emit(dir, rom, entry, blocks, noCartridge, cartFetchTi
     for (let n=0;n<group.length;n++) {
       const b=group[n];
       src.push(`${frameInfo.has(b.key)?"private ":""}static void f${n}(Game g) { int[] R = g.R;\n`);
+      let beat=null;
       for(const line of b.lines){
         if(cartFetchTiming){
           const source=/^\s*\/\* (0x[0-9a-f]+):/i.exec(line);
@@ -358,13 +370,20 @@ module.exports = function emit(dir, rom, entry, blocks, noCartridge, cartFetchTi
             const pc=Number(source[1]),thumb=(b.key&1)!==0;
             const emitted=pc+(b.aliasOf===undefined?0:(b.key&~1)-(b.aliasOf&~1));
             const off=pc-0x08000000;
+            beat=workramBeatAccounting&&b.aliasOf===undefined&&pc>=0x08000000&&pc<0x0a000000?
+              workramBeatOperation(rom,off,thumb):null;
             src.push(`g.fetchTick(${hex(emitted)},${thumb?2:4});`);
             if(thumb&&off>=0&&off+4<=rom.length&&
                 (rom.readUInt16LE(off)&0xf800)===0xf000&&(rom.readUInt16LE(off+2)&0xf800)===0xf800)
               src.push(`g.fetchTick(${hex(emitted+2)},2);`);
           }
         }
-        src.push(lower(line,b.key));
+        let statement=lower(line,b.key);
+        if(beat&&statement.includes(`g.${beat}(`)){
+          statement=statement.replace(`g.${beat}(`,`g.beat_${beat}(`);
+          beat=null;
+        }
+        src.push(statement);
       }
       src.push("}");
     }

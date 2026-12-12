@@ -311,7 +311,7 @@ if(stagedSignedArmWords&&!stagedRelativeArmCases)
 if(stagedRelativeArmCases&&!rootedArmSwitchArg)
   throw new Error("--arm-rooted-switch-staged-cases requiere --arm-rooted-switch");
 if(rootedArmSwitchArg&&(!noCartridge||!javaDir||boundedArmSwitchArg||localArmDispatchArg||
-    ["--cpu-checkpoints","--irq-scalar-boundaries","--irq-timer-mmio-boundaries","--irq-mixed-timer-prefix",
+    ["--cpu-checkpoints","--irq-scalar-boundaries","--irq-timer-mmio-boundaries","--irq-mixed-timer-prefix","--workram-beat-accounting",
      "--experimental-scoped-leaf","--cart-fetch-timing"].some(flag=>process.argv.includes(flag))))
   throw new Error("--arm-rooted-switch requiere Java ordinario sin cartucho ni otros escaneos ARM");
 const rootedArmSwitchProof=rootedArmSwitchArg?require("./rooted-arm-switch-proof"):null;
@@ -358,6 +358,7 @@ localArmPlans.forEach((p,i)=>{
   if(p.publisher)localArmPublishers.set(p.publisher.site,i);
 });
 const cartFetchTiming=process.argv.includes("--cart-fetch-timing");
+const workramBeatAccounting=process.argv.includes("--workram-beat-accounting");
 const cpuCheckpoints=process.argv.includes("--cpu-checkpoints");
 const irqScalarBoundaries=process.argv.includes("--irq-scalar-boundaries");
 const irqTimerMmioBoundaries=process.argv.includes("--irq-timer-mmio-boundaries");
@@ -378,6 +379,9 @@ let iwramByteCopyTimedSites=0;
 
 if(irqScalarBoundaries&&(!javaDir||!noCartridge||!cartFetchTiming||cpuCheckpoints))
   throw new Error("--irq-scalar-boundaries requiere Java sin cartucho y --cart-fetch-timing");
+
+if(workramBeatAccounting&&(!javaDir||!noCartridge||!cartFetchTiming||cpuCheckpoints||scopeArg!==-1||wramBase||wramTrial))
+  throw Error("--workram-beat-accounting requiere temporización de cartucho sin ROM ni otras pruebas de registro");
 
 if(cpuCheckpoints&&(!javaDir||cartFetchTiming))
   throw new Error("--cpu-checkpoints requiere Java sin temporización de fetch de cartucho");
@@ -6105,7 +6109,7 @@ ${musicSource}
   if(wramAdmitted)blocks.splice(0,blocks.length,...wramPlan.blocks);
   const rootedFastSetStage=rootedFastSetCli?.stage(rom,blocks);
   require("./java_backend")(javaDir, rom, entryTarget, blocks, noCartridge, cartFetchTiming,
-    !!(stackFlashLoops&&stackFlashLoops.kinds.size),stringResources,scopedStrings.copies,cpuCheckpoints,irqScalarBoundaries,irqTimerMmioBoundaries,experimentalLeaf,mixedTimerPrefix,wramAdmitted);
+    !!(stackFlashLoops&&stackFlashLoops.kinds.size),stringResources,scopedStrings.copies,cpuCheckpoints,irqScalarBoundaries,irqTimerMmioBoundaries,experimentalLeaf,mixedTimerPrefix,wramAdmitted,workramBeatAccounting);
   if(wramAdmitted)rootedWram.emitRegistration(javaDir,wramPlan);
   if(quietModule){
     const programFile=path.join(javaDir,"Program.java");
@@ -6237,7 +6241,7 @@ ${musicSource}
       rom,blocks,erasedTail,limit:maxBlocks,pending:pendingDirectAtLimit,discarded,
       emit:(dir,candidateBlocks)=>require("./java_backend")(dir,rom,entryTarget,candidateBlocks,noCartridge,cartFetchTiming,
         !!(stackFlashLoops&&stackFlashLoops.kinds.size),stringResources,scopedStrings.copies,cpuCheckpoints,
-        irqScalarBoundaries,irqTimerMmioBoundaries,experimentalLeaf,mixedTimerPrefix)
+        irqScalarBoundaries,irqTimerMmioBoundaries,experimentalLeaf,mixedTimerPrefix,false,workramBeatAccounting)
     });
     summary.armSoftwareBurstCopy=require("./arm-burst-audit").inventory(rom,entryTarget,blocks);
     const ramBiosByService={};
@@ -6292,6 +6296,7 @@ ${musicSource}
     };
     summary.saveMedia=require("./java_backend").saveMedia(rom,noCartridge);
     summary.timing={model:cartFetchTiming?"unbuffered-cart-fetch":"approximate-block-budget",cycleExact:false};
+    if(workramBeatAccounting)summary.workramBeatAccounting={scope:"aligned scalar WRAM transfers from WS0, no prefetch or delivery",deviceRetirement:"legacy-block-boundary"};
     if(iwramByteCopyTiming)summary.timing={model:"iwram-arm-byte-copy-retire",
       scope:"canonical EWRAM to IWRAM ARM postindexed byte loop, legacy budget elsewhere",
       timedSites:iwramByteCopyTimedSites,cycleExact:false};

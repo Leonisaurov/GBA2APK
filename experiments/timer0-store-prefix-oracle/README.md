@@ -122,3 +122,24 @@ lane's Timer0 IF. The fixture checks the data stores/loads and final PC so
 a failure to execute is not a substitute for observing the timing gap.
 CPU IRQ service is not used. No runtime change, IRQ delivery claim,
 global data bus estimate or physical hardware claim.
+
+With an explicit `--workram-beat-accounting` argument to the same script,
+the translator uses the opt-in by that name and leaves default output alone.
+Only simple aligned ARM/Thumb register-offset word/halfword transfers from
+WS0 code qualify. A successfully retired WRAM access charges its individual
+data beats (and one load internal cycle), then marks the *next* fetch
+nonsequential rather than adding an estimated N-S penalty. The load/store
+itself still follows the ordinary path. A failed access is not charged.
+Unaligned or mirror addresses, unsupported WAITCNT, prefetch, enabled
+IME, active/armed DMA and host memory hooks use the old fetch-only path.
+This does not claim bus arbitration or exact timing around other instructions.
+
+The diagnostic requires the relative 112-cycle IWRAM/EWRAM difference and all
+12 Timer0 IF threshold results to match stock. Absolute sample counters
+still have a common offset (13/9 ARM and 7/5 Thumb at WAITCNT 0/0x14).
+Elapsed device time is still applied at ordinary block boundaries; this
+covers the observed IRQ **request** bit at the sample seam, not asynchronous
+CPU IRQ delivery or retire-before-IO when other effects share that block.
+A seven-case probe checks scoped fetch accounting and untouched fallback
+semantics including a failed locked destination. No production default
+or cartridge-specific profile is enabled.
