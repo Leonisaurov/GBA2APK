@@ -28,13 +28,15 @@ public final class RecoveryLifecycleProbe extends Instrumentation {
     }
     private static final class ReplacementChannel implements DirectLinkOwner.Channel {
         final AtomicBoolean peerEof=new AtomicBoolean();
+        final AtomicReference<DirectLinkOwner.Packet> inbox=new AtomicReference<>();
+        final AtomicInteger livenessChecks=new AtomicInteger();
         final AtomicInteger closed=new AtomicInteger(), modes=new AtomicInteger(), other=new AtomicInteger(), polls=new AtomicInteger();
         public boolean send(DirectLinkOwner.Packet p){
             if(p.kind==DirectLinkOwner.MODE)modes.incrementAndGet();else other.incrementAndGet();
             return !isClosed();
         }
-        public DirectLinkOwner.Packet poll(){polls.incrementAndGet();return null;}
-        public boolean isClosed(){return closed.get()!=0||peerEof.get();}
+        public DirectLinkOwner.Packet poll(){polls.incrementAndGet();return inbox.getAndSet(null);}
+        public boolean isClosed(){livenessChecks.incrementAndGet();return closed.get()!=0||peerEof.get();}
         public void close(){closed.incrementAndGet();}
     }
     @Override public void onCreate(Bundle args){super.onCreate(args);start();}
@@ -134,6 +136,20 @@ public final class RecoveryLifecycleProbe extends Instrumentation {
                 "fresh admission after EOF was blocked");
         require(lost.closed.get()==1&&lost.other.get()==0&&fresh.other.get()==0,
                 "link error retried a retired endpoint or generated data without a peer");
+        // A reader already returning from transport IO can publish late into its
+        // own retired inbox. Wire epoch 1 is also valid on the fresh channel.
+        // Keep the stale packet observable instead of filtering on the fixture.
+        int oldPolls=lost.polls.get(), oldChecks=lost.livenessChecks.get(),oldModes=lost.modes.get();
+        int freshPolls=fresh.polls.get();
+        long nativeFrames=player.labProbeCableFrames();
+        DirectLinkOwner.Packet late=new DirectLinkOwner.Packet(DirectLinkOwner.MODE,1,0,1,0);
+        require(late.valid()&&lost.inbox.compareAndSet(null,late),"late packet was not staged");
+        eventually(()->player.labProbeOwnsCable()&&fresh.polls.get()>freshPolls+2&&
+                 player.labProbeCableFrames()>nativeFrames+2,4000,"new cable did not advance after old inbox published");
+        require(lost.inbox.get()==late&&lost.polls.get()==oldPolls&&lost.livenessChecks.get()==oldChecks&&
+                lost.modes.get()==oldModes&&lost.other.get()==0&&lost.closed.get()==1&&
+                fresh.closed.get()==0&&fresh.other.get()==0,
+                "owner consulted or replayed retired endpoint into the fresh cable");
         checkedMain(player::stopLink);
         eventually(()->fresh.closed.get()==1&&!player.labProbeCableStarted(),4000,"fresh cable did not retire cleanly");
     }
@@ -183,6 +199,7 @@ public final class RecoveryLifecycleProbe extends Instrumentation {
 
             out.putString("recovery_lifecycle","RECOVERY_PLAYER_LIFECYCLE_OK");
             out.putString("link_active_eof","LINK_ACTIVITY_ACTIVE_EOF_SOLO_OK");
+            out.putString("link_eof_late_inbox","LINK_ACTIVITY_EOF_LATE_INBOX_OK");
             out.putString("link_scoped_stop","LINK_ACTIVITY_ACTIVE_SCOPED_STOP_OK");
             out.putString("link_replacement","LINK_ACTIVITY_REPLACEMENT_FIFO_OK");
             out.putString("stream","\nLINK_ACTIVITY_REPLACEMENT_FIFO_OK\nRECOVERY_PLAYER_LIFECYCLE_OK\n");

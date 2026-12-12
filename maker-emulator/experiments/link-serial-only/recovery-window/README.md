@@ -363,3 +363,12 @@ Android owner must retire it once, run new native solo frames, and admit a
 fresh ordinary cable without replay or automatic reattachment. This injects
 the channel loss signal: it does not test actual TCP EOF, Android radio or
 permission loss, a peer mid-transfer, or recovery of a real session.
+
+`LINK_ACTIVITY_EOF_LATE_INBOX_OK` extends active transport EOF coverage
+without inferring a real radio callback. Once the fresh Wi-Fi fixture has
+explicitly started, an otherwise-valid MODE packet with the same wire epoch
+is staged in the simulated retired reader's inbox. The fresh endpoint must
+continue through at least three poll and native-frame advances. The old packet
+must remain unread, and the retired endpoint must not be polled, checked,
+written, or closed again. This is an isolated Activity/JNI ownership test, not
+a real Wi-Fi, Bluetooth, or USB transport test.

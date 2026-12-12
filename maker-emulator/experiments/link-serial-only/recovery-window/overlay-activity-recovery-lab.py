@@ -141,7 +141,8 @@ if len(sys.argv)==4 and sys.argv[3]=="--lifecycle-probe":
     AlertDialog labProbeDialog(){return labDecisionDialog;}
     void labProbeDisableWifi(){disableLanLink();}
     long labProbeSoloFrames(){return labProbeSoloFrames;}
-    private volatile long labProbeSoloFrames;
+    long labProbeCableFrames(){return labProbeCableFrames;}
+    private volatile long labProbeSoloFrames,labProbeCableFrames;
     void labProbeOpenWifi(DirectLinkOwner.Channel channel){
         startAuthenticatedLink(0,channel,DirectCableAttempt.Transport.WIFI);
     }
@@ -174,5 +175,6 @@ if len(sys.argv)==4 and sys.argv[3]=="--lifecycle-probe":
     }
 ''')
     inject("            if(frame==DirectLinkOwner.SOLO)frame=nativeFrame(core,keys,pixels);",
-           "            if(frame==DirectLinkOwner.SOLO){frame=nativeFrame(core,keys,pixels);if(frame>=0)++labProbeSoloFrames;}")
+           "            if(frame==DirectLinkOwner.SOLO){frame=nativeFrame(core,keys,pixels);if(frame>=0)++labProbeSoloFrames;}\n"
+           "            else if(frame>=0&&cable.running())++labProbeCableFrames;")
 target.write_text(s)
