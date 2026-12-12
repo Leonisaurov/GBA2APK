@@ -88,10 +88,16 @@ final class DirectLanPanel {
         if(!permitted.getAsBoolean())return;
         if(channel!=null&&channel.isClosed())stop();
         if(channel!=null||attempt!=null){
+            DirectLanWire shownWire=channel;
+            Attempt shownAttempt=attempt;
             show(new AlertDialog.Builder(activity).setTitle("Cable Link")
-                .setMessage(channel==null?"Emparejamiento pendiente.":"Canal cifrado listo. Entra al modo Link de ambos juegos.")
-                .setNeutralButton("Desactivar Link",(d,w)->disable.run())
-                .setNegativeButton("Volver",null).setPositiveButton("Desconectar",(d,w)->stop(true)).create());
+                .setMessage(shownWire==null?"Emparejamiento pendiente.":"Canal cifrado listo. Entra al modo Link de ambos juegos.")
+                .setNeutralButton("Desactivar Link",(d,w)->{
+                    if(currentStatus(d,shownAttempt,shownWire))disable.run();
+                })
+                .setNegativeButton("Volver",null).setPositiveButton("Desconectar",(d,w)->{
+                    if(currentStatus(d,shownAttempt,shownWire))stop(true);
+                }).create());
             return;
         }
         if(DirectLanPresencePanel.supported()){
@@ -148,6 +154,11 @@ final class DirectLanPanel {
                 try{begin(local,DirectLanTls.parse(code.getText().toString()));}
                 catch(Exception ex){toast("Invitación local inválida");}
             }).create());
+    }
+    // A queued status click must not carry over to a replacement dialog or cable.
+    private boolean currentStatus(DialogInterface prompting,Attempt shownAttempt,DirectLanWire shownWire){
+        return dialog==prompting&&attempt==shownAttempt&&channel==shownWire
+            &&permitted.getAsBoolean()&&!activity.isDestroyed()&&!activity.isFinishing();
     }
     private void cancelPreparing(DialogInterface prompting,Attempt expected){
         // Android can dispatch a retired dialog's listener after replacement.
