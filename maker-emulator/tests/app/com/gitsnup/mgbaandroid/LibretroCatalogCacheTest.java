@@ -11,7 +11,8 @@ public final class LibretroCatalogCacheTest {
     private static final String DAT="clrmamepro (\n)\n"+game(EN_TITLE,"BPEE","1F1C08FB",EN)+game(ES_TITLE,"BPES","8C4D3108",ES);
     private static final class Network implements LibretroCheatCatalog.Transport {
         String revision=OLD,etag="\"first\"";
-        boolean offline, brokenCollection, truncatedIndex;
+        boolean offline, truncatedIndex;
+        String brokenCollection;
         final List<String> refTags=new ArrayList<>();
         int indexes,collections;
         @Override public LibretroCheatCatalog.HttpResult get(String address,int bound,String tag)throws IOException{
@@ -31,7 +32,7 @@ public final class LibretroCatalogCacheTest {
             check(address.contains("/"+revision+"/cht/"));
             if(address.contains("Spain"))return new LibretroCheatCatalog.HttpResult(404,null,null);
             check(address.endsWith("Synthetic%20%28USA%29%20%28Rev%201%29%20%28Code%20Breaker%29.cht"));
-            String content=brokenCollection?"bad":OLD.equals(revision)?CHT:CHT.replace("82000000","82000010");
+            String content=brokenCollection!=null?brokenCollection:OLD.equals(revision)?CHT:CHT.replace("82000000","82000010");
             return new LibretroCheatCatalog.HttpResult(200,null,raw(content));
         }
     }
@@ -73,10 +74,17 @@ public final class LibretroCatalogCacheTest {
             net.truncatedIndex=false;
             check(after.refresh(BPEE).match.rows.get(0).codes.startsWith("82000010"));
             check(after.read(BPEE).match.revision.equals(NEW)&&net.indexes==3);
-            net.revision=THIRD;net.etag="\"third\"";net.brokenCollection=true;
-            try{after.refresh(BPEE);throw new AssertionError();}catch(IOException expected){}
-            check(after.read(BPEE).match.revision.equals(NEW));
-            net.brokenCollection=false;
+            net.revision=THIRD;net.etag="\"third\"";
+            for(String bad:Arrays.asList("bad",CHT.replace("cheats = 2","cheats = broken"),
+                    CHT+"cheats = 3\n",CHT+"cheats = invalid duplicate\n")){
+                net.brokenCollection=bad;
+                try{after.refresh(BPEE);throw new AssertionError("Malformed provider header replaced the snapshot");}
+                catch(IOException expected){}
+                LibretroCatalogCache.Snapshot preserved=after.read(BPEE);
+                check(preserved.match.revision.equals(NEW)&&preserved.match.rows.size()==1
+                    &&preserved.match.rows.get(0).codes.startsWith("82000010"));
+            }
+            net.brokenCollection=null;
             check(after.refresh(BPEE).match.revision.equals(THIRD)&&net.indexes==4);
 
             File snapshot=new File(dir,"catalog-"+CheatCatalog.US);

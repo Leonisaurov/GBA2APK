@@ -67,8 +67,11 @@ final class CheatCatalog {
     static ParseReport parseLibretro(InputStream in,int format)throws IOException{
         String s=StandardCharsets.UTF_8.newDecoder().decode(ByteBuffer.wrap(readBytes(in))).toString();
         if(s.startsWith("\uFEFF"))s=s.substring(1);
-        if(!LIBRETRO.matcher(s).find())throw new IOException("Colección Libretro inválida");
-        return parseLibretro(s,format);
+        Matcher headers=LIBRETRO.matcher(s);
+        if(!headers.find()||headers.find())throw new IOException("Cabecera de colección Libretro inválida");
+        ParseReport report=parseLibretro(s,format);
+        if(report.declared<0)throw new IOException("Cantidad de trucos Libretro inválida");
+        return report;
     }
     private static ParseReport parseLibretro(String s,int format){
         Map<Integer,String> names=new TreeMap<>(),codes=new TreeMap<>();
