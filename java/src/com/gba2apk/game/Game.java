@@ -2582,8 +2582,10 @@ public final class Game {
             }
             dmaSrc[i]=s;
             if(dm!=3)dmaDst[i]=d;
-            else if((c&0x200)!=0&&((c&0x3000)==0x1000||(c&0x3000)==0x2000)){
-                // A video repeat issues this burst from its already latched
+            else if((c&0x200)!=0&&((c&0x3000)==0x1000||(c&0x3000)==0x2000||
+                    i==3&&(c&0x3800)==0x3000)){
+                // A video repeat (including DMA3 Display Start, not Game Pak DRQ)
+                // issues this burst from its already latched
                 // address. Only on completion does increment/reload sample
                 // DAD again, affecting the following trigger.
                 dmaDst[i]=(raw16(io,ch+4)|(raw16(io,ch+6)<<16))&(i==3?0xfffffff:0x7ffffff);
