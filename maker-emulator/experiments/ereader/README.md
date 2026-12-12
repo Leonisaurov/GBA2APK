@@ -166,3 +166,13 @@ refuses queued/Link overlap from either order, duplicate and malformed raw
 input, foreign caller thread, and ordinary cartridges. Link attach is tested
 only as admission; no link packets, active-scan link policy, Android bridge,
 real cards or production endpoints are tested.
+
+The same staged Direct check now compares the previous pending-only Link
+gate with a conservative pending-or-SCAN gate. The locally authored guest
+holds Control0 SCAN high after consuming its queued strip. The old gate
+would attach Link while that native scanner was still active. The new
+guard refuses both Link and another strip without changing scanner state,
+frame count, or SRAM. The guest's explicit B-triggered SCAN release admits
+a later Link attempt even though the rendered dots remain cached. This
+lab does not assume every retail title reliably deasserts the signal; a
+product UI would need a way to explain and safely handle that state.

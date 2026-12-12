@@ -63,9 +63,34 @@ int main(int argc,char** argv) {
     assert(!reader_pending(d) && r->dots && r->dots[dot-1]==0 &&
            r->dots[dot]==1 && r->dots[dot+1]==0);
     assert(!memcmp(before,gba->memory.savedata.data,sizeof before));
-    // No queued card remains. This is admission only, not a cable transfer.
+    // The queue is empty but the guest has not deasserted SCAN. Both
+    // observations must be true: dots alone persist and are not a release.
+    assert(reader_scanning(d));
+    struct GBACartEReader beforeRefusals;
+    memcpy(&beforeRefusals,r,sizeof beforeRefusals);
+    const uint32_t frame=d->core->frameCounter(d->core);
+    assert(!reader_queue(d,strip,sizeof strip) && !reader_pending(d));
+#ifdef EREADER_PENDING_ONLY_BASELINE
+    // The previously tested guard let Link attach in this exact state.
     assert(direct_link_begin_game(d,4,0)==DIRECT_LINK_BEGIN_OK);
     direct_link_end_game(d);
+    puts("PASS control reproduced: old pending-only fence admits Link during native SCAN");
+#else
+    assert(direct_link_begin_game(d,4,0)==DIRECT_LINK_BEGIN_FAILED);
+    assert(!memcmp(&beforeRefusals,r,sizeof beforeRefusals) &&
+           d->core->frameCounter(d->core)==frame);
+    assert(!memcmp(before,gba->memory.savedata.data,sizeof before));
+    assert(direct_frame(d,0,pixels)!=UINT32_MAX && reader_scanning(d));
+    assert(direct_link_begin_game(d,5,0)==DIRECT_LINK_BEGIN_FAILED);
+    assert(direct_frame(d,2,pixels)!=UINT32_MAX && !reader_scanning(d));
+    assert(r->dots && r->dots[dot]==1 && !reader_pending(d));
+    assert(!memcmp(before,gba->memory.savedata.data,sizeof before));
+    // Explicit falling edge cleared activity; cached rendered dots do not
+    // matter. This is admission only, not a cable transfer.
+    assert(direct_link_begin_game(d,6,0)==DIRECT_LINK_BEGIN_OK);
+    direct_link_end_game(d);
+    puts("PASS active native SCAN refuses Link without writes, guest deassertion readmits with SRAM intact");
+#endif
     direct_close(d);
     puts("PASS actual Direct backend refuses overlap with a queued e-Reader strip; only the guest A-triggered SCAN consumes it, with SRAM intact");
     return 0;
