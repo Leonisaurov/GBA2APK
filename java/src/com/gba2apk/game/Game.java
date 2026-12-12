@@ -861,7 +861,11 @@ public final class Game {
                 put16(io,0x208,1);waitKind=2;return;
             case 6:case 7: {
                 int a=R[no==6?0:1], b=R[no==6?1:0];
-                int q=b!=0?a/b:(a>=0?-1:1);R[0]=q;R[1]=b!=0?a%b:a;R[3]=Math.abs(q);return;
+                // Stock mGBA completes the three small zero-divisor
+                // inputs. Larger magnitudes can hang on the original BIOS;
+                // do not manufacture a successful quotient for them.
+                if(b==0&&(a< -1||a>1))unsupported("división BIOS por cero no modelada");
+                int q=b!=0?a/b:(a<0?-1:1);R[0]=q;R[1]=b!=0?a%b:a;R[3]=Math.abs(q);return;
             }
             case 8:R[0]=(int)Math.sqrt(Integer.toUnsignedLong(R[0]));return;
             case 9:biosArcTan(R[0]);return;
