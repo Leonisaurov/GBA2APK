@@ -121,3 +121,6 @@ jobs:
             adb -s emulator-5558 logcat -d -v brief EReaderSafLab:I AndroidRuntime:E '*:S' | tail -60
             exit 1
           fi
+          # Distinct scope from DocumentsUI above: the actual Player Activity
+          # owns and continues the same staged native scanner across the fence.
+          bash activity-lab/run-avd.sh emulator-5558
