@@ -326,9 +326,8 @@ public final class DirectActivity extends Activity implements InputManager.Input
         final boolean restoreAtStartup=resumeOnOpen;
         int savedSpeed=getPreferences(MODE_PRIVATE).getInt("preferred_speed",DEFAULT_FAST);
         if(java.util.Arrays.binarySearch(SPEEDS,savedSpeed)>=0)preferredSpeed=savedSpeed;
-        gamepad=new GamepadBindings(this);
         inputManager=(InputManager)getSystemService(INPUT_SERVICE);
-        if(inputManager!=null)inputManager.registerInputDeviceListener(this,new Handler(getMainLooper()));
+        gamepad=new GamepadBindings(this,inputManager);
         owner=new HandlerThread("DirectCoreOwner");
         owner.start();
         queue=new Handler(owner.getLooper());
@@ -402,6 +401,8 @@ public final class DirectActivity extends Activity implements InputManager.Input
     @Override public void onResume(){
         super.onResume();
         active=true;
+        if(inputManager!=null)inputManager.registerInputDeviceListener(this,new Handler(getMainLooper()));
+        if(gamepad!=null)gamepad.resume();
         if(bluetoothPanel!=null)bluetoothPanel.resume();
         rumble.running(true);
         motion.running(true);
@@ -421,6 +422,8 @@ public final class DirectActivity extends Activity implements InputManager.Input
         queue.post(()->{stopCoop();rumble.ownerFrame(core);motion.ownerFrame(core);});
         setSoundActive(false);
         active=false; input.clear(); queue.removeCallbacks(tick);
+        if(inputManager!=null)inputManager.unregisterInputDeviceListener(this);
+        if(gamepad!=null)gamepad.pause();
         if(lanPanel!=null)lanPanel.stop();
         if(bluetoothPanel!=null&&!bluetoothPanel.mayPauseForCopy()){bluetoothPanel.pause();}
         if(coopPanel!=null)coopPanel.stop();
@@ -449,9 +452,16 @@ public final class DirectActivity extends Activity implements InputManager.Input
         if(focused)refreshChatPresentation();else clearChatPresentation();
         if(!focused){input.clear();if(display!=null){display.cancelSpeed();display.clearStick();display.invalidate();}}
     }
-    @Override public void onInputDeviceAdded(int id){}
+    @Override public void onInputDeviceAdded(int id){
+        if(active&&gamepad!=null)gamepad.refresh(id);
+    }
     @Override public void onInputDeviceChanged(int id){onInputDeviceRemoved(id);}
-    @Override public void onInputDeviceRemoved(int id){rumble.deviceChanged(id);input.disconnect(id);if(display!=null)display.invalidate();}
+    @Override public void onInputDeviceRemoved(int id){
+        if(!active)return;
+        rumble.deviceChanged(id);input.disconnect(id);
+        if(gamepad!=null)gamepad.refresh(id);
+        if(display!=null)display.invalidate();
+    }
     static int androidKey(int key){
         switch(key){
             case KeyEvent.KEYCODE_BUTTON_A: case KeyEvent.KEYCODE_BUTTON_X: case KeyEvent.KEYCODE_X: return A;
@@ -473,6 +483,7 @@ public final class DirectActivity extends Activity implements InputManager.Input
         int action=e.getAction();
         if(bit==0 || (action!=KeyEvent.ACTION_DOWN && action!=KeyEvent.ACTION_UP))
             return super.dispatchKeyEvent(e);
+        if(gamepad!=null&&action==KeyEvent.ACTION_DOWN&&!e.isCanceled()&&GamepadBindings.eligible(e))gamepad.used(e.getDevice());
         input.key(e.getDeviceId(),e.getKeyCode(),action==KeyEvent.ACTION_DOWN&&!e.isCanceled()?bit:0);
         if(display!=null)display.invalidate();
         return true;
@@ -487,8 +498,11 @@ public final class DirectActivity extends Activity implements InputManager.Input
     }
     @Override public boolean dispatchGenericMotionEvent(MotionEvent e){
         if(e.isFromSource(InputDevice.SOURCE_JOYSTICK)&& e.getActionMasked()==MotionEvent.ACTION_MOVE){
-            input.motion(e.getDeviceId(),axis(e,MotionEvent.AXIS_X),axis(e,MotionEvent.AXIS_Y),
-                axis(e,MotionEvent.AXIS_HAT_X),axis(e,MotionEvent.AXIS_HAT_Y));
+            float x=axis(e,MotionEvent.AXIS_X),y=axis(e,MotionEvent.AXIS_Y),
+                hx=axis(e,MotionEvent.AXIS_HAT_X),hy=axis(e,MotionEvent.AXIS_HAT_Y);
+            if(gamepad!=null&&(Math.abs(x)>=.55f||Math.abs(y)>=.55f||Math.abs(hx)>=.55f||Math.abs(hy)>=.55f))
+                gamepad.used(e.getDevice());
+            input.motion(e.getDeviceId(),x,y,hx,hy);
             if(display!=null)display.invalidate();
             return true;
         }
@@ -1273,7 +1287,7 @@ public final class DirectActivity extends Activity implements InputManager.Input
         new CompactPlayerDialog(this,"Mandos y accesorios").showSections(
             new CompactPlayerDialog.Section("Cómo jugar",
                 new CompactPlayerDialog.Action("Controles táctiles","En pantalla",true,this::showTouchMenu),
-                new CompactPlayerDialog.Action("Mando físico","Botones y ejes",true,
+                new CompactPlayerDialog.Action("Mando físico",gamepad==null?"Botones y ejes":gamepad.summary(),true,
                     ()->{if(gamepad!=null)gamepad.show(()->{input.clear();display.invalidate();});})),
             new CompactPlayerDialog.Section("Accesorios del cartucho",
                 new CompactPlayerDialog.Action("Sensor solar","",true,()->DirectSolar.offer(this,queue,()->core)),

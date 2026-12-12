@@ -2,6 +2,11 @@ package com.gitsnup.mgbaandroid;
 
 import android.app.Activity;
 import android.app.AlertDialog;
+import android.app.Dialog;
+import android.hardware.input.InputManager;
+import android.os.Build;
+import java.util.ArrayList;
+import java.util.List;
 import android.content.SharedPreferences;
 import android.view.InputDevice;
 import android.view.KeyEvent;
@@ -13,9 +18,15 @@ import static com.gitsnup.mgbaandroid.InputState.*;
 final class GamepadBindings {
     private final Activity activity;
     private final SharedPreferences prefs;
+    private final InputManager manager;
+    private final PadRegistry registry=new PadRegistry();
+    private Dialog list,editor;
+    private PadRegistry.Pad editing;
+    private Runnable clear;
+    private boolean foreground;
 
-    GamepadBindings(Activity activity) {
-        this.activity=activity;
+    GamepadBindings(Activity activity,InputManager manager) {
+        this.activity=activity;this.manager=manager;
         prefs=activity.getSharedPreferences("gamepad-buttons-v1",Activity.MODE_PRIVATE);
     }
     static boolean isPad(InputDevice device) {
@@ -28,75 +39,140 @@ final class GamepadBindings {
         return isPad(e.getDevice())&&(KeyEvent.isGamepadButton(key)||
             (key>=KeyEvent.KEYCODE_DPAD_UP&&key<=KeyEvent.KEYCODE_DPAD_CENTER));
     }
-    private static String entry(InputDevice device,int code) {
-        return device.getDescriptor()+"/"+code;
+    private static String entry(String descriptor,int code){return descriptor+"/"+code;}
+    private static boolean visible(InputDevice d){
+        return isPad(d)&&!d.isVirtual()&&(Build.VERSION.SDK_INT<27||d.isEnabled())
+            &&d.getDescriptor()!=null&&!d.getDescriptor().isEmpty();
+    }
+    void resume(){foreground=true;refresh(-1);}
+    void pause(){
+        foreground=false;
+        registry.refresh(java.util.Collections.emptyList(),-1);
+        if(list!=null)list.dismiss();
+        closeEditor();
+        list=null;clear=null;
+    }
+    void refresh(int changedId){
+        if(!foreground)return;
+        List<PadRegistry.Pad> pads=new ArrayList<>();
+        if(manager!=null)for(int id:manager.getInputDeviceIds()){
+            InputDevice d=manager.getInputDevice(id);
+            if(visible(d))pads.add(new PadRegistry.Pad(id,d.getDescriptor(),d.getName()));
+        }
+        if(!registry.refresh(pads,changedId))return;
+        if(editing!=null&&!live(editing)){
+            boolean wasOpen=editor!=null&&editor.isShowing();
+            closeEditor();
+            if(wasOpen&&clear!=null)drawList();
+        }else if(list!=null&&list.isShowing())drawList();
+    }
+    void used(InputDevice d){
+        if(foreground&&visible(d)&&registry.note(d.getId(),d.getDescriptor())&&list!=null&&list.isShowing())drawList();
+    }
+    String summary(){
+        int size=registry.snapshot().size();
+        return size==0?"Ningún mando detectado":size==1?"1 mando conectado":size+" mandos conectados";
+    }
+    private boolean live(PadRegistry.Pad pad){
+        if(!foreground||!registry.owns(pad)||manager==null)return false;
+        InputDevice d=manager.getInputDevice(pad.id);
+        if(!visible(d)||!pad.descriptor.equals(d.getDescriptor()))return false;
+        for(int other:manager.getInputDeviceIds())if(other!=pad.id){
+            InputDevice second=manager.getInputDevice(other);
+            if(visible(second)&&pad.descriptor.equals(second.getDescriptor()))return false;
+        }
+        return true;
+    }
+    private void closeEditor(){
+        if(editor!=null)editor.dismiss();
+        editor=null;editing=null;
+    }
+    private void track(PadRegistry.Pad pad,Dialog window){
+        editor=window;editing=window==null?null:pad;
+        if(window!=null)window.setOnDismissListener(ignored->{
+            if(editor==window){editor=null;editing=null;}
+        });
     }
     int button(KeyEvent e,int fallback) {
-        if(!eligible(e))return fallback;
-        return GamepadProfile.mapped(prefs.getInt(entry(e.getDevice(),e.getKeyCode()),0),fallback);
+        InputDevice device=e.getDevice();
+        if(!eligible(e)||!visible(device))return fallback;
+        return GamepadProfile.mapped(prefs.getInt(entry(device.getDescriptor(),e.getKeyCode()),0),fallback);
     }
     void show(Runnable clear) {
-        java.util.ArrayList<InputDevice> devices=new java.util.ArrayList<>();
-        for(int id:InputDevice.getDeviceIds()){
-            InputDevice d=InputDevice.getDevice(id);
-            if(isPad(d)&&!d.isVirtual())devices.add(d);
-        }
-        if(devices.isEmpty()){
-            new AlertDialog.Builder(activity).setTitle("Mandos").setMessage(
-                "Conecta un mando Bluetooth o USB reconocido por Android y vuelve a abrir este menú.")
-                .setPositiveButton("Entendido",null).show();
-            return;
-        }
-        CompactPlayerDialog.Action[] rows=new CompactPlayerDialog.Action[devices.size()];
-        for(int i=0;i<rows.length;i++){
-            InputDevice pad=devices.get(i);
-            rows[i]=new CompactPlayerDialog.Action(pad.getName(),"Configurar botones",true,()->select(pad,clear));
-        }
-        new CompactPlayerDialog(activity,"Mando físico").showSections(
-            new CompactPlayerDialog.Section("Mandos conectados",rows));
+        if(!foreground)return;
+        this.clear=clear;
+        refresh(-1);
+        drawList();
     }
-    private void select(InputDevice pad,Runnable clear) {
+    private void drawList(){
+        if(list!=null)list.dismiss();
+        List<PadRegistry.Pad> pads=registry.snapshot();
+        List<CompactPlayerDialog.Action> rows=new ArrayList<>();
+        if(pads.isEmpty())rows.add(new CompactPlayerDialog.Action("Ningún mando detectado",
+            "Empareja un mando Bluetooth en Android o conecta uno por USB. Aparecerá aquí al reconocerlo Android.",
+            false,null));
+        for(PadRegistry.Pad pad:pads){
+            int identical=0,position=0,profiles=0;
+            for(PadRegistry.Pad other:pads){
+                if(pad.descriptor.equals(other.descriptor))profiles++;
+                if(pad.name.equals(other.name)){identical++;if(other.id<=pad.id)position++;}
+            }
+            String name=identical>1?pad.name+" · "+position:pad.name;
+            String status=registry.used(pad)?"Último usado":"Conectado";
+            rows.add(new CompactPlayerDialog.Action(name,status+(profiles==1?" · Configurar botones":
+                " · Desconecta el otro mando del mismo perfil para editar"),profiles==1,
+                ()->{if(live(pad))select(pad,name);else{refresh(-1);drawList();}}));
+        }
+        list=new CompactPlayerDialog(activity,"Mando físico").showSections(new CompactPlayerDialog.Section(
+            "Reconocidos por Android",rows.toArray(new CompactPlayerDialog.Action[0])));
+    }
+    private void select(PadRegistry.Pad pad,String label) {
+        if(!live(pad)){drawList();return;}
         CompactPlayerDialog.Action[] buttons=new CompactPlayerDialog.Action[6];
         CompactPlayerDialog.Action[] directions=new CompactPlayerDialog.Action[GamepadProfile.LABELS.length-buttons.length];
         for(int i=0;i<GamepadProfile.LABELS.length;i++){
             final int pos=i;
             CompactPlayerDialog.Action row=new CompactPlayerDialog.Action(GamepadProfile.LABELS[pos],"",true,
-                ()->capture(pad,pos,clear));
+                ()->capture(pad,pos));
             if(i<buttons.length)buttons[i]=row;else directions[i-buttons.length]=row;
         }
-        new CompactPlayerDialog(activity,pad.getName()).showSections(
+        track(pad,new CompactPlayerDialog(activity,label).showSections(
             new CompactPlayerDialog.Section("Botones",buttons),
             new CompactPlayerDialog.Section("Cruceta",directions),
             new CompactPlayerDialog.Section("Restablecer",
                 new CompactPlayerDialog.Action("Restaurar asignación original","",true,()->{
-                    new AlertDialog.Builder(activity).setTitle("Restaurar asignación original")
+                    if(!live(pad)){closeEditor();drawList();return;}
+                    track(pad,new AlertDialog.Builder(activity).setTitle("Restaurar asignación original")
                         .setMessage("Solo se borrarán los cambios de este mando.")
                         .setPositiveButton("Restaurar",(dialog,which)->{
+                            if(!live(pad))return;
                             SharedPreferences.Editor edit=prefs.edit();
-                            String prefix=pad.getDescriptor()+"/";
+                            String prefix=pad.descriptor+"/";
                             for(String k:prefs.getAll().keySet())if(k.startsWith(prefix))edit.remove(k);
                             edit.apply();clear.run();
                             Toast.makeText(activity,"Asignación original restaurada",Toast.LENGTH_SHORT).show();
-                        }).setNegativeButton("Cancelar",null).show();
-                })));
+                        }).setNegativeButton("Cancelar",null).show());
+                }))));
     }
-    private void capture(InputDevice pad,int pos,Runnable clear) {
+    private void capture(PadRegistry.Pad pad,int pos) {
+        if(!live(pad)){closeEditor();drawList();return;}
         AlertDialog chooser=new AlertDialog.Builder(activity).setTitle("Asignar "+GamepadProfile.LABELS[pos])
             .setMessage("Pulsa y suelta un botón del mando seleccionado. El stick analógico sigue moviendo la cruceta.")
             .setNegativeButton("Cancelar",null).create();
         final int[] pressed={KeyEvent.KEYCODE_UNKNOWN};
         chooser.setOnKeyListener((dialog,key,e)->{
-            if(!eligible(e)||pad.getId()!=e.getDeviceId()||
-               !pad.getDescriptor().equals(e.getDevice().getDescriptor()))return false;
+            if(!live(pad)||!eligible(e)||pad.id!=e.getDeviceId()||
+               !pad.descriptor.equals(e.getDevice().getDescriptor()))return false;
             if(e.getAction()==KeyEvent.ACTION_DOWN&&e.getRepeatCount()==0)
                 pressed[0]=key;
             if(e.getAction()==KeyEvent.ACTION_UP&&pressed[0]==key&&!e.isCanceled()){
-                prefs.edit().putInt(entry(pad,key),GamepadProfile.TARGETS[pos]).apply();
+                prefs.edit().putInt(entry(pad.descriptor,key),GamepadProfile.TARGETS[pos]).apply();
                 clear.run(); chooser.dismiss();
                 Toast.makeText(activity,"Botón asignado",Toast.LENGTH_SHORT).show();
             }
             return true;
         });
+        track(pad,chooser);
         chooser.show();
     }
 }

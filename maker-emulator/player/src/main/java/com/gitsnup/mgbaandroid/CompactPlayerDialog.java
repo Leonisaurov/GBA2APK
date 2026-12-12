@@ -92,9 +92,9 @@ final class CompactPlayerDialog {
         }
         display(modal,rows);
     }
-    void showSections(Section... sections){
+    Dialog showSections(Section... sections){
         Dialog modal=dialog();
-        if(modal==null)return;
+        if(modal==null)return null;
         LinearLayout body=column();
         for(int i=0;i<sections.length;i++){
             Section section=sections[i];
@@ -134,6 +134,7 @@ final class CompactPlayerDialog {
             }
         }
         display(modal,body);
+        return modal;
     }
     /** Wraps an existing bounded submenu body. Caller owns its buttons/confirmations. */
     Dialog show(View body){
