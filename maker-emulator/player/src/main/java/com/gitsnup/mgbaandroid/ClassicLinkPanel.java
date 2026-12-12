@@ -120,6 +120,7 @@ final class ClassicLinkPanel {
         popup.setOnDismissListener(d->entry.setText(""));
         secureDialog(popup);
         popup.getButton(AlertDialog.BUTTON_NEUTRAL).setOnClickListener(v->{
+            if(!mayUseInvitationClipboard(popup))return;
             String code=clipboard.paste();
             if(code==null){entry.setError("No hay una invitación Bluetooth válida en el portapapeles.");return;}
             entry.setText(code);entry.setSelection(entry.length());
@@ -187,11 +188,17 @@ final class ClassicLinkPanel {
             popup.setOnDismissListener(d->text.setText(""));
             secureDialog(popup);
             popup.getButton(AlertDialog.BUTTON_POSITIVE).setOnClickListener(v->{
-                if(!keepFresh(a)||!usable()||!clipboard.copy(code))return;
+                // The approval dialog may replace this prompt without changing Attempt.
+                if(!mayUseInvitationClipboard(popup)||!keepFresh(a)||!clipboard.copy(code))return;
                 ++clipboardRetryEpoch;deferredClipboardClear=false;copiedHost=true;
                 Toast.makeText(activity,"Código copiado. Regresa al juego antes de que tu amigo se conecte.",Toast.LENGTH_LONG).show();
             });
         });
+    }
+    private boolean mayUseInvitationClipboard(AlertDialog prompting){
+        android.view.Window window=prompting.getWindow();
+        return ClassicPermissionFence.invitationClipboard(dialog==prompting&&prompting.isShowing(),
+            window!=null&&window.getDecorView().hasWindowFocus(),usable(),allowed());
     }
     private boolean canApprove(Attempt a){
         return ClassicPermissionFence.canApprove(usable(),allowed(),keepFresh(a),a.closed.get());

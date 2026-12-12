@@ -10,6 +10,9 @@ final class ClassicPermissionFence {
         if(canApprove(foreground,granted,current,closed))admitBluetooth.run();
         else closeBluetooth.run();
     }
+    static boolean invitationClipboard(boolean currentPrompt,boolean focused,boolean foreground,boolean granted){
+        return currentPrompt&&focused&&foreground&&granted;
+    }
     static boolean mustCancelOnResume(boolean hasBluetoothLease,boolean granted) {
         return hasBluetoothLease && !granted;
     }
