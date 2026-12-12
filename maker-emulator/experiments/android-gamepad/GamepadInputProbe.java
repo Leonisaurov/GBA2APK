@@ -1,0 +1,228 @@
+package com.gitsnup.mgbaandroid;
+
+import android.app.AlertDialog;
+import android.app.Instrumentation;
+import android.content.Intent;
+import android.hardware.input.InputManager;
+import android.graphics.Rect;
+import android.view.View;
+import android.view.accessibility.AccessibilityNodeInfo;
+import android.os.Bundle;
+import android.os.ParcelFileDescriptor;
+import android.os.SystemClock;
+import android.view.InputDevice;
+import android.view.MotionEvent;
+import java.io.FileOutputStream;
+import java.lang.reflect.Field;
+import java.nio.charset.StandardCharsets;
+import java.util.function.BooleanSupplier;
+
+/** Starts real Player; writes to the stock AOSP guest uinput tool as shell, never as host root. */
+public final class GamepadInputProbe extends Instrumentation {
+    private static final int A=1, B=2, RIGHT=16, UP=64;
+    private static final int EV_KEY=1, EV_ABS=3, BTN_SOUTH=304, BTN_EAST=305;
+    private static final int ABS_X=0, ABS_Y=1, ABS_HAT0X=16, ABS_HAT0Y=17;
+    private static final String PKG="app.gbamaker.gamepadinputlab";
+    private static final String PREFIX="Maker QA controller ";
+    private final ParcelFileDescriptor[][] descriptors=new ParcelFileDescriptor[3][];
+    private final FileOutputStream[] writers=new FileOutputStream[3];
+    private void require(boolean ok,String reason){if(!ok)throw new AssertionError(reason);}
+    private void await(String condition,BooleanSupplier predicate) {
+        long stop=SystemClock.uptimeMillis()+12000;
+        do{if(predicate.getAsBoolean())return;SystemClock.sleep(50);}while(SystemClock.uptimeMillis()<stop);
+        throw new AssertionError("Timed out: "+condition);
+    }
+    private void write(int slot,String json)throws Exception{
+        writers[slot].write((json+"\n").getBytes(StandardCharsets.UTF_8));
+        writers[slot].flush();
+    }
+    private static String abs(int code,int bound,int flat){
+        return "{\"code\":"+code+",\"info\":{\"value\":0,\"minimum\":"+(-bound)
+            +",\"maximum\":"+bound+",\"fuzz\":0,\"flat\":"+flat+",\"resolution\":0}}";
+    }
+    private void register(int slot)throws Exception{
+        if(descriptors[slot]!=null){descriptors[slot][0].close();descriptors[slot]=null;}
+        descriptors[slot]=getUiAutomation().executeShellCommandRw("uinput -");
+        writers[slot]=new ParcelFileDescriptor.AutoCloseOutputStream(descriptors[slot][1]);
+        write(slot,"{\"command\":\"register\",\"id\":1,\"name\":\""+PREFIX+slot
+            +"\",\"vid\":4660,\"pid\":"+(21504+slot)+",\"bus\":\""+(slot==0?"bluetooth":"usb")
+            +"\",\"configuration\":[{\"type\":100,\"data\":[1,3]},"
+            +"{\"type\":101,\"data\":[304,305,307,308,310,311,314,315]},"
+            +"{\"type\":103,\"data\":[0,1,16,17]}],\"abs_info\":["
+            +abs(ABS_X,100,12)+","+abs(ABS_Y,100,12)+","+abs(ABS_HAT0X,1,0)+","+abs(ABS_HAT0Y,1,0)+"]}");
+    }
+    private void keyboard()throws Exception{
+        descriptors[2]=getUiAutomation().executeShellCommandRw("uinput -");
+        writers[2]=new ParcelFileDescriptor.AutoCloseOutputStream(descriptors[2][1]);
+        write(2,"{\"command\":\"register\",\"id\":1,\"name\":\""+PREFIX+"2"
+            +"\",\"vid\":4660,\"pid\":21506,\"bus\":\"usb\",\"configuration\":["
+            +"{\"type\":100,\"data\":[1]},{\"type\":101,\"data\":["
+            +"16,17,18,19,20,21,22,23,24,25,30,31,32,33,34,35,36,37,38,44,45,46,47,48,49,50]}]}");
+    }
+    private void send(int slot,int type,int code,int value)throws Exception{
+        write(slot,"{\"command\":\"inject\",\"id\":1,\"events\":["+type+","+code+","+value+",0,0,0]}");
+    }
+    private void remove(int slot)throws Exception{
+        if(writers[slot]!=null){writers[slot].close();writers[slot]=null;}
+    }
+    private InputDevice lookup(InputManager im,int slot) {
+        for(int id:im.getInputDeviceIds()){
+            InputDevice d=im.getInputDevice(id);
+            if(d!=null&&(PREFIX+slot).equals(d.getName())&&d.getVendorId()==4660&&d.getProductId()==21504+slot)return d;
+        }
+        return null;
+    }
+    private void check(InputState state,int mask,String reason){await(reason,()->state.held()==mask);}
+    private static String text(CharSequence chars){return chars==null?"":chars.toString();}
+    private AccessibilityNodeInfo node(String expected){
+        AccessibilityNodeInfo root=getUiAutomation().getRootInActiveWindow();
+        if(root==null||!PKG.equals(text(root.getPackageName())))return null;
+        for(AccessibilityNodeInfo n:root.findAccessibilityNodeInfosByText(expected)){
+            String label=text(n.getText());
+            if(n.isVisibleToUser()&&PKG.equals(text(n.getPackageName()))
+                &&(label.equals(expected)||label.startsWith(expected+"\n")
+                    ||expected.equals(text(n.getContentDescription()))))return n;
+        }
+        return null;
+    }
+    private void tap(float x,float y){
+        long at=SystemClock.uptimeMillis();
+        for(int action:new int[]{MotionEvent.ACTION_DOWN,MotionEvent.ACTION_UP}){
+            MotionEvent e=MotionEvent.obtain(at,SystemClock.uptimeMillis(),action,x,y,0);
+            e.setSource(InputDevice.SOURCE_TOUCHSCREEN);
+            try{sendPointerSync(e);}finally{e.recycle();}
+        }
+    }
+    private void tapLabel(String label){
+        await("visible Player action "+label,()->node(label)!=null);
+        AccessibilityNodeInfo n=node(label);
+        require(n!=null&&n.isEnabled(),"stale or disabled action "+label);
+        Rect b=new Rect();n.getBoundsInScreen(b);
+        require(!b.isEmpty(),"invalid bounds for "+label);
+        tap(b.centerX(),b.centerY());
+    }
+    private void openPadMenu(DirectActivity a)throws Exception{
+        Field display=DirectActivity.class.getDeclaredField("display");
+        display.setAccessible(true);
+        final float[] screen=new float[2];
+        runOnMainSync(()->{
+            try{
+                View view=(View)display.get(a);
+                require(a.hasWindowFocus()&&view.isShown(),"Player is not foreground");
+                ToolbarGeometry toolbar=new ToolbarGeometry(view.getWidth(),view.getHeight(),
+                    a.getResources().getDisplayMetrics().density,true);
+                int[] origin=new int[2];view.getLocationOnScreen(origin);
+                require(toolbar.hit>0,"toolbar not laid out");
+                screen[0]=origin[0]+toolbar.x(0);screen[1]=origin[1]+toolbar.centerY;
+            }catch(IllegalAccessException bad){throw new AssertionError(bad);}
+        });
+        tap(screen[0],screen[1]);
+        tapLabel("Mandos y accesorios");
+        tapLabel("Mando físico");
+        await("live gamepad menu",()->node("Reconocidos por Android")!=null);
+    }
+    private void verifyMenu(DirectActivity a,InputManager im,InputState state)throws Exception{
+        remove(1);await("second pad removed before opening menu",()->lookup(im,1)==null);
+        openPadMenu(a);
+        await("empty HID state",()->node("Ningún mando detectado")!=null);
+        keyboard();
+        await("keyboard recognized by Android",()->lookup(im,2)!=null);
+        require(node(PREFIX+"2")==null&&node("Ningún mando detectado")!=null,"keyboard surfaced as gamepad");
+        remove(2);await("keyboard detached",()->lookup(im,2)==null);
+        register(0);await("Bluetooth-labelled HID appears in open Player menu",()->node(PREFIX+"0")!=null);
+        register(1);await("USB-labelled HID appears beside first pad",()->node(PREFIX+"1")!=null&&node(PREFIX+"0")!=null);
+        tapLabel("Cerrar Mando físico");
+        await("Player focus after closing menu",()->{
+            boolean[] yes={false};runOnMainSync(()->yes[0]=a.hasWindowFocus());return yes[0];
+        });
+        send(1,EV_KEY,BTN_SOUTH,1);check(state,A,"recent-use device actual button");
+        send(1,EV_KEY,BTN_SOUTH,0);check(state,0,"recent-use device release");
+        openPadMenu(a);
+        await("only last used pad is marked",()->{
+            AccessibilityNodeInfo first=node(PREFIX+"0"),last=node(PREFIX+"1");
+            return first!=null&&last!=null&&!text(first.getText()).contains("Último usado")
+                &&text(last.getText()).contains("Último usado");
+        });
+        remove(0);
+        await("live removal keeps other pad visible",()->node(PREFIX+"0")==null&&node(PREFIX+"1")!=null);
+        remove(1);
+        await("live final removal restores empty state",()->node(PREFIX+"1")==null&&node("Ningún mando detectado")!=null);
+    }
+    private void phase(String value){Bundle progress=new Bundle();progress.putString("maker_gamepad_stage",value);sendStatus(1,progress);}
+    private void verify(DirectActivity a)throws Exception{
+        Field input=DirectActivity.class.getDeclaredField("input");input.setAccessible(true);
+        Field core=DirectActivity.class.getDeclaredField("core");core.setAccessible(true);
+        InputState state=(InputState)input.get(a);
+        InputManager im=a.getSystemService(InputManager.class);
+        await("real Player initial focus and initialized native core",()->{
+            final boolean[] active={false};
+            runOnMainSync(()->{try{active[0]=a.hasWindowFocus()&&core.getLong(a)!=0;}
+                catch(IllegalAccessException e){throw new AssertionError(e);}});
+            return active[0];
+        });
+        phase("real Player opened");
+        keyboard();
+        await("keyboard registered by Android",()->lookup(im,2)!=null);
+        InputDevice keys=lookup(im,2);
+        require(keys.supportsSource(InputDevice.SOURCE_KEYBOARD)
+            &&!keys.supportsSource(InputDevice.SOURCE_GAMEPAD)
+            &&!keys.supportsSource(InputDevice.SOURCE_JOYSTICK),"keyboard is not an Android gamepad");
+        send(2,EV_KEY,45,1);check(state,A,"keyboard X retains deliberate keyboard fallback");
+        send(2,EV_KEY,45,0);check(state,0,"keyboard X fallback releases");
+        remove(2);await("keyboard removal",()->lookup(im,2)==null);
+        register(0);
+        await("shell uinput registration, Bluetooth-labelled evdev",()->lookup(im,0)!=null);
+        InputDevice pad=lookup(im,0);
+        require(pad.supportsSource(InputDevice.SOURCE_GAMEPAD)&&pad.supportsSource(InputDevice.SOURCE_JOYSTICK),"actual Android source classification");
+        for(int axis:new int[]{MotionEvent.AXIS_X,MotionEvent.AXIS_Y,MotionEvent.AXIS_HAT_X,MotionEvent.AXIS_HAT_Y})
+            require(pad.getMotionRange(axis,InputDevice.SOURCE_JOYSTICK)!=null,"actual Android motion range "+axis);
+        send(0,EV_KEY,BTN_SOUTH,1);check(state,A,"native dispatch gamepad A down");
+        send(0,EV_KEY,BTN_SOUTH,0);check(state,0,"native dispatch gamepad A up");
+        send(0,EV_ABS,ABS_X,100);check(state,RIGHT,"X positive");
+        send(0,EV_ABS,ABS_Y,-100);check(state,RIGHT|UP,"XY diagonals");
+        send(0,EV_ABS,ABS_HAT0X,-1);check(state,UP,"opposite hat and stick cancel horizontally");
+        send(0,EV_ABS,ABS_HAT0X,0);check(state,RIGHT|UP,"hat release restores stick");
+        send(0,EV_ABS,ABS_X,0);check(state,UP,"X center");
+        send(0,EV_ABS,ABS_Y,0);check(state,0,"Y center");
+        send(0,EV_ABS,ABS_X,8);SystemClock.sleep(250);
+        require(state.held()==0,"inside physical dead zone");
+        send(0,EV_ABS,ABS_X,0);
+
+        register(1);
+        await("second USB-labelled Android device",()->lookup(im,1)!=null);
+        send(1,EV_KEY,BTN_EAST,1);check(state,B,"gamepad B down on second pad");
+        send(0,EV_KEY,BTN_SOUTH,1);check(state,A|B,"two devices preserve independent holds");
+        remove(0);await("actual Android device removal",()->lookup(im,0)==null);
+        check(state,B,"removal clears only the departed controller");
+        final AlertDialog[] modal={null};
+        runOnMainSync(()->modal[0]=new AlertDialog.Builder(a).setMessage("QA focus owner").show());
+        check(state,0,"real window focus loss clears remaining control");
+        runOnMainSync(modal[0]::dismiss);
+        await("real Player regained focus",()->{
+            final boolean[] focused={false};runOnMainSync(()->focused[0]=a.hasWindowFocus());return focused[0];
+        });
+        require(state.held()==0,"old holds do not resurrect on refocus");
+        send(1,EV_KEY,BTN_EAST,0);
+        send(1,EV_KEY,BTN_SOUTH,1);check(state,A,"fresh input after focus returns");
+        send(1,EV_KEY,BTN_SOUTH,0);check(state,0,"fresh release after refocus");
+        phase("real event dispatch passed; checking Player menu");
+        verifyMenu(a,im,state);
+    }
+    @Override public void onCreate(Bundle args){super.onCreate(args);start();}
+    @Override public void onStart(){
+        Bundle result=new Bundle();int status=0;
+        DirectActivity a=null;
+        try{
+            a=(DirectActivity)startActivitySync(new Intent(getTargetContext(),DirectActivity.class).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK));
+            verify(a);result.putString("maker_gamepad","MAKER_GAMEPAD_EVDEV_MENU_AOSP_OK");status=-1;
+        }catch(Throwable t){result.putString("maker_gamepad_error",android.util.Log.getStackTraceString(t));}
+        finally{
+            for(int i=0;i<3;i++){
+                try{remove(i);}catch(Exception ignored){}
+                if(descriptors[i]!=null)try{descriptors[i][0].close();}catch(Exception ignored){}
+            }
+            if(a!=null){DirectActivity close=a;runOnMainSync(close::finish);}
+            finish(status,result);
+        }
+    }
+}
