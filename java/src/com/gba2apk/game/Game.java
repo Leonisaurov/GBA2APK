@@ -3136,8 +3136,10 @@ public final class Game {
                     // masks are independent of rectangle bounds.
                     raster[line+BLEND_SAMPLE+1]=(io[0x54]&31)|(currentWindowMasks()<<5);
                     // Bits 0..7: horizontal mosaic; 8..15: character bases;
-                    // 16..19: 256-color enable, one bit for each text BG.
-                    raster[line+MOSAIC_CHAR_SAMPLE]=(bgColorDepth<<16)|(charBases<<8)|(io[0x4d]&15)|((io[0x4c]&15)<<4);
+                    // 16..19: text BG color depth; 20..23: BG vertical mosaic.
+                    // Affine tile phase and dynamic BGCNT mosaic enable are
+                    // separate timing contracts.
+                    raster[line+MOSAIC_CHAR_SAMPLE]=((io[0x4c]&0xf0)<<16)|(bgColorDepth<<16)|(charBases<<8)|(io[0x4d]&15)|((io[0x4c]&15)<<4);
                     for(int bg=0;bg<2;bg++){
                         int off=0x20+16*bg,p=line+AFFINE_SAMPLE+bg*3,at=AFFINE_CURSOR+bg*2;
                         raster[p]=raster[at];
@@ -3345,6 +3347,13 @@ public final class Game {
             io[0x4c]&15:raster[line+MOSAIC_CHAR_SAMPLE]>>>4&15;
         return size+1;
     }
+    private int bgVerticalMosaic(int cfg,int[] raster,int y){
+        if((cfg&64)==0)return 1;
+        int line=y*RASTER_FIELDS;
+        int size=(raster==null||(raster[line+DISPLAY_SAMPLE]&3)==0)?
+            (io[0x4c]>>>4)&15:(raster[line+MOSAIC_CHAR_SAMPLE]>>>20)&15;
+        return size+1;
+    }
     private static int mosaicAnchor(int at,int size){return size==1?at:at-at%size;}
     private static int signedReference(int value){return (value<<4)>>4;}
     private int affineReference(int off){return signedReference(raw16(io,off)|(raw16(io,off+2)<<16));}
@@ -3357,9 +3366,8 @@ public final class Game {
         int width=mode==5?160:240,height=mode==5?128:160;
         int dx=raw16(io,0x20)|(raw16(io,0x24)<<16),pb=(short)raw16(io,0x22),pd=(short)raw16(io,0x26);
         int cfg=raw16(io,12),ox=affineReference(0x28),oy=affineReference(0x2c);
-        int mv=bgMosaic(cfg,4);
         for(int y=0;y<H;y++){
-            int mh=bgHorizontalMosaic(cfg,raster,y);
+            int mh=bgHorizontalMosaic(cfg,raster,y),mv=bgVerticalMosaic(cfg,raster,y);
             int display=raster==null?0:raster[y*RASTER_FIELDS+DISPLAY_SAMPLE];
             boolean secondPage=(display&3)==0?(ctrl&16)!=0:(display&BITMAP_PAGE_BIT)!=0;
             int page=mode!=3&&secondPage?0xa000:0,p=bgRenderPriority(cfg,2,raster,y);
@@ -3397,9 +3405,8 @@ public final class Game {
     private void tiles(int bg,int[] raster) {
         int cfg=raw16(io,8+2*bg);
         int h=raw16(io,16+4*bg)&511,v=raw16(io,18+4*bg)&511;
-        int mv=bgMosaic(cfg,4);
         for(int y=0;y<H;y++){
-            int mh=bgHorizontalMosaic(cfg,raster,y);
+            int mh=bgHorizontalMosaic(cfg,raster,y),mv=bgVerticalMosaic(cfg,raster,y);
             int line=y*RASTER_FIELDS,size=bgSizeField(cfg,bg,raster,y);
             int cols=(size&1)!=0?512:256,rows=(size&2)!=0?512:256;
             boolean sampled=raster!=null&&(raster[line+DISPLAY_SAMPLE]&3)!=0;
