@@ -5,7 +5,7 @@ cd "$(dirname "$0")"
 branch=refs/heads/maker-link-preparing-cancel-exact-aosp
 [[ ${GITHUB_ACTIONS:-} == true && ${GITHUB_REPOSITORY:-} == Leonisaurov/GBA2APK && ${GITHUB_REF:-} == "$branch" ]] || exit 64
 : "${RUNNER_TEMP:?}" "${GITHUB_SHA:?}" "${JAVA_HOME_21_X64:?}"
-[[ "$(git rev-parse HEAD)" == "$GITHUB_SHA" && "$(git rev-parse HEAD^)" == 19f49de20206f27603402192bc236417cd3bc132 ]] || exit 65
+[[ "$(git rev-parse HEAD)" == "$GITHUB_SHA" && "$(git rev-parse HEAD^)" == 3a180d8d449a0c7d1a661bd818282993d35cbaea && "$(git rev-parse HEAD^^)" == 19f49de20206f27603402192bc236417cd3bc132 ]] || exit 65
 test -z "$(git diff --name-only HEAD^ HEAD | grep -Ev '^([.]github/workflows/maker-link-exact-preparing-cancel-aosp[.]yml|maker-emulator/experiments/link-serial-only/exact-preparing-cancel/[^/]+)$' || true)"
 umask 077
 bash check-receipt-host.sh
@@ -41,6 +41,7 @@ if [[ -c /dev/kvm && -r /dev/kvm && -w /dev/kvm ]] &&
     accel=on
     boot_attempts=100
 fi
+if [[ "$accel" == off ]]; then export ANDROID_I_WANT_MY_TCG=yes; fi
 printf 'Isolated AVD acceleration: %s\n' "$accel"
 MAKER_EXACT_CANCEL_QA=1 bash build-sdk35.sh "$lab/probe.apk"
 printf 'no\n' | "$ANDROID_SDK_ROOT/cmdline-tools/latest/bin/avdmanager" create avd \
