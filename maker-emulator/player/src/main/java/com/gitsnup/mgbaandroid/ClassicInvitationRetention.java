@@ -14,12 +14,15 @@ final class ClassicInvitationRetention {
         MessageDigest.isEqual(proof,digest(code.toString()));}
     interface Clipboard {
         Snapshot read();
-        CharSequence currentLabel();
+        Snapshot readLatest();
         void clear();
     }
     static final class Snapshot {
         final CharSequence label,text;
-        Snapshot(CharSequence label,CharSequence text){this.label=label;this.text=text;}
+        final long timestamp;
+        Snapshot(CharSequence label,CharSequence text,long timestamp){
+            this.label=label;this.text=text;this.timestamp=timestamp;
+        }
     }
     /** True retires the lease; false preserves it for a foreground retry. */
     boolean clearOwned(Clipboard clipboard){
@@ -27,9 +30,12 @@ final class ClassicInvitationRetention {
             Snapshot current=clipboard.read();
             if(current==null)return false;
             if(!matchingTag(current.label)||!matchingCode(current.text))return true;
-            CharSequence latest=clipboard.currentLabel();
+            Snapshot latest=clipboard.readLatest();
             if(latest==null)return false;
-            if(matchingTag(latest))clipboard.clear();
+            // A copier can keep the same label while replacing the payload.
+            // Android has no atomic compare-and-clear; match the complete available snapshot again.
+            if(latest.timestamp==current.timestamp&&matchingTag(latest.label)&&matchingCode(latest.text))
+                clipboard.clear();
             return true;
         }catch(RuntimeException transientAccess){return false;}
     }

@@ -6,11 +6,11 @@ final class ClassicTransportIsolationTest {
     private static void check(boolean yes){if(!yes)throw new AssertionError();}
     private static final class Clip implements ClassicInvitationRetention.Clipboard{
         ClassicInvitationRetention.Snapshot snapshot;
-        CharSequence latest;
+        ClassicInvitationRetention.Snapshot latest;
         boolean fail;
         int clears;
         @Override public ClassicInvitationRetention.Snapshot read(){return snapshot;}
-        @Override public CharSequence currentLabel(){return latest;}
+        @Override public ClassicInvitationRetention.Snapshot readLatest(){return latest;}
         @Override public void clear(){if(fail)throw new SecurityException();++clears;}
     }
     private static void rejectRevokedBluetooth(){
@@ -68,17 +68,24 @@ final class ClassicTransportIsolationTest {
         ClassicInvitationRetention lease=new ClassicInvitationRetention("owner-A","secret");
         Clip c=new Clip();
         check(!lease.clearOwned(c)&&c.clears==0); // API null, retry
-        c.snapshot=new ClassicInvitationRetention.Snapshot("owner-A","secret");
+        c.snapshot=new ClassicInvitationRetention.Snapshot("owner-A","secret",1);
         check(!lease.clearOwned(c)&&c.clears==0); // verify tag unavailable, retry
-        c.latest="foreign";
+        c.latest=new ClassicInvitationRetention.Snapshot("foreign","secret",1);
         check(lease.clearOwned(c)&&c.clears==0); // new clip after original snapshot
-        c.snapshot=new ClassicInvitationRetention.Snapshot("owner-B","secret");
-        c.latest="owner-B";
+        c.snapshot=new ClassicInvitationRetention.Snapshot("owner-B","secret",1);
+        c.latest=c.snapshot;
         check(lease.clearOwned(c)&&c.clears==0); // same text from another owner
-        c.snapshot=new ClassicInvitationRetention.Snapshot("owner-A","changed");
-        c.latest="owner-A";
+        c.snapshot=new ClassicInvitationRetention.Snapshot("owner-A","changed",1);
+        c.latest=c.snapshot;
         check(lease.clearOwned(c)&&c.clears==0); // matching tag, wrong text
-        c.snapshot=new ClassicInvitationRetention.Snapshot("owner-A","secret");
+        c.snapshot=new ClassicInvitationRetention.Snapshot("owner-A","secret",1);
+        c.latest=new ClassicInvitationRetention.Snapshot("owner-A","new user text",1);
+        check(lease.clearOwned(c)&&c.clears==0); // label copied, different text between reads
+        c.latest=new ClassicInvitationRetention.Snapshot("owner-A","secret",2);
+        check(lease.clearOwned(c)&&c.clears==0); // exact copied text but new snapshot timestamp
+        c.latest=new ClassicInvitationRetention.Snapshot("owner-A",null,1);
+        check(lease.clearOwned(c)&&c.clears==0); // type/item shape changed, same label
+        c.latest=c.snapshot;
         c.fail=true;
         check(!lease.clearOwned(c)&&c.clears==0); // transient write denial
         c.fail=false;

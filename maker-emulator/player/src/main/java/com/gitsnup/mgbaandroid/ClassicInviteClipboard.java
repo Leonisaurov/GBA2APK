@@ -44,22 +44,21 @@ final class ClassicInviteClipboard {
         if(lease==null)return true;
         ClipboardManager manager=manager();
         if(manager==null)return false;
-        boolean resolved=lease.clearOwned(new ClassicInvitationRetention.Clipboard(){
+        ClassicInvitationRetention expected=lease;
+        boolean resolved=expected.clearOwned(new ClassicInvitationRetention.Clipboard(){
             @Override public ClassicInvitationRetention.Snapshot read(){
                 ClipData current=manager.getPrimaryClip();
                 if(current==null)return null; // empty or not currently readable
-                CharSequence text=current.getItemCount()==1&&current.getDescription().hasMimeType("text/plain")
+                ClipDescription description=current.getDescription();
+                CharSequence label=description.getLabel();
+                CharSequence text=expected.matchingTag(label)&&current.getItemCount()==1&&description.hasMimeType("text/plain")
                     ?current.getItemAt(0).getText():null;
-                return new ClassicInvitationRetention.Snapshot(current.getDescription().getLabel(),text);
+                return new ClassicInvitationRetention.Snapshot(label,text,description.getTimestamp());
             }
-            @Override public CharSequence currentLabel(){
-                // Recheck at the last available Android API boundary.
-                ClipDescription latest=manager.getPrimaryClipDescription();
-                return latest==null?null:latest.getLabel();
-            }
+            @Override public ClassicInvitationRetention.Snapshot readLatest(){return read();}
             @Override public void clear(){manager.clearPrimaryClip();}
         });
-        if(resolved)lease=null;
+        if(resolved&&lease==expected)lease=null;
         return resolved;
     }
     private static boolean valid(String code){
