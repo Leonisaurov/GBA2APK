@@ -23,7 +23,38 @@ public final class ClassicInvitationPromptTest {
         void paste(Object prompting){if(gate(prompting))reads++;}
         void showApproval(){copiedHost=false;currentPrompt=approval;}
     }
+    private static final class CancelFlow {
+        Object prompt=new Object(),attempt=new Object();
+        boolean foreground=true,cancelled;
+        void oldCancel(){cancelled=true;}
+        void cancel(Object expectedPrompt,Object expectedAttempt){
+            if(ClassicPermissionFence.invitationCancel(prompt==expectedPrompt,attempt==expectedAttempt,foreground))
+                cancelled=true;
+        }
+    }
+    private static void checkCancel(){
+        CancelFlow f=new CancelFlow();
+        Object oldPrompt=f.prompt,oldAttempt=f.attempt;
+        f.prompt=new Object(); // Consent replaces invitation without replacing its attempt.
+        f.oldCancel();
+        need(f.cancelled,"old callback unconditionally cancelled the still-pending consent");
+        f.cancelled=false;
+        f.cancel(oldPrompt,oldAttempt);
+        need(!f.cancelled,"old invitation cancelled same attempt's consent");
+        f.attempt=new Object(); // New session, possibly while Android delivers an old Cancel.
+        f.cancel(oldPrompt,oldAttempt);
+        need(!f.cancelled,"old invitation cancelled replacement attempt");
+        f.cancel(f.prompt,oldAttempt);
+        need(!f.cancelled,"current prompt alone authorized cancellation of a replacement");
+        f.foreground=false;
+        f.cancel(f.prompt,f.attempt);
+        need(!f.cancelled,"posted callback cancelled retained background invitation");
+        f.foreground=true;
+        f.cancel(f.prompt,f.attempt);
+        need(f.cancelled,"current foreground invitation stopped honoring explicit Cancel");
+    }
     public static void main(String[] ignored){
+        checkCancel();
         Flow old=new Flow();
         old.showApproval();old.oldCopy(old.attempt);
         need(old.writes==1&&old.copiedHost,"original callback must reproduce stale clipboard write and retention");

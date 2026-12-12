@@ -196,8 +196,8 @@ final class ClassicLinkPanel {
             text.setText(code);
             text.setPadding(22,22,22,22);
             AlertDialog popup=new AlertDialog.Builder(activity).setTitle("Comparte la invitación fuera de Bluetooth")
-                .setView(text).setNegativeButton("Cancelar",(d,w)->cancel())
-                .setOnCancelListener(d->cancel()).create();
+                .setView(text).setNegativeButton("Cancelar",(d,w)->cancelInvitation(a,d))
+                .setOnCancelListener(d->cancelInvitation(a,d)).create();
             popup.setButton(AlertDialog.BUTTON_POSITIVE,"Copiar código",(d,w)->{});
             popup.setOnDismissListener(d->text.setText(""));
             secureDialog(popup);
@@ -208,6 +208,10 @@ final class ClassicLinkPanel {
                 Toast.makeText(activity,"Código copiado. Regresa al juego antes de que tu amigo se conecte.",Toast.LENGTH_LONG).show();
             });
         });
+    }
+    private void cancelInvitation(Attempt expected,android.content.DialogInterface prompting){
+        // Android posts back/outside cancellation after dismissing the dialog.
+        if(ClassicPermissionFence.invitationCancel(dialog==prompting,pending==expected,usable()))cancel();
     }
     private boolean mayUseInvitationClipboard(AlertDialog prompting){
         android.view.Window window=prompting.getWindow();
