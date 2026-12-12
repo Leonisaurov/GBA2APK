@@ -57,3 +57,39 @@ The AOT startup proof for this CpuSet refuses EWRAM as a code destination,
 so only the 288 IWRAM comparisons include generated Java. Its 96 true
 WRAM lane controls agree; the 192 high reads still falsely alias. The
 EWRAM observations are native-only. No production open-bus policy is added.
+
+## The preceding DMA can override the same ROM fetch corridor
+`node tools/tests/detached-high-read-dma-diagnostic.js [stock-dma-driver]`
+uses `tools/tests/high-read-dma-mgba.c` with the same pinned stock core.
+One contiguous program writes DMA3 CNT and performs an aligned high
+word LDR after zero to seven NOPs; it does not reset PC or fill the
+prefetch between the program's operations. Both test layouts exercise
+ARM and Thumb and a 16- or 32-bit transfer in opposite WRAM directions.
+CPU IRQ delivery remains masked, but the IF request is checked.
+
+128 native/Java pairs preserve the same payload and IF. However:
+- All 8 active, gap-zero native cases use the **last DMA bus word**.
+  With source `59ac7e16`, the 16-bit transfer produces `7e167e16`
+  and the 32-bit transfer produces `59ac7e16`.
+- The remaining 120 native cases use the **instruction prefetch**.
+  This includes each identical native load PC with DMA disabled
+  (ARM `e3a07049`, Thumb `27492749`) and each active but delayed case.
+- All 128 Java baseline loads wrongly return the `c4a13e57` marker in
+  mapped WRAM even though they performed or inhibited DMA correctly.
+
+The native receipt records the reference core's DMA PC for corroboration;
+it does not supply an expected loaded word. The observed bus override
+correlates with native architectural PC minus that receipt equaling one
+instruction width. This is **not** a general rule over a source
+instruction count or an elapsed block charge.
+
+A CPU-load lowering that attaches just static prefetch metadata to a
+translated site is therefore insufficient. First prove a specific fetch
+corridor and memory residency, then either prove a live DMA/bus override
+impossible or preserve an event and ownership receipt that records the
+last driving value, guest progress, mode, and invalidation across returns,
+IRQ and restore. Existing Java immediate DMA completion within a translated
+block does not establish the native resume PC, and latched data alone does
+not say whether that bus source is live at a load. Unknown context must
+remain distinct from a proved value; zero or a frozen prefetch constant
+would fail the same-site paired test. Runtime intentionally unchanged.
