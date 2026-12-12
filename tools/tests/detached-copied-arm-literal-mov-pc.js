@@ -9,9 +9,9 @@ const java=process.env.JAVA_HOME?path.join(process.env.JAVA_HOME,"bin/java"):"ja
 const run=(bin,args)=>execFileSync(bin,args,{cwd:root,timeout:90000,encoding:"utf8",stdio:["ignore","pipe","pipe"]}).trim();
 const src=d=>fs.readdirSync(d).filter(n=>n.endsWith(".java")).map(n=>path.join(d,n));
 const hex=n=>(n>>>0).toString(16).padStart(8,"0");
-function fixture(id,copy,wrapper,start,dst){
+function fixture(id,copy,wrapper,start,dst,alias){
     const rom=Buffer.alloc(0x40100,255),h=(p,x)=>rom.writeUInt16LE(x,p),w=(p,x)=>rom.writeUInt32LE(x>>>0,p);
-    const site=24,target=36+id*4,mark=0x66+id,ret=copy+14,poolOffset=id?8:48,
+    const site=alias?28:24,target=(alias?40:36)+id*4,mark=0x66+id,ret=copy+14,poolOffset=id?8:48,
         raw=dst+target+id;
     let pool=copy+24;
     const literal=(p,rd,x)=>{h(p,0x4800|rd<<8|((pool-((p+4)&~3))>>2));w(pool,x);pool+=4;};
@@ -29,20 +29,21 @@ function fixture(id,copy,wrapper,start,dst){
     rom.fill(0xff,start,start+64);
     h(start,0x4778);w(start+4,branch(4,16));
     w(start+16,0xe3500001);
-    const offset=poolOffset-(site-4+8);
-    w(start+site-4,(offset>=0?0xe59f3000:0xe51f3000)|Math.abs(offset));
+    const load=alias?site-8:site-4,offset=poolOffset-(load+8);
+    w(start+load,(offset>=0?0xe59f0000:0xe51f0000)|((alias?(id?8:5):3)<<12)|Math.abs(offset));
+    if(alias)w(start+site-4,id?0xe1a03008:0xe1a03005);
     w(start+site,0x01a0f003); // MOVEQ PC,R3
     w(start+site+4,0xe3a00042);w(start+site+8,0xe12fff1e);
     w(start+target,0xe3a00000|mark);w(start+target+4,0xe12fff1e);
     w(start+poolOffset,raw);
-    return {rom,site,target,mark,start,dst,poolOffset,raw};
+    return {rom,load,site,target,mark,start,dst,poolOffset,raw};
 }
 const probe=`
 package com.gba2apk.game;
 final class CopiedArmLitMovProbe {
     public static void main(String[] a){
         int base=Integer.parseUnsignedInt(a[0],16),site=base+Integer.parseInt(a[1]),
-            target=base+Integer.parseInt(a[2]),pool=base+Integer.parseInt(a[3]);
+            target=base+Integer.parseInt(a[2]),pool=base+Integer.parseInt(a[3]),load=base+Integer.parseInt(a[4]);
         Game g=new Game(new byte[0]);
         if(!Program.NO_CARTRIDGE)throw new AssertionError("not detached");
         g.stepFrame(700000);
@@ -50,8 +51,13 @@ final class CopiedArmLitMovProbe {
         g.requireStartupCode(target,4);
         System.out.printf("%08x %08x %08x %08x%n",g.R[0],g.R[3],g.R[4],g.CPSR&0xf000003f);
         for(int val:new int[]{target,target|1,target|2,target+4}){
-            g.ww(pool,val);g.CPSR=0x4000001f;g.R[15]=site-4;
-            if(Program.run(g,site-4)<=0||g.R[3]!=val||g.R[15]!=site)
+            g.ww(pool,val);g.CPSR=0x4000001f;g.R[15]=load;
+            for(int i=0;i<2&&g.R[15]!=site;i++){
+                int pc=g.R[15];
+                if(pc!=load&&pc!=site-4||Program.run(g,pc)<=0)
+                    throw new AssertionError("unproved producer PC");
+            }
+            if(g.R[3]!=val||g.R[15]!=site)
                 throw new AssertionError("literal load must retain the live word");
             if((val&~1)==target){
                 if(Program.run(g,site)<=0||g.R[15]!=target||g.CPSR!=0x4000001f)
@@ -70,20 +76,30 @@ final class CopiedArmLitMovProbe {
 `;
 try{
     const check=path.join(tmp,"CopiedArmLitMovProbe.java");fs.writeFileSync(check,probe);
-    for(const loc of [[0,0x220,0x340,0x400,0x03002100],[1,0x280,0x200,0x580,0x03002c00]]){
-        const f=fixture(...loc),bank={source:ROM+f.start,dest:f.dst,bytes:64,entryPoints:[f.dst|1]},
+    for(const alias of [false,true])for(const loc of [[0,0x220,0x340,0x400,0x03002100],[1,0x280,0x200,0x580,0x03002c00]]){
+        const f=fixture(...loc,alias),bank={source:ROM+f.start,dest:f.dst,bytes:64,entryPoints:[f.dst|1]},
             p=installable(f.rom);
         assert.equal(p.length,1,"only the proved bank is admitted");
         assert.equal(p[0].dest,f.dst);
         assert(p[0].instructions.some(x=>x.offset===f.target&&!x.thumb));
         assert.deepEqual(p[0].guardedCalls,[{offset:f.site,reg:3,targets:[f.dst+f.target,(f.dst+f.target)|1],condition:0}]);
         const mutate=(off,word)=>{const image=Buffer.from(f.rom);image.writeUInt32LE(word>>>0,f.start+off);return image;};
-        const producer=f.rom.readUInt32LE(f.start+f.site-4);
+        const producer=f.rom.readUInt32LE(f.start+f.load);
         for(const image of [mutate(f.site,0x01b0f003),mutate(f.site,0x01a0f083),
-                            mutate(f.site-4,producer&0x0fffffff),mutate(f.site-4,producer^0x1000),
+                            mutate(f.load,producer&0x0fffffff),mutate(f.load,producer^0x1000),
                             mutate(f.poolOffset,f.dst+f.poolOffset),mutate(f.poolOffset,f.dst+f.target+2)]){
             assert(classify(image,bank,true).findings.length);
             assert.equal(installable(image).length,0);
+        }
+        if(alias){
+            for(const word of [0x01a03005,0xe1b03005,0xe1a03085,0xe1a03004,0xe1a0300f]){
+                const image=mutate(f.site-4,word);
+                assert(classify(image,bank,true).findings.length);
+                assert.equal(installable(image).length,0);
+            }
+            const bypass=mutate(56,0xea000000|(((f.site-4-56-8)>>2)&0xffffff));
+            for(const roots of [[f.dst|1,f.dst+56],[f.dst+56,f.dst|1]])
+                assert(classify(bypass,{...bank,entryPoints:roots},true).findings.length);
         }
         const jump=56,late=mutate(jump,0xea000000|(((f.site-jump-8)>>2)&0xffffff));
         for(const roots of [[f.dst|1,f.dst+jump],[f.dst+jump,f.dst|1]])
@@ -105,10 +121,10 @@ try{
         fs.unlinkSync(cart);fs.mkdirSync(classes);
         run(java,["-Xmx300m","-XX:ActiveProcessorCount=2","-m","jdk.compiler/com.sun.tools.javac.Main",
             "-source","8","-target","8","-d",classes,...src(gen),...src(path.join(root,"java/src/com/gba2apk/game")),check]);
-        const result=run(java,["-Xmx96m","-XX:-UsePerfData","-cp",classes,"com.gba2apk.game.CopiedArmLitMovProbe",hex(f.dst),String(f.site),String(f.target),String(f.poolOffset)]);
+        const result=run(java,["-Xmx96m","-XX:-UsePerfData","-cp",classes,"com.gba2apk.game.CopiedArmLitMovProbe",hex(f.dst),String(f.site),String(f.target),String(f.poolOffset),String(f.load)]);
         const expected=[f.mark,f.raw,f.dst+1,0x2000003f].map(hex).join(" ");
         assert.equal(result,expected,"detached "+hex(f.dst));
         if(oracle)assert.equal(native,expected,"native "+hex(f.dst));
     }
-    console.log("PASS 2 cold copied ARM literal MOV PC; 20 structural and 4 runtime refusals, plus mode-preserving tags and false predicates"+(oracle?"; 2 native mGBA installs matched":""));
+    console.log("PASS 4 cold copied ARM literal MOV PC (2 via MOV alias); 54 structural and 8 runtime refusals, plus mode-preserving tags and false predicates"+(oracle?"; 4 native mGBA installs matched":""));
 }finally{fs.rmSync(tmp,{recursive:true,force:true});}

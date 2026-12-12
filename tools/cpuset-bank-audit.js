@@ -715,16 +715,25 @@ function classify(rom,bank,details=false){
                     // and preserves ARM. Keep the false predicate edge.
                     edge(p+8,false,null,true,"branch");
                 }else if((op&0x0ffffff0)===0x01a0f000&&(op&15)<13&&prev===p-4){
-                    const reg=op&15,producer=w(prev);
+                    const reg=op&15,copy=w(prev);
+                    let loadAt=prev,loadReg=reg;
+                    if(p-8>=start&&(copy&15)<13&&
+                        ((copy&0xfffffff0)>>>0)===((0xe1a00000|(reg<<12))>>>0)){
+                        loadAt=p-8;loadReg=copy&15;
+                    }
+                    const producer=w(loadAt);
                     // Unlike BX, ARM MOV PC through a local literal keeps
-                    // ARM even if the live word has its low tag set.
-                    const at=p+4+((producer&0x800000)?1:-1)*(producer&4095);
+                    // ARM even if the live word has its low tag set. An
+                    // optional MOV alias must have its own unique producer.
+                    const at=loadAt+8+((producer&0x800000)?1:-1)*(producer&4095);
                     const value=at>=start&&at+4<=end&&!(at&3)?w(at):0,
                         addr=value&~3,target=start+addr-bank.dest;
-                    if(((producer&0xff7ff000)>>>0)===((0xe51f0000|(reg<<12))>>>0)&&
+                    if(((producer&0xff7ff000)>>>0)===((0xe51f0000|(loadReg<<12))>>>0)&&
+                        (loadAt===prev||origins.get(prev*2)?.size===1&&origins.get(prev*2).has(loadAt))&&
                         !(value&2)&&target>=start&&target+4<=end&&
-                        (at+4<=prev||at>=p+4)&&(target+4<=prev||target>=p+4)&&
+                        (at+4<=loadAt||at>=p+4)&&(target+4<=loadAt||target>=p+4)&&
                         (target+4<=at||target>=at+4)){
+                        if(loadAt!==prev)links.set(prev*2,loadAt);
                         links.set(key,prev);pool(at);edge(target,false);
                         guardedCalls.push({offset:p-start,reg,targets:[addr,addr|1],
                             ...(cond===14?{}:{condition:cond})});

@@ -74,3 +74,28 @@ fixture. The diagnostic intentionally fails if the timing or dispatch
 behavior changes, so a future correction cannot retain the old result
 by accident. It does not implement a scheduler, extend the opt-in
 proof, or establish behavior for IWRAM-resident Java code or hardware.
+
+### Explicit sample dispatch control
+
+`./detached.sh --sample-cut` is a fixture-only opt-in. It inserts a real
+guest branch immediately before the original Timer0 read. Both native
+and Java execute the branch and retain the same data receipts and exact
+terminal PC. Unlike the uncut witness, the emitter must expose a
+distinct dispatch entry at the sample and Java now reads a nonzero
+Timer0. Stock mGBA reports 275–1,051 cycles; the default Java reports
+59–126 and the scoped opt-ins 102–590. In all eight isolated WS0 rows,
+scoped time equals **only** the fetch debit: one nonsequential first
+beat and sequential fees for fetching the enable store, timed mixed
+instructions, and branch. For example the ARM reset-WAITCNT, eight-group
+seam reports 483 native cycles, 64 default and 302 scoped; the latter
+is 50 ARM fetch slots at six cycles plus two for the initial beat.
+
+The existing MMIO splitter never considers ARM, limits Thumb to at most
+32 instructions and does not admit these register-offset mixed data
+operations. More fundamentally, the fetch accumulator does not cover
+operand bus or branch-refill accounting, and the dispatcher advances
+devices only after the emitted block returns. These two gaps must
+not be conflated. A real branch is an intentional control, not a
+production repair or exact emulation of a zero-cycle emitted split.
+No timing guess, flag change, runtime instrumentation or global
+scheduling change is part of this experiment.

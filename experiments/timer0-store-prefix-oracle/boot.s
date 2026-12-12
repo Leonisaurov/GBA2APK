@@ -110,6 +110,9 @@ nop
 .endif
 .endr
 .endif
+.ifdef SAMPLE_CUT
+b timed_end
+.endif
 timed_end:
 ldrh r6,[r0]
 str r6,[r4,#4]
