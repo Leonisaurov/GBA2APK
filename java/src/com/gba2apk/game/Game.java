@@ -3140,10 +3140,11 @@ public final class Game {
                     // masks are independent of rectangle bounds.
                     raster[line+BLEND_SAMPLE+1]=(io[0x54]&31)|(currentWindowMasks()<<5);
                     // Bits 0..7: horizontal mosaic; 8..15: character bases;
-                    // 16..19: text BG color depth; 20..23: BG vertical mosaic.
+                    // 16..19: text BG color depth; 20..23: BG vertical mosaic;
+                    // 24..27: OBJ vertical mosaic.
                     // Affine tile phase and dynamic BGCNT mosaic enable are
                     // separate timing contracts.
-                    raster[line+MOSAIC_CHAR_SAMPLE]=((io[0x4c]&0xf0)<<16)|(bgColorDepth<<16)|(charBases<<8)|(io[0x4d]&15)|((io[0x4c]&15)<<4);
+                    raster[line+MOSAIC_CHAR_SAMPLE]=((io[0x4d]&0xf0)<<20)|((io[0x4c]&0xf0)<<16)|(bgColorDepth<<16)|(charBases<<8)|(io[0x4d]&15)|((io[0x4c]&15)<<4);
                     for(int bg=0;bg<2;bg++){
                         int off=0x20+16*bg,p=line+AFFINE_SAMPLE+bg*3,at=AFFINE_CURSOR+bg*2;
                         raster[p]=raster[at];
@@ -3461,10 +3462,7 @@ public final class Game {
     private static final int[][] SW={{8,16,32,64},{16,32,32,64},{8,8,16,32}};
     private static final int[][] SH={{8,16,32,64},{8,8,16,32},{16,32,32,64}};
     private void objects(int ctrl,int mode,boolean maskOnly,int[] raster){
-        // This vertical phase uses the captured register state, not the
-        // horizontal resolved-layer latch. Mid-frame MOSAIC changes require
-        // a separate hardware phase oracle.
-        int mosaicHeight=1+((io[0x4d]>>>4)&15);
+        int fixedHeight=1+((io[0x4d]>>>4)&15);
         int fixedMasks=maskOnly?currentWindowMasks():0;
         for(int i=0;i<128;i++){
             int a0=raw16(oam,i*8),a1=raw16(oam,i*8+2),a2=raw16(oam,i*8+4),shape=a0>>>14;
@@ -3486,7 +3484,10 @@ public final class Game {
             for(int y=Math.max(0,-oy),ys=Math.min(bh,H-oy);y<ys;y++){
               // Keep the true output bounds and Y. Sample a screen-aligned
               // line, clamped to this OBJ's top, before either transform.
-              int sampleY=(a0&0x1000)==0?y:Math.max(0,mosaicAnchor(oy+y,mosaicHeight)-oy);
+              int line=(oy+y)*RASTER_FIELDS;
+              int height=(raster==null||(raster[line+DISPLAY_SAMPLE]&3)==0)?fixedHeight:
+                  1+(raster[line+MOSAIC_CHAR_SAMPLE]>>>24&15);
+              int sampleY=(a0&0x1000)==0?y:Math.max(0,mosaicAnchor(oy+y,height)-oy);
               byte[] colors=maskOnly?null:layerPalette(raster,oy+y);
               byte stencil=maskOnly?(byte)(lineWindowMasks(raster,(oy+y)*RASTER_FIELDS,fixedMasks)>>>18):0;
               for(int x=Math.max(0,-ox),xs=Math.min(bw,W-ox);x<xs;x++){
