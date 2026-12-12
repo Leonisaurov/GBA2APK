@@ -514,7 +514,13 @@ function classify(rom,bank,details=false){
                 const rm=instr&15,adr=prev===p-4?w(prev):0,kind=(adr&0xfff00000)>>>0;
                 // This proof is for the newly supported predicated branch.
                 // Keep the existing unconditional bank-admission rules.
-                const localLiteral=cond<14?armLocalLiteralTarget(p,rm,adr):null;
+                const aliasSource=adr&15;
+                const literalAlias=cond<14&&rm<13&&aliasSource<13&&aliasSource!==rm&&p-8>=start&&
+                    adr===((0xe1a00000|(rm<<12)|aliasSource)>>>0)&&
+                    origins.get(prev*2)?.size===1&&origins.get(prev*2).has(p-8);
+                const localLiteral=cond<14?(literalAlias
+                    ?armLocalLiteralTarget(p-4,aliasSource,w(p-8))
+                    :armLocalLiteralTarget(p,rm,adr)):null;
                 if(rm===15){
                     edge(p+8,false,null,true,"branch");
                 }else if((cond===14||rm<13)&&((adr>>>16)&15)===15&&((adr>>>12)&15)===rm&&
@@ -529,6 +535,7 @@ function classify(rom,bank,details=false){
                 }else if(localLiteral){
                     // The slot is mutable. Validate the live register only
                     // on the predicate's taken path, before changing PC/T.
+                    if(literalAlias)links.set(prev*2,p-8);
                     links.set(key,prev);pool(localLiteral.at);
                     edge(localLiteral.target,localLiteral.thumb);
                     guardedCalls.push({offset:p-start,reg:rm,target:localLiteral.value,condition:cond});
