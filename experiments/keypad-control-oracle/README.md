@@ -16,3 +16,17 @@ mask selection and the disabled register are controls. The baseline
 check verifies both observed sequences, not parity. This is an emulator
 comparison, not a determination of empty-AND behavior on physical GBA
 or grounds to change Stop or other asynchronous keypad behavior.
+
+## Second emulator and positive asynchronous control
+
+Run `bash check-second-reference.sh` with `VBAM_CORE` for a local build
+of [libretro/vbam-libretro at 115defb](https://github.com/libretro/vbam-libretro/tree/115defb3a318258ab84746d45258a1aec19d0b4b)
+(`make -C src/libretro`) and the same mGBA/tool variables. The guest first
+waits for the selected held key so both independent frontends must deliver
+identical active-low input. It then records the 12 immediate pairs above.
+Without changing the final matching OR selection it acknowledges IF, waits
+for a newly observed VBlank, and observes IF again. Both cores read back the
+same keys and configuration, and both signal the late OR control. VBA-M
+sets no IF bits immediately in this sequence, unlike mGBA. This rules out
+an input-disabled witness and does not adjudicate hardware latch behavior.
+No keypad logic is changed.

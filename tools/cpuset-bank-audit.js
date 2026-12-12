@@ -161,6 +161,21 @@ function classify(rom,bank,details=false){
             (rm>=8&&(at<p+2&&at+4>producer||target<p+2&&target+width>producer)))return null;
         return {value,target,thumb,producer};
     }
+    function thumbHighAdrTarget(p,rm,prev){
+        if(rm<8||rm>=13||prev!==p-2||p-4<start||((start^bank.dest)&3)!==0)return null;
+        const alias=h(prev),src=(alias>>>3)&15;
+        if(src>=8||alias!==(0x4680|(src<<3)|(rm&7)))return null;
+        let adr=p-4,tag=0;
+        if(h(adr)===(0x3001|(src<<8))||h(adr)===(0x3003|(src<<8))){
+            tag=h(adr)&3;adr-=2;
+        }
+        const before=(node,from)=>origins.get(node*2+1)?.size===1&&origins.get(node*2+1).has(from);
+        if(adr<start||(h(adr)&0xff00)!==(0xa000|(src<<8))||!before(prev,p-4)||
+            (tag&&!before(p-4,adr)))return null;
+        const target=((adr+4)&~3)+4*(h(adr)&255)+(tag&2),width=tag?2:4;
+        if(target<p+2||target+width>end)return null;
+        return {adr,target,thumb:!!tag,value:bank.dest+target-start+(tag&1)};
+    }
     function thumbLocalLiteralDisplacement(p,rm,prev){
         if(rm>=8||prev!==p-2||((start^bank.dest)&3)!==0||
             (h(prev)&0xff00)!==(0x4800|(rm<<8)))return null;
@@ -334,7 +349,8 @@ function classify(rom,bank,details=false){
             }else if((instr&0xf000)===0xd000&&((instr>>8)&15)<14){
                 edge(p+4+2*signed(instr&255,8),true);
             }else if((instr&0xff87)===0x4700){
-                const rm=(instr>>>3)&15,localLiteral=thumbLocalLiteralTarget(p,rm,prev);
+                const rm=(instr>>>3)&15,localLiteral=thumbLocalLiteralTarget(p,rm,prev),
+                    highAdr=thumbHighAdrTarget(p,rm,prev);
                 if(rm===15){
                     edge((p+4)&~3,false);stateChanges.add(bank.dest+p-start);
                 }else if(rm<13&&prev===p-2&&h(prev)===(0x4678|(rm&7)|((rm&8)<<4))){
@@ -361,6 +377,14 @@ function classify(rom,bank,details=false){
                     // The guest still executes both producers and BX.
                     const t=(p&~3)+4*(h(p-4)&255)+(h(prev)&2);
                     links.set(prev*2+1,p-4);links.set(key,prev);edge(t,true);
+                }else if(highAdr){
+                    // The relocated ADR and its optional tag update stay
+                    // live. BX uses the real alias value and selects ISA.
+                    if(highAdr.adr<p-4)links.set((p-4)*2+1,highAdr.adr);
+                    links.set(prev*2+1,p-4);links.set(key,prev);
+                    edge(highAdr.target,highAdr.thumb);
+                    if(!highAdr.thumb)stateChanges.add(bank.dest+p-start);
+                    guardedCalls.push({offset:p-start,reg:rm,target:highAdr.value});
                 }else if(localLiteral){
                     // A variable RAM literal is not a runtime guarantee:
                     // keep the guest load and guard the live BX register.

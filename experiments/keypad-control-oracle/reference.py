@@ -44,7 +44,9 @@ try:
     if not core.retro_load_game(C.byref(game)):
         raise SystemExit("mGBA rejected original fixture")
     try:
-        core.retro_run()
+        wait_for_vblank = sys.argv[4:] == ["wait-for-key"]
+        for _ in range(3 if wait_for_vblank else 1):
+            core.retro_run()
         data = C.create_string_buffer(core.retro_serialize_size())
         if not core.retro_serialize(data, len(data)):
             raise SystemExit("mGBA did not serialize fixture")
@@ -55,7 +57,11 @@ try:
         mark, keys = struct.unpack_from("<HH", state, 0x21300)
         assert mark == 1, mark
         pairs = struct.unpack_from("<24H", state, 0x21304)
-        print(f"{keys:04x}", *(f"{pairs[i+1]:04x}:{(pairs[i] >> 12) & 1}" for i in range(0, 24, 2)))
+        extra = []
+        if wait_for_vblank:
+            late = struct.unpack_from("<H", state, 0x21334)[0] >> 12 & 1
+            extra.append(f"late:{late}")
+        print(f"{keys:04x}", *(f"{pairs[i+1]:04x}:{(pairs[i] >> 12) & 1}" for i in range(0, 24, 2)), *extra)
     finally:
         core.retro_unload_game()
 finally:

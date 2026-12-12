@@ -1,0 +1,39 @@
+# Timer0 prefixes for writes and mixed loads/stores
+
+```sh
+set -o pipefail
+ARM_PREFIX=/path/arm-none-eabi- MGBA_CORE=/path/mgba_libretro.so ./native.sh | python3 verify.py
+```
+
+Requirements: GNU ARM binutils, Python 3 and trusted stock mGBA 0.10.5
+libretro without external BIOS. No outside cartridges or states are used.
+The runner deletes all binary artifacts. The CSV columns are pairs, thumb,
+iwram, waitcnt, store_iwram, load_iwram, width, mode, alias, ticks. Mode 0
+is NOP/NOP, 1 store/NOP, 2 NOP/load and 3 store/load.
+
+Timer0 measures 24 or 48 pairs, with fixed ARM or Thumb instruction widths
+and no intervening branches. The payload uses a shared address base, with
+separate register offsets selecting IWRAM or EWRAM independently for the
+store and load. Changing a target region does not change the timed
+instruction bytes. The code runs in WS0 ROM or copied IWRAM, as checked by
+terminal PC. The oracle verifies completion and data: halfword stores
+preserve the untouched upper half; alias controls use the same effective
+address and the load must return the just-written value.
+
+In every measured lane, relative to a NOP at the same site:
+
+* A store adds its data bus transfer plus N16 - S16 if the code is in WS0.
+* A load adds the same components plus one internal cycle.
+* For the tested aligned transfers the data transfer costs 1 in IWRAM, 3
+  for an EWRAM halfword and 6 for an EWRAM word. In WS0, WAITCNT independently
+  selects N16 (5 or 4) and S16 (3 or 2). The data addresses here are WRAM.
+* A store/load pair adds the two deltas exactly, for independent IWRAM/EWRAM
+  addresses and for aliased pairs.
+
+Example: reset-WAITCNT ARM ROM, 24 pairs and EWRAM halfwords. NOP/NOP
+takes 295 cycles, store/NOP 415, NOP/load 439, store/load 559. The isolated
+store adds 5 cycles, load 6 and both 11 per pair. The verifier uses the same
+timer boundary correction as the earlier load-prefix experiment, no new
+store-specific fit. Prefetch is off. This does not cover nonsequential
+execution, multiregister transfers, unaligned accesses, other buses, DMA,
+IRQs, store MMIO effects or hardware. Stock only, no Java timing change.
