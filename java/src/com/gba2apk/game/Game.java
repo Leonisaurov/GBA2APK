@@ -1797,7 +1797,10 @@ public final class Game {
         return width==4?observedReadWord(raw,value):value;
     }
 
+    // Never decode an address above the GBA bus window as a low-region
+    // write. Open-bus reads and per-access timing are separate contracts.
     void wb(int a,int v) {
+        if((a>>>28)!=0)return;
         int region=(a>>>24)&15;
         if(region==5){writePaletteHalf(a&1022,(v&255)*257);return;}
         if(region==6){int p=a&0x1fffe;if(p<((io[0]&7)>=3?0x14000:0x10000))put16(vram,p,(v&255)*257);return;}
@@ -1852,12 +1855,14 @@ public final class Game {
         }
     }
     void wh(int a,int v){
+        if((a>>>28)!=0)return;
         if(cartSave(a)){saveWrite(a,v>>>((a&1)*8));return;}
         a&=~1;
         if((a>>>24&15)==4){int off=a&0xffffff;if(off<io.length)setIo(off,v);return;}
         store(a,v);store(a+1,v>>>8);
     }
     void ww(int a,int v){
+        if((a>>>28)!=0)return;
         if(cartSave(a)){saveWrite(a,v>>>((a&3)*8));return;}
         a&=~3;
         int off=a&0xffffff;
