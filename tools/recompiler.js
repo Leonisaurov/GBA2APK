@@ -6245,9 +6245,9 @@ ${musicSource}
   if(auditPath){
     const summary=translationAudit({entry:entryTarget,blocks,discarded,budget:maxBlocks,
       pendingDirectAtLimit,rejectedDecodeStarts,diagnosticRom:typedCrtArg&&noCartridge?rom:null});
-    if(strictHighCpuReads)summary.highCpuReads={mode:"fail-closed",scope:"standard emitted Java CPU read helpers",
+    if(strictHighCpuReads)summary.highCpuReads={mode:"fail-closed",scope:"standard emitted Java CPU read helpers and ARM jblock loads",
       exclusiveUpperMappedBound:"0x10000000",unknownBus:"prefetch or DMA provenance not proved",
-      excluded:["DMA","BIOS","ARM jblock","specialized direct runtime methods"]};
+      excluded:["DMA","BIOS","specialized direct runtime methods"]};
     if(closedDataFenceReport)summary.closedStartupDataFence=closedDataFenceReport;
     if(closedCrtReport)summary.closedStartupCrtCopy=closedCrtReport;
     if(closedThumbCli)summary.closedThumbStartupRecovery=closedThumbCli.stage(closedThumbDirs,{

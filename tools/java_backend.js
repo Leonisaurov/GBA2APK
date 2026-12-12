@@ -62,6 +62,7 @@ function lower(line, key, strictSite=null) {
       if (!supported.test(name)) throw Error(`Java lowering: ${hex(key)}: ${m}`);
       if(strictSite!==null&&Object.hasOwn(scalarCpuReadKinds,name))
         return `g.strictCpuRead(${scalarCpuReadKinds[name]},${hex(strictSite)},`;
+      if(strictSite!==null&&name==="jblock")return `g.strictCpuBlock(${hex(strictSite)},`;
       return "g." + name + "(";
     })
     .replace(/\breturn;/g, "if(g.endBlock())return;");

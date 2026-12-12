@@ -750,7 +750,9 @@ public final class Game {
         else if(r==13)sp[0x1f]=value;
         else lr[0x1f]=value;
     }
-    void jblock(int ctl,int rn,int mask){
+    void jblock(int ctl,int rn,int mask){jblock(ctl,rn,mask,false,0);}
+    void strictCpuBlock(int key,int ctl,int rn,int mask){jblock(ctl,rn,mask,true,key);}
+    private void jblock(int ctl,int rn,int mask,boolean strict,int key){
         boolean pre=(ctl&16)!=0,up=(ctl&8)!=0,s=(ctl&4)!=0,w=(ctl&2)!=0,load=(ctl&1)!=0;
         boolean empty=mask==0;
         int n=empty?16:Integer.bitCount(mask),base=R[rn];
@@ -764,6 +766,9 @@ public final class Game {
         // The descending empty addressing model is unchanged here.
         if((empty&&!up)||address<0x0e000000||
                 address>0x0fffffff-(empty?0:4*(n-1)))address&=~3;
+        // In an audit, a later unsupported word must not leave an earlier
+        // destination register, banked register, writeback or CPSR updated.
+        if(strict&&load)for(int i=0;i<(empty?1:n);i++)requireMappedCpuRead(key,address+4*i,4);
         boolean pc=(mask&0x8000)!=0,user=s&&(!load||!pc);
         int pcValue=0,index=0;
         for(int r=0;r<16;r++)if((mask&(1<<r))!=0){
@@ -1718,11 +1723,14 @@ public final class Game {
     }
     // Used only by the opt-in audited Java CPU-read lowering. Do not
     // reinterpret an unproved high read as RAM, zero, or a DMA bus word.
-    int strictCpuRead(int kind,int key,int address){
+    private void requireMappedCpuRead(int key,int address,int width){
         if((address>>>28)!=0)
             throw new IllegalStateException("lectura CPU alta sin procedencia de bus comprobada: "+
                 ((key&1)!=0?"Thumb":"ARM")+" PC=0x"+Integer.toHexString(key&~1)+
-                " dirección=0x"+Integer.toHexString(address)+" ancho="+(kind==0?1:kind==2?4:2));
+                " dirección=0x"+Integer.toHexString(address)+" ancho="+width);
+    }
+    int strictCpuRead(int kind,int key,int address){
+        requireMappedCpuRead(key,address,kind==0?1:kind==2?4:2);
         switch(kind){
             case 0:return rb(address);
             case 1:return rh(address);

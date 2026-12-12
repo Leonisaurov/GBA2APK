@@ -119,8 +119,18 @@ It never substitutes zero, opcodes, or a DMA word. Mapped reads still
 use the same Java lane/rotation/sign-extension helpers.
 The audit records `highCpuReads.mode = "fail-closed"` with the scope.
 The normal build does not emit these guards. This is a testing mode,
-not a general hardware model. DMA, BIOS, ARM block operations using
-`jblock` and directly specialized runtime calls are outside the scope.
+not a general hardware model. DMA, BIOS and directly specialized runtime
+calls are outside the scope.
+
+Emitted ARM `jblock` loads preflight each word in actual transfer order,
+including an empty-list PC load. If a later word crosses the boundary,
+the refusal identifies that word and happens before loading any register,
+writeback or exception return. False predicates do not read; stores are
+unchanged. Generated Java without the option still uses the normal path.
+`node tools/tests/detached-high-read-arm-block.js` exercises two relocated
+sets of all four addressing modes, aligned/unaligned mapped controls, late
+crossings, exception return, the user-bank form and the empty register list.
+These are diagnostic checks, not open-bus parity.
 Conflicting experimental checkpoint/scoped execution options are refused.
 
 Set `HIGH_READ_STRICT=1` when running the three diagnostics above to
