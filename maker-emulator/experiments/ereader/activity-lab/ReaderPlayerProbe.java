@@ -11,6 +11,7 @@ import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.Executor;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicBoolean;
+import java.util.concurrent.atomic.AtomicInteger;
 import java.util.function.BooleanSupplier;
 
 /** Android test entry only; actual DirectActivity and its actual Direct core. */
@@ -38,17 +39,24 @@ public final class ReaderPlayerProbe extends Instrumentation {
                 "ReaderInstrumentedIo").start();
     }
     private void testRetiredDelivery(DirectActivity old,Intent launch) throws InterruptedException {
-        CountDownLatch opened=new CountDownLatch(1),release=new CountDownLatch(1),readDone=new CountDownLatch(1);
+        CountDownLatch midRead=new CountDownLatch(1),release=new CountDownLatch(1),readDone=new CountDownLatch(1);
         AtomicBoolean admitted=new AtomicBoolean();
+        AtomicInteger reads=new AtomicInteger(), closes=new AtomicInteger();
         try{
-            runOnMainSync(()->admitted.set(old.labReaderStartRead(()->{
-                opened.countDown();
-                try{await(release,"test did not release old I/O");}
-                catch(InterruptedException ex){Thread.currentThread().interrupt();throw new IOException(ex);}
-                return strip();
+            byte[] stripe=new byte[1872]; stripe[0]=2;
+            runOnMainSync(()->admitted.set(old.labReaderStartRead(()->new ByteArrayInputStream(stripe){
+                @Override public synchronized int read(byte[] bytes,int off,int count) {
+                    if(reads.incrementAndGet()==2) {
+                        midRead.countDown();
+                        try{await(release,"test did not release old I/O");}
+                        catch(InterruptedException ex){Thread.currentThread().interrupt();throw new AssertionError(ex);}
+                    }
+                    return super.read(bytes,off,Math.min(count,1000));
+                }
+                @Override public void close(){closes.incrementAndGet();}
             },loggedRead(readDone))));
             if(!admitted.get())throw new AssertionError("old request did not enter the real Activity handoff");
-            await(opened,"old read not in flight");
+            await(midRead,"old stream not blocked after first chunk");
             if(old.labReaderImportState()!=EReaderImportOwner.State.READING)
                 throw new AssertionError("old read not blocked in READING");
             runOnMainSync(old::finish);
@@ -60,6 +68,8 @@ public final class ReaderPlayerProbe extends Instrumentation {
             waitFor(()->fresh.labReaderFrames()>=2,"new Player native core not rendering");
             release.countDown();
             await(readDone,"old I/O did not complete");
+            if(reads.get()!=2 || closes.get()!=1)
+                throw new AssertionError("retired stream continued reading or did not close exactly once");
             int seen=fresh.labReaderFrames();
             waitFor(()->fresh.labReaderFrames()>=seen+2,"replacement stopped rendering");
             if(old.labReaderImportState()!=EReaderImportOwner.State.CLOSED ||
@@ -94,7 +104,7 @@ public final class ReaderPlayerProbe extends Instrumentation {
             waitFor(()->player.labReaderFrames()>=after+2,"ordinary Activity frames did not resume");
             testRetiredDelivery(player,launch);
             report.putString("maker_reader_activity","EREADER_DIRECT_ACTIVITY_ACTIVE_SCAN_OK");
-            report.putString("maker_reader_retirement","EREADER_DIRECT_ACTIVITY_RETIRED_DELIVERY_OK");
+            report.putString("maker_reader_retirement","EREADER_DIRECT_ACTIVITY_RETIRED_STREAM_OK");
             finish(Activity.RESULT_OK,report);
         }catch(Exception|AssertionError error){
             report.putString("maker_reader_activity_error",error.toString());

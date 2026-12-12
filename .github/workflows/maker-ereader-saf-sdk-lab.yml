@@ -55,17 +55,23 @@ jobs:
           export JAVA_HOME="${JAVA_HOME_21_X64:?}"
           sdk="${ANDROID_SDK_ROOT:?}"
           export PATH="$JAVA_HOME/bin:$sdk/platform-tools:$sdk/build-tools/35.0.0:$PATH"
+          # Force the CI-local ADB daemon; address overrides can make start-server
+          # a remote operation and leave the boot probe without a server.
+          unset ADB_SERVER_SOCKET ANDROID_ADB_SERVER_ADDRESS ANDROID_ADB_SERVER_PORT
+          adb_local=(adb -P 5037)
+          "${adb_local[@]}" start-server
           tmp="$(mktemp -d "$RUNNER_TEMP/ereader-saf-lab.XXXXXXXX")"
           pid=''
           cleanup() {
             local status="$1"
             trap - EXIT
             if [[ -n "$pid" ]]; then
-              timeout 8 adb -s emulator-5558 emu kill >/dev/null 2>&1 || true
+              timeout 8 "${adb_local[@]}" -s emulator-5558 emu kill >/dev/null 2>&1 || true
               for i in {1..20}; do kill -0 "$pid" 2>/dev/null || break; sleep .25; done
               kill -KILL "$pid" 2>/dev/null || true
               wait "$pid" 2>/dev/null || true
             fi
+            timeout 8 "${adb_local[@]}" kill-server >/dev/null 2>&1 || true
             rm -rf -- "$tmp"
             exit "$status"
           }
@@ -111,14 +117,14 @@ jobs:
             -no-window -noaudio -no-snapshot -no-boot-anim -no-metrics -cores 2 -memory 2048 >"$tmp/boot.log" 2>&1 &
           pid=$!
           for i in {1..90}; do
-            if [[ "$(timeout 3 adb -s emulator-5558 shell getprop sys.boot_completed | tr -d '\r' || true)" == 1 ]]; then break; fi
+            if [[ "$(timeout 3 "${adb_local[@]}" -s emulator-5558 shell getprop sys.boot_completed | tr -d '\r' || true)" == 1 ]]; then break; fi
             kill -0 "$pid" || { tail -30 "$tmp/boot.log"; exit 1; }
             sleep 2
           done
-          [[ "$(timeout 8 adb -s emulator-5558 shell getprop sys.boot_completed | tr -d '\r')" == 1 ]]
-          adb -s emulator-5558 shell input keyevent 82
+          [[ "$(timeout 8 "${adb_local[@]}" -s emulator-5558 shell getprop sys.boot_completed | tr -d '\r')" == 1 ]]
+          "${adb_local[@]}" -s emulator-5558 shell input keyevent 82
           if ! python3 android-lab/smoke.py --disposable-avd --serial emulator-5558 --apk "$tmp/test.apk"; then
-            adb -s emulator-5558 logcat -d -v brief EReaderSafLab:I AndroidRuntime:E '*:S' | tail -60
+            "${adb_local[@]}" -s emulator-5558 logcat -d -v brief EReaderSafLab:I AndroidRuntime:E '*:S' | tail -60
             exit 1
           fi
           # Distinct scope from DocumentsUI above: the actual Player Activity

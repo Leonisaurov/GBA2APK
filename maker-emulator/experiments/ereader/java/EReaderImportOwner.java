@@ -66,7 +66,9 @@ final class EReaderImportOwner {
         }
         byte[] bytes;
         try (InputStream in = source.open()) {
-            bytes = EReaderRaw.read(in);
+            // Do not issue another provider read after observing retirement.
+            // A blocked in-flight read may still need to return before close.
+            bytes = EReaderRaw.read(in, () -> reading(id));
         } catch (IOException | RuntimeException e) {
             // A remote documents provider can fail on open, read, or
             // close with unchecked exceptions. Retire this ticket the
@@ -74,6 +76,9 @@ final class EReaderImportOwner {
             bytes = null;
         }
         complete(id, bytes);
+    }
+    private synchronized boolean reading(long id) {
+        return id == token && state == State.READING;
     }
     private synchronized void complete(long id, byte[] bytes) {
         if (id != token) return;

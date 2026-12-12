@@ -89,7 +89,7 @@ def validate_trace(logs):
 
 def run(serial, apk):
     def adb(*args, seconds=20):
-        return subprocess.check_output(("adb", "-s", serial, *args),
+        return subprocess.check_output(("adb", "-P", "5037", "-s", serial, *args),
                                        encoding="utf-8", timeout=seconds).strip()
 
     def require(predicate, reason, seconds=30):

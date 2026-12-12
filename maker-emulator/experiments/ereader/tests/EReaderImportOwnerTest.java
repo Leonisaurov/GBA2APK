@@ -9,6 +9,7 @@ import java.util.concurrent.Executor;
 import java.util.concurrent.RejectedExecutionException;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicReference;
+import java.util.concurrent.atomic.AtomicInteger;
 
 final class EReaderImportOwnerTest {
     private static void check(boolean ok) { if (!ok) throw new AssertionError(); }
@@ -113,6 +114,57 @@ final class EReaderImportOwnerTest {
         h.close();
         io = new Thread(task.getAndSet(null)); io.start(); io.join();
         check(h.beginPicker() == 0 && h.drain(b -> false) == EReaderImportOwner.Result.NONE);
+        testRetiredStream(true, false);
+        testRetiredStream(false, false);
+        testRetiredStream(false, true);
         System.out.println("PASS local import owner, single-flight, cancellation, and refusal");
+    }
+    private static void testRetiredStream(boolean replaceActivity, boolean providerRevokes)
+            throws Exception {
+        Thread ui = Thread.currentThread();
+        EReaderImportOwner old = new EReaderImportOwner(ui);
+        byte[] stripe = new byte[1872]; stripe[0] = 2;
+        CountDownLatch midRead = new CountDownLatch(1), release = new CountDownLatch(1);
+        AtomicInteger calls = new AtomicInteger(), closes = new AtomicInteger();
+        AtomicReference<Thread> worker = new AtomicReference<>();
+        long token = old.beginPicker();
+        old.selected(token, ui, () -> new ByteArrayInputStream(stripe) {
+            @Override public synchronized int read(byte[] b, int off, int length) {
+                int call = calls.incrementAndGet();
+                if (call == 2) {
+                    midRead.countDown();
+                    try { check(release.await(5, TimeUnit.SECONDS)); }
+                    catch (InterruptedException e) { throw new AssertionError(e); }
+                    if (providerRevokes) throw new SecurityException("grant revoked after valid bytes");
+                }
+                return super.read(b, off, Math.min(length, 1000));
+            }
+            @Override public void close() { closes.incrementAndGet(); }
+        }, task -> {
+            Thread t = new Thread(task); worker.set(t); t.start();
+        });
+        check(midRead.await(5, TimeUnit.SECONDS));
+        EReaderImportOwner current = old;
+        if (replaceActivity) {
+            old.close();
+            current = new EReaderImportOwner(ui);
+        } else if (!providerRevokes) {
+            old.cancel(token);
+            check(old.beginPicker() == 0);
+        }
+        release.countDown();
+        worker.get().join(5000);
+        check(!worker.get().isAlive() && calls.get() == 2 && closes.get() == 1);
+        check(old.drain(b -> { throw new AssertionError(); }) ==
+            (providerRevokes ? EReaderImportOwner.Result.READ_FAILED : EReaderImportOwner.Result.NONE));
+        long fresh = current.beginPicker();
+        check(fresh > 0);
+        current.selected(fresh, ui, () -> new ByteArrayInputStream(stripe), task -> {
+            Thread t = new Thread(task); worker.set(t); t.start();
+        });
+        worker.get().join(5000);
+        check(!worker.get().isAlive());
+        check(current.drain(b -> java.util.Arrays.equals(stripe, b)) == EReaderImportOwner.Result.QUEUED);
+        check(current.drain(b -> false) == EReaderImportOwner.Result.NONE);
     }
 }

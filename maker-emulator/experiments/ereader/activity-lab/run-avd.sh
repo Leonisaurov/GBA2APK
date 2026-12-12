@@ -7,7 +7,8 @@ cd "$(dirname "$0")/.."
 : "${GITHUB_SHA:?}" "${NATIVE_OUT:?}" "${ANDROID_SDK_ROOT:?}"
 [[ $(git rev-parse HEAD) == "$GITHUB_SHA" ]]
 [[ $# == 1 && $1 == emulator-5558 ]]
-adb=(adb -s "$1")
+unset ADB_SERVER_SOCKET ANDROID_ADB_SERVER_ADDRESS ANDROID_ADB_SERVER_PORT
+adb=(adb -P 5037 -s "$1")
 [[ $(timeout 5 "${adb[@]}" shell getprop ro.kernel.qemu | tr -d '\r') == 1 ]]
 umask 077
 tmp=$(mktemp -d)
@@ -72,5 +73,5 @@ apksigner verify "$tmp/test.apk"
 timeout 30 "${adb[@]}" install "$tmp/test.apk"
 timeout 40 "${adb[@]}" shell am instrument -w -r "$pkg/$probe" | tr -d '\r' | tee "$tmp/result"
 [[ $(grep -Fxc 'INSTRUMENTATION_RESULT: maker_reader_activity=EREADER_DIRECT_ACTIVITY_ACTIVE_SCAN_OK' "$tmp/result") == 1 ]]
-[[ $(grep -Fxc 'INSTRUMENTATION_RESULT: maker_reader_retirement=EREADER_DIRECT_ACTIVITY_RETIRED_DELIVERY_OK' "$tmp/result") == 1 ]]
+[[ $(grep -Fxc 'INSTRUMENTATION_RESULT: maker_reader_retirement=EREADER_DIRECT_ACTIVITY_RETIRED_STREAM_OK' "$tmp/result") == 1 ]]
 [[ $(grep -Fxc 'INSTRUMENTATION_CODE: -1' "$tmp/result") == 1 ]]
