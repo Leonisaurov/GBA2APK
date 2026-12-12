@@ -52,3 +52,6 @@ python3 scripts/check-public-coop-apk.py
 "$JAVA" -m jdk.compiler/com.sun.tools.javac.Main -source 8 -target 8 -cp "$OUT" -d "$OUT" \
   "$P/GamepadCapture.java" tests/app/com/gitsnup/mgbaandroid/GamepadCaptureTest.java
 "$JAVA" -cp "$OUT" com.gitsnup.mgbaandroid.GamepadCaptureTest
+"$JAVA" -m jdk.compiler/com.sun.tools.javac.Main -source 8 -target 8 -cp "$OUT" -d "$OUT" \
+  "$P"/{DirectLinkNative,DirectLinkOwner}.java tests/app/com/gitsnup/mgbaandroid/DirectLinkAdmissionOwnershipTest.java
+"$JAVA" -cp "$OUT" com.gitsnup.mgbaandroid.DirectLinkAdmissionOwnershipTest

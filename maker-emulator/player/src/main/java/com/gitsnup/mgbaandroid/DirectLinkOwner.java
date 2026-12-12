@@ -45,7 +45,7 @@ final class DirectLinkOwner {
     private Channel channel;
     private long core,nextNativeGeneration,nativeGeneration,epoch,waitSince=-1;
     private int role,bad,exchange;
-    private boolean local,remote,linked,announced,peerLeftDuringClock;
+    private boolean local,remote,linked,announced,peerLeftDuringClock,nativeAttached;
     private volatile boolean running;
     private volatile String status="Enlace desconectado";
     DirectLinkOwner(){this(DirectLinkNative.API);}
@@ -54,8 +54,8 @@ final class DirectLinkOwner {
     String status(){return status;}
 
     boolean start(long core,int role,Channel endpoint) {
-        if(core==0 || role<0 || role>1 || endpoint==null) return false;
-        if(running || endpoint.isClosed()){
+        if(endpoint==null)return false;
+        if(core==0 || role<0 || role>1 || running || endpoint.isClosed()){
             if(endpoint!=channel)endpoint.close();
             return false;
         }
@@ -73,18 +73,27 @@ final class DirectLinkOwner {
         int rc=api.begin(core,nativeGeneration,role);
         if(rc!=1) return fail(rc==-1?"Desactiva los trucos antes de enlazar":
             "El juego está ocupado. Vuelve al menú del juego e inténtalo");
+        nativeAttached=true;
         linked=remote=announced=peerLeftDuringClock=false;
         bad=exchange=0;
         waitSince=-1;
         status="Ambos: abre el multijugador por cable dentro del juego";
         return true;
     }
+    private void releaseNative(){
+        // begin may refuse because another owner still holds native link_lock.
+        // Only a successful begin grants this object the right to cancel it.
+        if(nativeAttached){
+            nativeAttached=false;
+            api.cancel(core);
+        }
+    }
     private boolean fail(String why) {
         status=why;
         Channel old=channel;
         channel=null;
         running=false;
-        if(core!=0)api.cancel(core);
+        releaseNative();
         core=0;
         if(old!=null)old.close();
         return false;
@@ -111,7 +120,7 @@ final class DirectLinkOwner {
     }
     private boolean nextEpoch() {
         if(epoch==Long.MAX_VALUE)return fail("Se agotó la sesión de enlace");
-        api.cancel(core);
+        releaseNative();
         ++epoch;
         return beginEpoch() && mode();
     }
