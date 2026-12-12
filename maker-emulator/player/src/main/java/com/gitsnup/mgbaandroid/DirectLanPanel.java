@@ -5,6 +5,7 @@ import android.app.AlertDialog;
 import android.content.ClipData;
 import android.content.ClipboardManager;
 import android.content.Context;
+import android.content.DialogInterface;
 import android.net.*;
 import android.text.InputType;
 import android.widget.EditText;
@@ -148,14 +149,19 @@ final class DirectLanPanel {
                 catch(Exception ex){toast("Invitación local inválida");}
             }).create());
     }
+    private void cancelPreparing(DialogInterface prompting,Attempt expected){
+        // Android can dispatch a retired dialog's listener after replacement.
+        if(dialog==prompting&&attempt==expected)stop();
+    }
     private void begin(Local local,DirectLanTls.Invite invite){
         if(!permitted.getAsBoolean())return;
         if(invite!=null&&!local.reaches(invite.addr)){toast("La invitación apunta a otra red local");return;}
         if(attempt!=null||channel!=null)return;
         Attempt p=new Attempt();attempt=p;
         show(new AlertDialog.Builder(activity).setTitle("Preparando Link local")
-            .setMessage("Mantén esta aplicación abierta.").setNegativeButton("Cancelar",(d,w)->stop())
-            .setOnCancelListener(d->stop()).create());
+            .setMessage("Mantén esta aplicación abierta.")
+            .setNegativeButton("Cancelar",(d,w)->cancelPreparing(d,p))
+            .setOnCancelListener(d->cancelPreparing(d,p)).create());
         try{
             work.execute(()->{
                 int role=invite==null?0:1;
