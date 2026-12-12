@@ -1716,6 +1716,22 @@ public final class Game {
         int value=Q12_SINE_QUARTER[phase<=128?phase:256-phase];
         return i<256?value:-value;
     }
+    // Used only by the opt-in audited Java CPU-read lowering. Do not
+    // reinterpret an unproved high read as RAM, zero, or a DMA bus word.
+    int strictCpuRead(int kind,int key,int address){
+        if((address>>>28)!=0)
+            throw new IllegalStateException("lectura CPU alta sin procedencia de bus comprobada: "+
+                ((key&1)!=0?"Thumb":"ARM")+" PC=0x"+Integer.toHexString(key&~1)+
+                " dirección=0x"+Integer.toHexString(address)+" ancho="+(kind==0?1:kind==2?4:2));
+        switch(kind){
+            case 0:return rb(address);
+            case 1:return rh(address);
+            case 2:return rw(address);
+            case 3:return ldrh(address);
+            case 4:return ldrsh(address);
+            default:throw new AssertionError("strict CPU read kind");
+        }
+    }
     int rh(int a){if(eepromPort(a))return 1;if(cartSave(a))return saveRead(a)*0x101;a&=~1;return rb(a)|(rb(a+1)<<8);}
     int ldrh(int a){int v=rh(a);return (a&1)==0 ? v : Integer.rotateRight(v,8);}
     int ldrsh(int a){return (a&1)==0 ? (short)rh(a) : (byte)rb(a);}

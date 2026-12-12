@@ -5,6 +5,7 @@ const assert=require("node:assert/strict"),fs=require("node:fs"),os=require("nod
 const root=path.resolve(__dirname,"../.."),tmp=fs.mkdtempSync(path.join(os.tmpdir(),"gba-high-read-wram-")),
     oracle=process.argv[2]&&path.resolve(process.argv[2]),ROM=0x08000000;
 assert(oracle,"pass compiled high-read-wram-mgba.c");
+const strict=process.env.HIGH_READ_STRICT==="1";
 const run=(bin,args)=>execFileSync(bin,args,{encoding:"utf8",cwd:root,timeout:90000}).trim();
 const src=d=>fs.readdirSync(d).filter(x=>x.endsWith(".java")).map(x=>path.join(d,x));
 const hex=x=>(x>>>0).toString(16).padStart(8,"0");
@@ -63,7 +64,15 @@ final class WramOpenBusProbe {
                 data=Integer.parseUnsignedInt(s[2],16);
             if(key==0){g.ww(addr,data);continue;}
             g.CPSR=0x1f|((key&1)<<5);g.R[15]=key&~1;g.R[0]=data;g.R[1]=addr;
-            if(Program.run(g,key)<=0)throw new AssertionError("no installed RAM instruction");
+            try{
+                if(Program.run(g,key)<=0)throw new AssertionError("no installed RAM instruction");
+            }catch(IllegalStateException e){
+                String why=((key&1)!=0?"Thumb":"ARM")+" PC=0x"+Integer.toHexString(key&~1)+
+                    " dirección=0x"+Integer.toHexString(addr);
+                if(args.length!=2||(addr>>>28)==0||!e.getMessage().contains(why)||g.R[0]!=0)throw e;
+                System.out.println("refused");
+                continue;
+            }
             System.out.printf("%08x%n",g.R[0]);
         }
     }
@@ -97,14 +106,14 @@ try{
         nativeCount+=stock.length;
         if(region===3){
             run(process.execPath,["tools/recompiler.js",cart,"180","--profile","tools/profile-empty.json","--java-dir",gen,
-                "--no-cartridge","--irq-bootstrap","--audit",path.join(d,"audit.json")]);
+                "--no-cartridge","--irq-bootstrap","--audit",path.join(d,"audit.json"),...(strict?["--strict-high-cpu-reads"]:[])]);
             const audit=JSON.parse(fs.readFileSync(path.join(d,"audit.json"),"utf8"));
             assert.equal(audit.coverage.codeDomains.installedBanks.banks,1);
             fs.unlinkSync(cart);
             run(java,["-Xmx260m","-XX:ActiveProcessorCount=2","-m","jdk.compiler/com.sun.tools.javac.Main",
                 "-source","8","-target","8","-d",classes,...src(gen),...src(path.join(root,"java/src/com/gba2apk/game")),check]);
-            const got=run(java,["-Xmx96m","-cp",classes,"com.gba2apk.game.WramOpenBusProbe",matrix]).split("\n");
-            assert.deepEqual(got,legacy);
+            const got=run(java,["-Xmx96m","-cp",classes,"com.gba2apk.game.WramOpenBusProbe",matrix,...(strict?["strict"]:[])]).split("\n");
+            assert.deepEqual(got,strict?legacy.map((x,i)=>x===stock[i]?x:"refused"):legacy);
             javaCount+=got.length;
             mismatch+=got.filter((v,i)=>v!==stock[i]).length;
             console.log(`IWRAM layout=${id} Thumb=${thumb} 32-bit stock=${hex(ops[2].bus)}`);
@@ -112,5 +121,6 @@ try{
     }
     assert.equal(nativeCount,576);assert.equal(javaCount,288);assert.equal(mismatch,192);
     assert.equal(disproveDuplicate,32);
-    console.log("HIGH_READ_WRAM native=576 (IWRAM/EWRAM), Java IWRAM=288; 192 false aliases; 32 wrong duplicated-prefetch controls");
+    console.log("HIGH_READ_WRAM native=576 (IWRAM/EWRAM), Java IWRAM=288; 192 "+
+        (strict?"precise CPU refusals":"false aliases")+"; 32 wrong duplicated-prefetch controls");
 }finally{fs.rmSync(tmp,{recursive:true,force:true});}

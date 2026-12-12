@@ -5,6 +5,7 @@ const assert=require("node:assert/strict"),fs=require("node:fs"),os=require("nod
 const root=path.resolve(__dirname,"../.."),tmp=fs.mkdtempSync(path.join(os.tmpdir(),"gba-high-read-dma-")),
     oracle=process.argv[2]&&path.resolve(process.argv[2]);
 assert(oracle,"pass compiled high-read-dma-mgba.c");
+const strict=process.env.HIGH_READ_STRICT==="1";
 const run=(bin,args)=>execFileSync(bin,args,{encoding:"utf8",cwd:root,timeout:90000}).trim();
 const src=d=>fs.readdirSync(d).filter(x=>x.endsWith(".java")).map(x=>path.join(d,x));
 const hex=x=>(x>>>0).toString(16).padStart(8,"0");
@@ -59,7 +60,7 @@ try{
     }
     assert.equal(copied,8);assert.equal(fetch,120);
     run(process.execPath,["tools/recompiler.js",cart,"200","--profile",profile,"--java-dir",gen,
-        "--no-cartridge","--audit",path.join(tmp,"audit.json")]);fs.unlinkSync(cart);
+        "--no-cartridge","--audit",path.join(tmp,"audit.json"),...(strict?["--strict-high-cpu-reads"]:[])]);fs.unlinkSync(cart);
     fs.writeFileSync(check,`
 package com.gba2apk.game;
 import java.nio.file.*;
@@ -74,25 +75,33 @@ final class DmaOpenBusCorridor {
             g.ww(0x040000d4,v[1]);g.ww(0x040000d8,v[2]);
             g.CPSR=0xdf|((v[0]&1)<<5);g.R[15]=v[0]&~1;
             g.R[1]=0x040000dc;g.R[2]=v[4];g.R[3]=v[3];
-            for(int i=0;i<16&&g.R[7]!=0x49;i++)
-                if(Program.run(g,g.R[15]|((g.CPSR>>>5)&1))<=0)throw new AssertionError("missing lowered block");
-            if(g.R[7]!=0x49)throw new AssertionError("did not execute");
-            System.out.printf("%08x %08x %08x%n",g.R[0],g.rw(v[2]),g.rh(0x04000202));
+            String result=null;
+            try{
+                for(int i=0;i<16&&g.R[7]!=0x49;i++)
+                    if(Program.run(g,g.R[15]|((g.CPSR>>>5)&1))<=0)throw new AssertionError("missing lowered block");
+                if(g.R[7]!=0x49)throw new AssertionError("did not execute");
+                result=String.format("%08x",g.R[0]);
+            }catch(IllegalStateException e){
+                if(args.length!=2||!e.getMessage().startsWith("lectura CPU alta sin procedencia")||
+                    !e.getMessage().contains("dirección=0x12000500 ancho=4")||g.R[7]!=0||g.R[0]!=0)throw e;
+                result="refused";
+            }
+            System.out.printf("%s %08x %08x%n",result,g.rw(v[2]),g.rh(0x04000202));
         }
     }
 }`);
     const java=process.env.JAVA_HOME?path.join(process.env.JAVA_HOME,"bin/java"):"java";
     run(java,["-Xmx260m","-XX:ActiveProcessorCount=2","-m","jdk.compiler/com.sun.tools.javac.Main",
         "-source","8","-target","8","-d",classes,...src(gen),...src(path.join(root,"java/src/com/gba2apk/game")),check]);
-    const got=run(java,["-Xmx96m","-cp",classes,"com.gba2apk.game.DmaOpenBusCorridor",matrix]).split("\n").map(e=>e.split(" "));
+    const got=run(java,["-Xmx96m","-cp",classes,"com.gba2apk.game.DmaOpenBusCorridor",matrix,...(strict?["strict"]:[])]).split("\n").map(e=>e.split(" "));
     assert.equal(got.length,model.length);
     for(const [i,m] of model.entries()){
-        assert.equal(got[i][0],"c4a13e57","baseline expected RAM alias");
+        assert.equal(got[i][0],strict?"refused":"c4a13e57","high CPU read policy");
         assert.deepEqual(got[i].slice(1),stock[i].slice(1,3),"DMA/IRQ controls "+JSON.stringify(m));
     }
     const examples=model.map((m,i)=>({m,i})).filter(({m,i})=>stock[i][0]===hex(m.latched));
     for(const {m,i} of examples.filter(({m})=>m.id===0))
         console.log("retired DMA",m.thumb?"Thumb":"ARM","gap="+m.gap,"width="+m.width,"value="+stock[i][0]);
     console.log("HIGH_READ_DMA "+model.length+" paired cases; stock deferred DMA="+copied+
-        ", stock instruction prefetch="+fetch+"; Java still aliases every high read");
+        ", stock instruction prefetch="+fetch+(strict?"; Java refuses high reads without changing DMA/IF":"; Java still aliases every high read"));
 }finally{fs.rmSync(tmp,{recursive:true,force:true});}

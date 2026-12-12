@@ -26,7 +26,8 @@ function saveMedia(rom,detached){
 
 // Lower the existing frontend's restricted operation strings, not arbitrary C.
 // Any unknown operation is rejected instead of running a decoder on Android.
-function lower(line, key) {
+const scalarCpuReadKinds={rb:0,rh:1,rw:2,ldrh:3,ldrsh:4};
+function lower(line, key, strictSite=null) {
   if (/^\s*\/\*/.test(line)) {
     if (line.includes("(dato)")) return "if(g.endBlock()) {g.unsupported(\"instruction\");return;}";
     return "";
@@ -59,6 +60,8 @@ function lower(line, key) {
     .replace(/\bgba_([a-z0-9_]+)\(/g, (m, name) => {
       const supported = /^(cond|jblock|[rw][bhw]|ldrs?h|shift_off|set_nz(?:64)?|cmpv|clz|mrs|msr|exception_return|swi)$/;
       if (!supported.test(name)) throw Error(`Java lowering: ${hex(key)}: ${m}`);
+      if(strictSite!==null&&Object.hasOwn(scalarCpuReadKinds,name))
+        return `g.strictCpuRead(${scalarCpuReadKinds[name]},${hex(strictSite)},`;
       return "g." + name + "(";
     })
     .replace(/\breturn;/g, "if(g.endBlock())return;");
@@ -309,7 +312,7 @@ function workramBeatOperation(rom,off,thumb){
   return kind&&((op>>>16)&15)<13&&((op>>>12)&15)<13&&(op&15)<13?kind:null;
 }
 
-module.exports = function emit(dir, rom, entry, blocks, noCartridge, cartFetchTiming, stackFlashLoops=false,strings=[],stringCopies=[],cpuCheckpoints=false,irqScalarBoundaries=false,irqTimerMmioBoundaries=false,experimentalLeaf=null,mixedTimerPrefix=false,fragmentedThumbEntry=false,workramBeatAccounting=false) {
+module.exports = function emit(dir, rom, entry, blocks, noCartridge, cartFetchTiming, stackFlashLoops=false,strings=[],stringCopies=[],cpuCheckpoints=false,irqScalarBoundaries=false,irqTimerMmioBoundaries=false,experimentalLeaf=null,mixedTimerPrefix=false,fragmentedThumbEntry=false,workramBeatAccounting=false,strictHighCpuReads=false) {
   if(fragmentedThumbEntry&&(!noCartridge||experimentalLeaf))throw Error("Registro WRAM requiere Java ordinario sin cartucho");
   if(mixedTimerPrefix&&!irqTimerMmioBoundaries)throw Error("Prefijo mixto requiere límites de temporizador");
   if(experimentalLeaf&&irqTimerMmioBoundaries)throw Error("No se pueden combinar ambos modos experimentales");
@@ -362,8 +365,15 @@ module.exports = function emit(dir, rom, entry, blocks, noCartridge, cartFetchTi
     for (let n=0;n<group.length;n++) {
       const b=group[n];
       src.push(`${frameInfo.has(b.key)?"private ":""}static void f${n}(Game g) { int[] R = g.R;\n`);
-      let beat=null;
+      let beat=null,strictSite=b.key;
       for(const line of b.lines){
+        if(strictHighCpuReads){
+          const original=/^\s*\/\* (0x[0-9a-f]+):/i.exec(line);
+          if(original){
+            const emitted=Number(original[1])+(b.aliasOf===undefined?0:(b.key&~1)-(b.aliasOf&~1));
+            strictSite=emitted|(b.key&1);
+          }
+        }
         if(cartFetchTiming){
           const source=/^\s*\/\* (0x[0-9a-f]+):/i.exec(line);
           if(source){
@@ -378,7 +388,7 @@ module.exports = function emit(dir, rom, entry, blocks, noCartridge, cartFetchTi
               src.push(`g.fetchTick(${hex(emitted+2)},2);`);
           }
         }
-        let statement=lower(line,b.key);
+        let statement=lower(line,b.key,strictHighCpuReads?strictSite:null);
         if(beat&&statement.includes(`g.${beat}(`)){
           statement=statement.replace(`g.${beat}(`,`g.beat_${beat}(`);
           beat=null;

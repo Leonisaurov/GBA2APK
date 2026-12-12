@@ -88,6 +88,14 @@ const uploadLayouts=scalarModule?.tileUploadDimensions(rom);
 const guardedMemory=require("./guarded-memory").createGuardedMemory();
 const thumbProvenance=require("./thumb-provenance"),computedThumbTargets=new Map();
 const auditArg=process.argv.indexOf("--audit"),auditPath=auditArg===-1?null:process.argv[auditArg+1];
+const strictHighCpuReads=process.argv.includes("--strict-high-cpu-reads");
+if(strictHighCpuReads&&(!javaDir||!noCartridge||!auditPath))
+  throw Error("--strict-high-cpu-reads requiere --java-dir --no-cartridge --audit");
+if(strictHighCpuReads&&["--closed-thumb-startup-recovery","--closed-startup-crt-copy","--closed-startup-crt-elf"]
+    .some(flag=>process.argv.includes(flag)))
+  throw Error("--strict-high-cpu-reads no puede combinar rutas experimentales de ejecución");
+
+
 const translationAudit=auditPath?require("./translation-audit"):null;
 if(auditArg!==-1&&(!javaDir||!auditPath||auditPath.startsWith("--")))
   throw new Error("--audit requiere salida Java y un archivo de informe nuevo");
@@ -380,6 +388,8 @@ let iwramByteCopyTimedSites=0;
 if(irqScalarBoundaries&&(!javaDir||!noCartridge||!cartFetchTiming||cpuCheckpoints))
   throw new Error("--irq-scalar-boundaries requiere Java sin cartucho y --cart-fetch-timing");
 
+if(strictHighCpuReads&&(cpuCheckpoints||scopeArg!==-1||wramBase||wramTrial||workramBeatAccounting||closedCalledThumbCli))
+  throw Error("--strict-high-cpu-reads no puede combinar rutas experimentales de ejecución");
 if(workramBeatAccounting&&(!javaDir||!noCartridge||!cartFetchTiming||cpuCheckpoints||scopeArg!==-1||wramBase||wramTrial))
   throw Error("--workram-beat-accounting requiere temporización de cartucho sin ROM ni otras pruebas de registro");
 
@@ -6109,7 +6119,7 @@ ${musicSource}
   if(wramAdmitted)blocks.splice(0,blocks.length,...wramPlan.blocks);
   const rootedFastSetStage=rootedFastSetCli?.stage(rom,blocks);
   require("./java_backend")(javaDir, rom, entryTarget, blocks, noCartridge, cartFetchTiming,
-    !!(stackFlashLoops&&stackFlashLoops.kinds.size),stringResources,scopedStrings.copies,cpuCheckpoints,irqScalarBoundaries,irqTimerMmioBoundaries,experimentalLeaf,mixedTimerPrefix,wramAdmitted,workramBeatAccounting);
+    !!(stackFlashLoops&&stackFlashLoops.kinds.size),stringResources,scopedStrings.copies,cpuCheckpoints,irqScalarBoundaries,irqTimerMmioBoundaries,experimentalLeaf,mixedTimerPrefix,wramAdmitted,workramBeatAccounting,strictHighCpuReads);
   if(wramAdmitted)rootedWram.emitRegistration(javaDir,wramPlan);
   if(quietModule){
     const programFile=path.join(javaDir,"Program.java");
@@ -6235,6 +6245,9 @@ ${musicSource}
   if(auditPath){
     const summary=translationAudit({entry:entryTarget,blocks,discarded,budget:maxBlocks,
       pendingDirectAtLimit,rejectedDecodeStarts,diagnosticRom:typedCrtArg&&noCartridge?rom:null});
+    if(strictHighCpuReads)summary.highCpuReads={mode:"fail-closed",scope:"standard emitted Java CPU read helpers",
+      exclusiveUpperMappedBound:"0x10000000",unknownBus:"prefetch or DMA provenance not proved",
+      excluded:["DMA","BIOS","ARM jblock","specialized direct runtime methods"]};
     if(closedDataFenceReport)summary.closedStartupDataFence=closedDataFenceReport;
     if(closedCrtReport)summary.closedStartupCrtCopy=closedCrtReport;
     if(closedThumbCli)summary.closedThumbStartupRecovery=closedThumbCli.stage(closedThumbDirs,{

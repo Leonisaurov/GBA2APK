@@ -93,3 +93,22 @@ block does not establish the native resume PC, and latched data alone does
 not say whether that bus source is live at a load. Unknown context must
 remain distinct from a proved value; zero or a frozen prefetch constant
 would fail the same-site paired test. Runtime intentionally unchanged.
+
+## Opt-in fail-closed Java diagnostic
+Add `--strict-high-cpu-reads` to a `--java-dir --no-cartridge --audit`
+invocation. This mode traps emitted standard Java CPU read helpers at a
+32-bit address greater than `0x0fffffff` before a false alias is returned;
+the exception includes instruction set, PC, address and access width.
+It never substitutes zero, opcodes, or a DMA word. Mapped reads still
+use the same Java lane/rotation/sign-extension helpers.
+The audit records `highCpuReads.mode = "fail-closed"` with the scope.
+The normal build does not emit these guards. This is a testing mode,
+not a general hardware model. DMA, BIOS, ARM block operations using
+`jblock` and directly specialized runtime calls are outside the scope.
+Conflicting experimental checkpoint/scoped execution options are refused.
+
+Set `HIGH_READ_STRICT=1` when running the three diagnostics above to
+assert the exact failures (and mapped controls); without it they still
+document the default translation and stock behavior. The DMA case
+specifically asserts that completed destination writes and IF stay intact
+even when the subsequent CPU load is refused.
