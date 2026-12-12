@@ -1992,8 +1992,8 @@ public final class Game {
     }
     void installCpuSetBank(int source,int dest,int control,int bytes,int[] code,int[] offsets,int[] values){
         checkTypedCrtCopy(source,dest,control,bytes);
-        if((control&0xfff00000)!=0x04000000)unsupported("control CpuSet incompatible");
-        installTypedIwramBank(dest,bytes,code,offsets,values);
+        if((control&0xfff00000)!=0x04000000||bytes>0x2000)unsupported("control CpuSet incompatible");
+        installTypedRamBank(dest,bytes,code,offsets,values);
     }
     void installTypedIwramBank(int dest,int bytes,int[] code,int[] offsets,int[] values){
         if(dest<0x03000000||dest>=0x03007ffc)unsupported("banco trasladado IWRAM inválido");

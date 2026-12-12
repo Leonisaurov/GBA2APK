@@ -62,8 +62,12 @@ function inspect(rom,p){
     const a=literal(p-12,0),b=literal(p-4,1),c=literal(p-2,2);
     if(!a||!b||!c||!(a.value&1)||(c.value&0xfff00000)!==0x04000000)return null;
     const source=a.value&~1,dest=b.value,control=c.value,bytes=(control&0xfffff)*4,end=source-ROM+bytes;
+    // Canonical RAM only. Do not accept a mirror or a copy crossing
+    // either physical bank boundary (or the IWRAM BIOS vector).
+    const ewram=dest>=0x02000000&&dest+bytes<=0x02040000;
+    const iwram=dest>=IWRAM&&dest+bytes<=VECTOR;
     if(((source|dest)&3)||source<ROM+0xc0||!bytes||bytes>0x2000||end>rom.length||
-        dest<IWRAM||dest+bytes>VECTOR)return null;
+        !(ewram||iwram))return null;
     const overlaps=(start,stop)=>source-ROM<stop&&end>start;
     if(overlaps(p-12,p+4)||overlaps(wrapper,wrapper+4)||[a,b,c].some(x=>overlaps(x.at,x.at+4)))return null;
     return {source,dest,bytes,control,call:ROM+p,link:ROM+p+5,wrapper:ROM+wrapper};

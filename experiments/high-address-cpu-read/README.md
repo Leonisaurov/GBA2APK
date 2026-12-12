@@ -53,10 +53,26 @@ by the PC's bit 1. For the two tested Thumb LDR sites, that yields
 fails 32 comparisons. This is one straight-line corridor, not a general
 model of writes near the fetch pipeline, recent DMA, IRQ, or contention.
 
-The AOT startup proof for this CpuSet refuses EWRAM as a code destination,
-so only the 288 IWRAM comparisons include generated Java. Its 96 true
-WRAM lane controls agree; the 192 high reads still falsely alias. The
-EWRAM observations are native-only. No production open-bus policy is added.
+The older IWRAM-only CpuSet audit admitted none of the four EWRAM
+banks exercised here (use `CPUSET_EWRAM_BASELINE=1` with that compiler).
+The canonical EWRAM extension admits those four proven banks with the
+established `--irq-bootstrap` path, alongside the four IWRAM controls.
+Admission still requires the exact declarative Thumb caller, matching live
+source/destination/count and LR, an aligned nonoverlapping source,
+known instructions, typed disjoint literals, and a <=8 KiB extent
+within physical RAM. Mirrors as installation destinations, crossing a
+physical extent, misalignment and non-work-RAM targets are rejected.
+
+Each detached bank executes the same route after a real guest SWI,
+keeps an in-bank literal as data, and preserves an adjacent canary.
+It rejects execution before installation and does not expose opcode
+bytes as data. A later word store through a physical mirror changes the
+next result in stock mGBA, while Java revokes rather than running its
+stale translation. This succeeds in all eight banks. Of 576 paired
+ordinary probes, 192 mapped reads agree; the remaining 384 high reads
+retain the known limitation (or fail with exact PC/location when strict
+diagnostics are on). This is a code-installation improvement, not an
+open-bus correction.
 
 ## The preceding DMA can override the same ROM fetch corridor
 `node tools/tests/detached-high-read-dma-diagnostic.js [stock-dma-driver]`
