@@ -139,6 +139,11 @@ if len(sys.argv)==4 and sys.argv[3]=="--lifecycle-probe":
     boolean labProbeHeld(){return labRecovery!=null;}
     boolean labProbeCableStarted(){return cable.running()||cableAttempt.starting();}
     AlertDialog labProbeDialog(){return labDecisionDialog;}
+    DirectLanPanel labProbeRealLanPanel(){
+        lanOptIn.setEnabled(true);
+        showExperimentalLink();
+        return lanPanel;
+    }
     void labProbeDisableWifi(){disableLanLink();}
     long labProbeSoloFrames(){return labProbeSoloFrames;}
     long labProbeCableFrames(){return labProbeCableFrames;}
@@ -180,4 +185,39 @@ if len(sys.argv)==4 and sys.argv[3]=="--lifecycle-probe":
     inject("            if(frame==DirectLinkOwner.SOLO)frame=nativeFrame(core,keys,pixels);",
            "            if(frame==DirectLinkOwner.SOLO){frame=nativeFrame(core,keys,pixels);if(frame>=0)++labProbeSoloFrames;}\n"
            "            else if(frame>=0&&cable.running())++labProbeCableFrames;")
+    # Use the actual preparing dialog construction but bypass socket creation.
+    # The boolean sentinel retains the exact old listener as a discriminating control.
+    panel=target.with_name("DirectLanPanel.java")
+    panel_source=panel.read_text()
+    before='''        show(new AlertDialog.Builder(activity).setTitle("Preparando Link local")
+            .setMessage("Mantén esta aplicación abierta.").setNegativeButton("Cancelar",(d,w)->stop())
+            .setOnCancelListener(d->stop()).create());'''
+    if panel_source.count(before)!=1:
+        raise SystemExit("Review changed production LAN pending dialog")
+    helper='''
+    private void showPreparing(Attempt p,boolean guarded){
+        show(new AlertDialog.Builder(activity).setTitle("Preparando Link local")
+            .setMessage("Mantén esta aplicación abierta.")
+            .setNegativeButton("Cancelar",(d,w)->labCancelPreparing(d,p,guarded))
+            .setOnCancelListener(d->labCancelPreparing(d,p,guarded)).create());
+    }
+    private void labCancelPreparing(android.content.DialogInterface d,Attempt p,boolean guarded){
+        if(!guarded || dialog==d && attempt==p)stop();
+    }
+    AlertDialog labStagePending(boolean guarded){
+        if(!permitted.getAsBoolean()||attempt!=null||channel!=null)
+            throw new IllegalStateException("Invalid synthetic LAN dialog setup");
+        Attempt p=new Attempt();
+        attempt=p;
+        showPreparing(p,guarded);
+        return dialog;
+    }
+    boolean labPending(AlertDialog expected){
+        return attempt!=null&&!attempt.cancelled&&dialog==expected&&expected.isShowing();
+    }
+'''
+    begin="    private void begin(Local local,DirectLanTls.Invite invite){"
+    if panel_source.count(begin)!=1:
+        raise SystemExit("Review changed production LAN pairing entry")
+    panel.write_text(panel_source.replace(before,"        showPreparing(p,true);").replace(begin,helper+begin))
 target.write_text(s)

@@ -382,3 +382,13 @@ without any liveness or IO call; the new endpoint is the only native start
 and continues through at least three native frames. This is distinct from
 closing a recovery invitation overlay on Home and from an active transport
 loss. It uses no real Wi-Fi peer or radio and changes no production sources.
+
+`LINK_ACTIVITY_STALE_LAN_CANCEL_OK` uses the real Activity's Wi-Fi panel
+and actual Android button callbacks, with no sockets or radio. The disposable
+overlay factors the stock "Preparando Link local" dialog around a synthetic
+pending attempt. It invokes the retired dialog's real Cancel button after a
+fresh dialog/attempt exists: the original unscoped listener is the negative
+control (cancels the fresh attempt), while the exact-dialog-and-attempt guard
+must leave the replacement intact. The replacement's own Cancel must still
+work. The experiment does not change shipping Player or claim to exercise
+stale callbacks in other dialogs, active cable traffic, or hardware.

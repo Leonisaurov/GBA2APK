@@ -202,6 +202,35 @@ public final class RecoveryLifecycleProbe extends Instrumentation {
         eventually(()->fresh.closed.get()==1&&!player.labProbeCableStarted(),4000,
                 "fresh cable did not retire once");
     }
+    private void staleLanDialog(DirectActivity player){
+        DirectLanPanel[] panel=new DirectLanPanel[1];
+        checkedMain(()->{
+            panel[0]=player.labProbeRealLanPanel();
+            require(panel[0]!=null,"actual LAN panel unavailable");
+        });
+        for(boolean guarded:new boolean[]{false,true}){
+            AlertDialog[] pair=new AlertDialog[2];
+            checkedMain(()->{
+                pair[0]=panel[0].labStagePending(guarded);
+                Button oldButton=pair[0].getButton(AlertDialog.BUTTON_NEGATIVE);
+                require(oldButton!=null&&panel[0].labPending(pair[0]),"old pending dialog was not interactive");
+                panel[0].stop();
+                pair[1]=panel[0].labStagePending(true);
+                require(panel[0].labPending(pair[1])&&!pair[0].isShowing(),"new dialog did not replace retired dialog");
+                require(oldButton.performClick(),"old negative callback was not dispatched");
+            });
+            waitForIdleSync();
+            checkedMain(()->{
+                require(panel[0].labPending(pair[1])==guarded,
+                        guarded?"retired Cancel closed the fresh attempt":"baseline did not reproduce unscoped cancellation");
+                if(guarded)require(pair[1].getButton(AlertDialog.BUTTON_NEGATIVE).performClick(),
+                        "live negative callback was not dispatched");
+            });
+            waitForIdleSync();
+            checkedMain(()->require(!panel[0].labPending(pair[1])&&!pair[1].isShowing()&&!player.labProbeCableStarted(),
+                    "legitimate cancellation did not retire the pending attempt"));
+        }
+    }
     @Override public void onStart(){
         Bundle out=new Bundle();
         try{
@@ -237,6 +266,8 @@ public final class RecoveryLifecycleProbe extends Instrumentation {
             Log.i(TAG,"transport_eof_verified");
             pausedFreshAdmission(player,intent);
             Log.i(TAG,"pending_admission_home_return_verified");
+            staleLanDialog(player);
+            Log.i(TAG,"stale_lan_cancel_verified");
 
             DeniedChannel background=new DeniedChannel();
             AlertDialog stale=prompt(player,background);
@@ -252,6 +283,7 @@ public final class RecoveryLifecycleProbe extends Instrumentation {
             out.putString("link_active_eof","LINK_ACTIVITY_ACTIVE_EOF_SOLO_OK");
             out.putString("link_eof_late_inbox","LINK_ACTIVITY_EOF_LATE_INBOX_OK");
             out.putString("link_home_fresh_admission","LINK_ACTIVITY_HOME_FRESH_ADMISSION_OK");
+            out.putString("link_stale_lan_cancel","LINK_ACTIVITY_STALE_LAN_CANCEL_OK");
             out.putString("link_scoped_stop","LINK_ACTIVITY_ACTIVE_SCOPED_STOP_OK");
             out.putString("link_replacement","LINK_ACTIVITY_REPLACEMENT_FIFO_OK");
             out.putString("stream","\nLINK_ACTIVITY_REPLACEMENT_FIFO_OK\nRECOVERY_PLAYER_LIFECYCLE_OK\n");
