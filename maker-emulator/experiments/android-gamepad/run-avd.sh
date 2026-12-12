@@ -37,6 +37,6 @@ if [[ ${statuses[0]} != 0 || ${statuses[1]} != 0 ]] ||
     [[ "$(grep -c '^INSTRUMENTATION_CODE:' "$tmp/receipt")" != 1 ]] ||
     ! grep -Fxq "INSTRUMENTATION_CODE: -1" "$tmp/receipt"; then
     timeout -k 5 15 "${a[@]}" shell dumpsys input >&2 || true
-    timeout -k 5 15 "${a[@]}" logcat -d -s Uinput:V UinputDevice:V uinput:V UinputJsonStyleParser:V EventHub:V InputReader:V "*:S" | tail -n 100 >&2 || true
+    timeout -k 5 15 "${a[@]}" logcat -d -s Uinput:V UinputDevice:V uinput:V UinputJsonStyleParser:V EventHub:V InputReader:V InputDispatcher:V WindowManager:I "*:S" | tail -n 100 >&2 || true
     exit 1
 fi

@@ -13,11 +13,15 @@ import android.os.HandlerThread;
 import android.os.ParcelFileDescriptor;
 import android.os.SystemClock;
 import android.view.InputDevice;
+import android.view.KeyEvent;
+import android.view.Window;
 import android.view.MotionEvent;
 import java.io.FileOutputStream;
 import java.io.BufferedReader;
 import java.io.InputStreamReader;
 import java.lang.reflect.Field;
+import java.lang.reflect.InvocationTargetException;
+import java.lang.reflect.Proxy;
 import java.nio.charset.StandardCharsets;
 import java.util.function.BooleanSupplier;
 import java.util.concurrent.ConcurrentLinkedDeque;
@@ -37,6 +41,9 @@ public final class GamepadInputProbe extends Instrumentation {
     private HandlerThread inputObserverThread;
     private InputManager.InputDeviceListener inputObserver;
     private InputManager observedManager;
+    private final ConcurrentLinkedDeque<String> dispatch=new ConcurrentLinkedDeque<>();
+    private volatile boolean firstPadAck;
+    private Window.Callback observedCallback;
     private static final class Feed {
         final StringBuilder text=new StringBuilder();
         volatile boolean ended;
@@ -180,6 +187,53 @@ public final class GamepadInputProbe extends Instrumentation {
         return null;
     }
     private void check(InputState state,int mask,String reason){await(reason,()->state.held()==mask);}
+    private void trace(String value){
+        dispatch.add(SystemClock.uptimeMillis()+":"+value);
+        while(dispatch.size()>24)dispatch.poll();
+    }
+    private void watchRealWindow(DirectActivity a,InputState state){
+        runOnMainSync(()->{
+            Window window=a.getWindow();
+            observedCallback=window.getCallback();
+            Window.Callback original=observedCallback;
+            require(original!=null,"Player window has no real callback");
+            window.setCallback((Window.Callback)Proxy.newProxyInstance(getClass().getClassLoader(),
+                new Class<?>[]{Window.Callback.class},(proxy,method,args)->{
+                    boolean key="dispatchKeyEvent".equals(method.getName())&&args!=null&&args[0] instanceof KeyEvent;
+                    KeyEvent input=key?(KeyEvent)args[0]:null;
+                    int before=key?state.held():0;
+                    final Object handled;
+                    try{handled=method.invoke(original,args);}
+                    catch(InvocationTargetException failure){throw failure.getCause();}
+                    if(key)trace("key id="+input.getDeviceId()+" source=0x"+Integer.toHexString(input.getSource())
+                        +" scan="+input.getScanCode()+" code="+input.getKeyCode()+" action="+input.getAction()
+                        +" handled="+handled+" focus="+a.hasWindowFocus()+" held="+before+"→"+state.held());
+                    else if("onWindowFocusChanged".equals(method.getName()))
+                        trace("focus="+args[0]+" held="+state.held());
+                    return handled;
+                }));
+        });
+    }
+    private void waitPlayerFocus(DirectActivity a){
+        await("real Player window focus before first gamepad key",()->{
+            boolean[] focus={false};runOnMainSync(()->focus[0]=a.hasWindowFocus());return focus[0];
+        });
+    }
+    private void firstPadDown(DirectActivity a,InputDevice pad,InputState state)throws Exception{
+        waitPlayerFocus(a);
+        boolean[] keys=pad.hasKeys(KeyEvent.KEYCODE_BUTTON_A,KeyEvent.KEYCODE_BUTTON_B);
+        require(keys.length==2&&keys[0]&&keys[1],"Android key layout did not offer BUTTON_A and BUTTON_B");
+        // Follow AOSP's updateTimeBase recommendation for a new command stage.
+        write(0,"{\"command\":\"updateTimeBase\",\"id\":1}");
+        send(0,EV_KEY,BTN_SOUTH,1);
+        write(0,"{\"command\":\"sync\",\"id\":1,\"syncToken\":\"maker-first-pad-down\"}");
+        long stop=SystemClock.uptimeMillis()+24000;
+        while(!(firstPadAck=out[0].data().contains("\"maker-first-pad-down\""))
+            &&!out[0].ended&&SystemClock.uptimeMillis()<stop)SystemClock.sleep(120);
+        require(firstPadAck,"shell uinput did not acknowledge BTN_SOUTH+SYN_REPORT");
+        phase("stock guest acknowledged first gamepad A down; waiting for Window dispatch/Player");
+        check(state,A,"native dispatch gamepad A down after uinput ACK and actual focus");
+    }
     private static String text(CharSequence chars){return chars==null?"":chars.toString();}
     private AccessibilityNodeInfo node(String expected){
         AccessibilityNodeInfo root=getUiAutomation().getRootInActiveWindow();
@@ -262,6 +316,7 @@ public final class GamepadInputProbe extends Instrumentation {
         InputState state=(InputState)input.get(a);
         InputManager im=a.getSystemService(InputManager.class);
         watchPublicInputManager(im);
+        watchRealWindow(a,state);
         await("real Player initial focus and initialized native core",()->{
             final boolean[] active={false};
             runOnMainSync(()->{try{active[0]=a.hasWindowFocus()&&core.getLong(a)!=0;}
@@ -290,7 +345,7 @@ public final class GamepadInputProbe extends Instrumentation {
         require(pad.supportsSource(InputDevice.SOURCE_GAMEPAD)&&pad.supportsSource(InputDevice.SOURCE_JOYSTICK),"actual Android source classification");
         for(int axis:new int[]{MotionEvent.AXIS_X,MotionEvent.AXIS_Y,MotionEvent.AXIS_HAT_X,MotionEvent.AXIS_HAT_Y})
             require(pad.getMotionRange(axis,InputDevice.SOURCE_JOYSTICK)!=null,"actual Android motion range "+axis);
-        send(0,EV_KEY,BTN_SOUTH,1);check(state,A,"native dispatch gamepad A down");
+        firstPadDown(a,pad,state);
         send(0,EV_KEY,BTN_SOUTH,0);check(state,0,"native dispatch gamepad A up");
         send(0,EV_ABS,ABS_X,100);check(state,RIGHT,"X positive");
         send(0,EV_ABS,ABS_Y,-100);check(state,RIGHT|UP,"XY diagonals");
@@ -332,12 +387,16 @@ public final class GamepadInputProbe extends Instrumentation {
         }catch(Throwable t){
             result.putString("maker_gamepad_error",android.util.Log.getStackTraceString(t));
             if(a!=null)describe(a.getSystemService(InputManager.class),result);
+            result.putString("android_window_dispatch","firstPadAcknowledged="+firstPadAck+" "+dispatch);
         }
         finally{
             for(int i=0;i<writers.length;i++)try{remove(i);}catch(Exception ignored){}
             if(inputObserver!=null)observedManager.unregisterInputDeviceListener(inputObserver);
             if(inputObserverThread!=null)inputObserverThread.quitSafely();
-            if(a!=null){DirectActivity close=a;runOnMainSync(close::finish);}
+            if(a!=null){DirectActivity close=a;runOnMainSync(()->{
+                if(observedCallback!=null)close.getWindow().setCallback(observedCallback);
+                close.finish();
+            });}
             finish(status,result);
         }
     }
