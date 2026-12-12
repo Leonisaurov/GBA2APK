@@ -922,6 +922,11 @@ public final class Game {
                 }
                 return;
             }
+            case 0x0d:
+                // Fixed stock-GBA identity of this detached BIOS profile.
+                // Match mGBA HLE register outputs, not DS firmware, a
+                // physical BIOS memory read, or its interrupt/timing cost.
+                R[0]=0xbaae187f;R[1]=1;R[3]=0x4000;return;
             case 0x0e:case 0x0f: affineSet(no==0x0f);return;
             case 0x10: unpackBits();return;
             case 0x11:case 0x12: unpack(false,no==0x12);return;
