@@ -1,0 +1,51 @@
+package com.gitsnup.mgbaandroid;
+
+import static com.gitsnup.mgbaandroid.InputState.*;
+
+public final class GamepadMotionBatchTest {
+    private static int checks;
+    private static void check(boolean ok,String reason){checks++;if(!ok)throw new AssertionError(reason);}
+    private static boolean batch(InputState s,int id,float[]... raw){
+        return s.motionBatch(id,raw.length,(sample,channel)->GamepadProfile.axis(raw[sample][channel],-100,100,12));
+    }
+    public static void main(String[] args){
+        InputState s=new InputState();
+        float[] center={0,0,0,0},right={100,0,0,0},upRight={100,-100,0,0},hatLeft={0,0,-100,0};
+        // Previous dispatch sent only the final centered sample. It lost the pulse.
+        s.motion(7,0,0,0,0);
+        check(s.held()==0&&s.frame()==0,"latest-only baseline should lose fast stick tap");
+        check(batch(s,7,center,right,center),"historic nonzero input was not marked");
+        check(s.held()==0&&s.frame()==RIGHT&&s.frame()==0,"batched fast stick tap should latch exactly one frame");
+        check(batch(s,7,center,upRight),"diagonal was not detected");
+        check(s.held()==(UP|RIGHT)&&s.frame()==(UP|RIGHT),"actual current sample remains held");
+        batch(s,7,new float[]{40,-40,0,0},center);
+        check(s.frame()==0,"release clears stick held state");
+        check(!batch(s,7,new float[]{9,-8,0,0},center)&&s.frame()==0,"flat normalization suppressed small deflection");
+        batch(s,7,hatLeft,center);
+        check(s.held()==0&&s.frame()==LEFT&&s.frame()==0,"batched hat pulse should latch");
+        s.key(8,96,A);s.touch(42,B);
+        batch(s,7,right,center);
+        s.disconnect(7);
+        check(s.held()==(A|B)&&s.frame()==(A|B),"disconnect retires only departed analog pulse");
+        s.clear();
+        s.key(8,99,LEFT);
+        batch(s,7,right,center);
+        check(s.held()==LEFT&&s.frame()==LEFT,"opposed direction never leaks through historical sample");
+        s.clear();
+        batch(s,7,right);
+        batch(s,7,new float[]{40,0,0,0});
+        check(s.held()==RIGHT,"batched release hysteresis preserved");
+        batch(s,7,center);
+        check(s.held()==0,"final centered event releases held state");
+        s.clear();
+        batch(s,7,new float[]{150,Float.NaN,0,-160});
+        check(s.held()==(RIGHT|UP)&&s.frame()==(RIGHT|UP),
+            "out-of-range finite axes clamp while malformed axis stays neutral");
+        s.clear();
+        batch(s,7,new float[]{100,0,-100,100},center);
+        check(s.frame()==DOWN&&s.held()==0,"opposing stick and hat in history cancel only the contested axis");
+        batch(s,7,new float[]{Float.POSITIVE_INFINITY,0,0,0},center);
+        check(s.frame()==0,"infinite axis does not latch");
+        System.out.println("PASS joystick batch historical nonzero, final state, normalization, conflict and disconnect checks="+checks);
+    }
+}

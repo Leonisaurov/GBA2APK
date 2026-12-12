@@ -488,21 +488,23 @@ public final class DirectActivity extends Activity implements InputManager.Input
         if(display!=null)display.invalidate();
         return true;
     }
-    private static float axis(MotionEvent e,int axis){
-        InputDevice device=e.getDevice();
-        if(device==null)return 0;
-        InputDevice.MotionRange range=device.getMotionRange(axis,e.getSource());
-        if(range==null)return 0;
-        float v=e.getAxisValue(axis);
-        return GamepadProfile.axis(v,range.getMin(),range.getMax(),range.getFlat());
-    }
+    private static final int[] PAD_AXES={
+        MotionEvent.AXIS_X,MotionEvent.AXIS_Y,MotionEvent.AXIS_HAT_X,MotionEvent.AXIS_HAT_Y
+    };
     @Override public boolean dispatchGenericMotionEvent(MotionEvent e){
         if(e.isFromSource(InputDevice.SOURCE_JOYSTICK)&& e.getActionMasked()==MotionEvent.ACTION_MOVE){
-            float x=axis(e,MotionEvent.AXIS_X),y=axis(e,MotionEvent.AXIS_Y),
-                hx=axis(e,MotionEvent.AXIS_HAT_X),hy=axis(e,MotionEvent.AXIS_HAT_Y);
-            if(gamepad!=null&&(Math.abs(x)>=.55f||Math.abs(y)>=.55f||Math.abs(hx)>=.55f||Math.abs(hy)>=.55f))
-                gamepad.used(e.getDevice());
-            input.motion(e.getDeviceId(),x,y,hx,hy);
+            InputDevice d=e.getDevice();
+            InputDevice.MotionRange[] ranges=new InputDevice.MotionRange[PAD_AXES.length];
+            if(d!=null)for(int i=0;i<PAD_AXES.length;i++)ranges[i]=d.getMotionRange(PAD_AXES[i],e.getSource());
+            int history=e.getHistorySize();
+            boolean moved=input.motionBatch(e.getDeviceId(),history+1,(sample,channel)->{
+                InputDevice.MotionRange range=ranges[channel];
+                if(range==null)return 0;
+                int axis=PAD_AXES[channel];
+                float value=sample<history?e.getHistoricalAxisValue(axis,sample):e.getAxisValue(axis);
+                return GamepadProfile.axis(value,range.getMin(),range.getMax(),range.getFlat());
+            });
+            if(moved&&gamepad!=null)gamepad.used(d);
             if(display!=null)display.invalidate();
             return true;
         }

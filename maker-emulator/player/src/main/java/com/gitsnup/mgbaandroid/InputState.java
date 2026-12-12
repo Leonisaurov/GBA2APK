@@ -75,6 +75,19 @@ public final class InputState {
         axes(hat,device,hx,hy);
         changed();
     }
+    // One Android MOVE can contain history and the current axis sample. Hold the
+    // input lock across the batch so the core sees the completed state and latched
+    // edges, never an intermediate sample that Android delivered in the same event.
+    interface MotionSamples {float axis(int sample,int channel);}
+    synchronized boolean motionBatch(int device,int count,MotionSamples samples){
+        boolean moved=false;
+        for(int i=0;i<count;i++){
+            float ax=samples.axis(i,0),ay=samples.axis(i,1),hx=samples.axis(i,2),hy=samples.axis(i,3);
+            if(Math.abs(ax)>=.55f||Math.abs(ay)>=.55f||Math.abs(hx)>=.55f||Math.abs(hy)>=.55f)moved=true;
+            motion(device,ax,ay,hx,hy);
+        }
+        return moved;
+    }
     public synchronized void disconnect(int device) {
         key.entrySet().removeIf(e->(int)(e.getKey()>>32)==device);
         axis.remove(device);hat.remove(device);pendingDevices.remove(device);changed();

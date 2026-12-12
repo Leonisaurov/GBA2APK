@@ -46,3 +46,6 @@ python3 scripts/check-public-coop-apk.py
 "$JAVA" -cp "$OUT" com.gitsnup.mgbaandroid.ClassicTransportIsolationTest
 "$JAVA" -m jdk.compiler/com.sun.tools.javac.Main -source 8 -target 8 -d "$OUT" "$P/PadRegistry.java" tests/app/com/gitsnup/mgbaandroid/PadRegistryTest.java
 "$JAVA" -cp "$OUT" com.gitsnup.mgbaandroid.PadRegistryTest
+"$JAVA" -m jdk.compiler/com.sun.tools.javac.Main -source 8 -target 8 -cp "$OUT" -d "$OUT" \
+  tests/app/com/gitsnup/mgbaandroid/GamepadMotionBatchTest.java
+"$JAVA" -cp "$OUT" com.gitsnup.mgbaandroid.GamepadMotionBatchTest
