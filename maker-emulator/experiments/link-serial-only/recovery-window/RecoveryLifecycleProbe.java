@@ -27,13 +27,14 @@ public final class RecoveryLifecycleProbe extends Instrumentation {
         public void close(){closed.set(true);}
     }
     private static final class ReplacementChannel implements DirectLinkOwner.Channel {
+        final AtomicBoolean peerEof=new AtomicBoolean();
         final AtomicInteger closed=new AtomicInteger(), modes=new AtomicInteger(), other=new AtomicInteger(), polls=new AtomicInteger();
         public boolean send(DirectLinkOwner.Packet p){
             if(p.kind==DirectLinkOwner.MODE)modes.incrementAndGet();else other.incrementAndGet();
             return !isClosed();
         }
         public DirectLinkOwner.Packet poll(){polls.incrementAndGet();return null;}
-        public boolean isClosed(){return closed.get()!=0;}
+        public boolean isClosed(){return closed.get()!=0||peerEof.get();}
         public void close(){closed.incrementAndGet();}
     }
     @Override public void onCreate(Bundle args){super.onCreate(args);start();}
@@ -118,6 +119,24 @@ public final class RecoveryLifecycleProbe extends Instrumentation {
         require(old.closed.get()&&old.traffic.get()==0&&!next.isClosed()&&next.other.get()==0,
                 "obsolete Wi-Fi callback affected the replacement, or unexpected data was sent");
     }
+    private void activePeerEof(DirectActivity player){
+        ReplacementChannel lost=new ReplacementChannel();
+        checkedMain(()->player.labProbeOpenWifi(lost));
+        eventually(()->player.labProbeOwnsCable()&&lost.modes.get()>0&&lost.polls.get()>0,4000,
+                "EOF fixture did not establish its cable owner");
+        long before=player.labProbeSoloFrames();
+        lost.peerEof.set(true); // Transport-side loss, not a dispatch of either UI stop.
+        eventually(()->lost.closed.get()==1&&!player.labProbeCableStarted()&&player.labProbeSoloFrames()>before+1,
+                4000,"transport EOF did not release the owner and resume native solo frames");
+        ReplacementChannel fresh=new ReplacementChannel();
+        checkedMain(()->player.labProbeOpenWifi(fresh));
+        eventually(()->player.labProbeOwnsCable()&&fresh.modes.get()>0&&fresh.polls.get()>0,4000,
+                "fresh admission after EOF was blocked");
+        require(lost.closed.get()==1&&lost.other.get()==0&&fresh.other.get()==0,
+                "link error retried a retired endpoint or generated data without a peer");
+        checkedMain(player::stopLink);
+        eventually(()->fresh.closed.get()==1&&!player.labProbeCableStarted(),4000,"fresh cable did not retire cleanly");
+    }
     @Override public void onStart(){
         Bundle out=new Bundle();
         try{
@@ -148,7 +167,9 @@ public final class RecoveryLifecycleProbe extends Instrumentation {
 
             Log.i(TAG,"optout_verified_start_replacement");
             replacement(player);
-            Log.i(TAG,"replacement_verified");
+            Log.i(TAG,"replacement_verified_start_transport_eof");
+            activePeerEof(player);
+            Log.i(TAG,"transport_eof_verified");
 
             DeniedChannel background=new DeniedChannel();
             AlertDialog stale=prompt(player,background);
@@ -161,6 +182,7 @@ public final class RecoveryLifecycleProbe extends Instrumentation {
             retired(player,background,stale);
 
             out.putString("recovery_lifecycle","RECOVERY_PLAYER_LIFECYCLE_OK");
+            out.putString("link_active_eof","LINK_ACTIVITY_ACTIVE_EOF_SOLO_OK");
             out.putString("link_scoped_stop","LINK_ACTIVITY_ACTIVE_SCOPED_STOP_OK");
             out.putString("link_replacement","LINK_ACTIVITY_REPLACEMENT_FIFO_OK");
             out.putString("stream","\nLINK_ACTIVITY_REPLACEMENT_FIFO_OK\nRECOVERY_PLAYER_LIFECYCLE_OK\n");

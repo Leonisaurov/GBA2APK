@@ -356,3 +356,10 @@ owner-queue barrier and that the replacement still polls afterward. The
 matching Bluetooth stop must instead release that cable exactly once. Both
 endpoints are synthetic; this does not test Bluetooth radio or OS permission
 revocation.
+
+`LINK_ACTIVITY_ACTIVE_EOF_SOLO_OK` is an independent local fixture for loss
+reported by an already active channel, with no stop requested by the UI. The
+Android owner must retire it once, run new native solo frames, and admit a
+fresh ordinary cable without replay or automatic reattachment. This injects
+the channel loss signal: it does not test actual TCP EOF, Android radio or
+permission loss, a peer mid-transfer, or recovery of a real session.

@@ -140,6 +140,11 @@ if len(sys.argv)==4 and sys.argv[3]=="--lifecycle-probe":
     boolean labProbeCableStarted(){return cable.running()||cableAttempt.starting();}
     AlertDialog labProbeDialog(){return labDecisionDialog;}
     void labProbeDisableWifi(){disableLanLink();}
+    long labProbeSoloFrames(){return labProbeSoloFrames;}
+    private volatile long labProbeSoloFrames;
+    void labProbeOpenWifi(DirectLinkOwner.Channel channel){
+        startAuthenticatedLink(0,channel,DirectCableAttempt.Transport.WIFI);
+    }
     boolean labProbeReserveReplacement(DirectLinkOwner.Channel old,DirectLinkOwner.Channel next){
         if(!labProbeReady()||labProbeCableStarted()||labProbeHeld())return false;
         startAuthenticatedLink(0,old,DirectCableAttempt.Transport.WIFI);
@@ -168,4 +173,6 @@ if len(sys.argv)==4 and sys.argv[3]=="--lifecycle-probe":
         }))channel.close();
     }
 ''')
+    inject("            if(frame==DirectLinkOwner.SOLO)frame=nativeFrame(core,keys,pixels);",
+           "            if(frame==DirectLinkOwner.SOLO){frame=nativeFrame(core,keys,pixels);if(frame>=0)++labProbeSoloFrames;}")
 target.write_text(s)
