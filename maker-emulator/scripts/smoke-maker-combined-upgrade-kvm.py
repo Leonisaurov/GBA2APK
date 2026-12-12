@@ -139,10 +139,12 @@ def run(args):
         d.saves()
         d.save_action("Guardar rápido")
         saved = d.await_state("quick", None, 20)
-        # Observe battery state before replacing the APK, through the normal
-        # export action, then remove only this authored output in the lab.
-        d.run("shell", "input", "keyevent", "4")
+        # CompactPlayerDialog dismisses Partidas before Guardar rápido runs.
+        # Observe the game surface; sending Back here exits the Player.
         d.wait_toolbar()
+        print("PASS quick-save returned to the same Player toolbar", flush=True)
+        # Observe battery state through normal export, then remove only the
+        # authored output before replacing the APK.
         name = export(d, work)
         d.run("shell", "rm", "--", quote("/sdcard/Download/" + name))
         assert not d.output_names()
