@@ -85,7 +85,10 @@ final class LibretroCatalogCache {
         try(DataInputStream r=record("latest-index",LibretroCheatCatalog.DAT_LIMIT+128)){
             if(revision.equals(r.readUTF())){
                 byte[] data=readBody(r,LibretroCheatCatalog.DAT_LIMIT);
-                if(data!=null&&r.available()==0)return data;
+                if(data!=null&&r.available()==0){
+                    verifyIndex(data);
+                    return data;
+                }
             }
         }catch(IOException ignored){}
         LibretroCheatCatalog.HttpResult downloaded=net.get(address,LibretroCheatCatalog.DAT_LIMIT,null);
@@ -93,10 +96,13 @@ final class LibretroCatalogCache {
         if(downloaded.status!=200||data==null||data.length>LibretroCheatCatalog.DAT_LIMIT)
             throw new IOException("Índice Libretro no disponible");
         // Verify the index shape before placing it in the immutable-revision cache.
-        LibretroCheatCatalog.identify(data,new CheatIndex.Cart("AAAA",0,0,"",
-            "0000000000000000000000000000000000000000",0));
+        verifyIndex(data);
         try{write("latest-index",out->{out.writeUTF(revision);writeBody(out,data);});}catch(IOException ignored){}
         return data;
+    }
+    private static void verifyIndex(byte[] data)throws IOException{
+        LibretroCheatCatalog.identify(data,new CheatIndex.Cart("AAAA",0,0,"",
+            "0000000000000000000000000000000000000000",0));
     }
     private static final class Ref {
         final String revision,etag;

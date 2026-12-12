@@ -92,6 +92,13 @@ public final class LibretroCheatCatalogTest {
         check(details.contains("En el catálogo: 3 · admitidos: 1")&&
               details.contains("Datos inválidos o incompletos: 1")&&
               details.contains("Por encima del límite de lectura: 1")&&!details.contains("Formato no admitido:"));
+        // Fail even if an earlier closed row matches: a truncated tail could
+        // hide an alternate title or misrepresent an edition as not listed.
+        for(String invalid:new String[]{"clrmamepro (\n)\n","clrmamepro (\n"+first,
+                dat+"game (\n name \"unfinished\"\n",dat+")\n"}){
+            try{LibretroCheatCatalog.identify(raw(invalid),BPEE);throw new AssertionError();}
+            catch(IOException expected){}
+        }
         try{LibretroCheatCatalog.identify(raw(dat+game("Other","BPEE","1F1C08FB",EN)),BPEE);throw new AssertionError();}
         catch(IOException expected){}
         try{LibretroCheatCatalog.identify(raw("clrmamepro (\n)\n"+game("../bad","BPEE","1F1C08FB",EN)),BPEE);throw new AssertionError();}

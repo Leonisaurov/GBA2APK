@@ -75,12 +75,20 @@ final class LibretroCheatCatalog {
             StandardCharsets.UTF_8.newDecoder()))){
             String first=in.readLine();
             if(!"clrmamepro (".equals(first))throw new IOException("Índice Libretro inválido");
-            boolean body=false;int lines=1;
+            boolean header=true,body=false,closedGame=false;int lines=1;
             for(String raw;(raw=in.readLine())!=null;){
                 if(++lines>100000||raw.length()>4096)throw new IOException("Índice inválido");
                 String line=raw.trim();
-                if(line.equals("game (")){body=true;continue;}
-                if(line.equals(")")){body=false;continue;}
+                if(line.equals("game (")){
+                    if(header||body)throw new IOException("Bloque inesperado en el índice Libretro");
+                    body=true;continue;
+                }
+                if(line.equals(")")){
+                    if(header)header=false;
+                    else if(body){body=false;closedGame=true;}
+                    else throw new IOException("Cierre inesperado en el índice Libretro");
+                    continue;
+                }
                 if(!body||!line.startsWith("rom ("))continue;
                 Matcher m=ROM.matcher(line);
                 if(!m.matches()||!m.group(4).equals(cart.sha1)||!m.group(5).equals(cart.code)
@@ -91,6 +99,9 @@ final class LibretroCheatCatalog {
                 if(selected!=null&&!selected.equals(candidate))throw new IOException("Edición ambigua");
                 selected=candidate;
             }
+            // A partial response can have a good header and valid earlier
+            // entries, but it cannot establish that an edition is absent.
+            if(header||body||!closedGame)throw new IOException("Índice Libretro incompleto");
         }
         return selected;
     }

@@ -11,7 +11,7 @@ public final class LibretroCatalogCacheTest {
     private static final String DAT="clrmamepro (\n)\n"+game(EN_TITLE,"BPEE","1F1C08FB",EN)+game(ES_TITLE,"BPES","8C4D3108",ES);
     private static final class Network implements LibretroCheatCatalog.Transport {
         String revision=OLD,etag="\"first\"";
-        boolean offline, brokenCollection;
+        boolean offline, brokenCollection, truncatedIndex;
         final List<String> refTags=new ArrayList<>();
         int indexes,collections;
         @Override public LibretroCheatCatalog.HttpResult get(String address,int bound,String tag)throws IOException{
@@ -23,7 +23,9 @@ public final class LibretroCatalogCacheTest {
             }
             check(tag==null&&!address.contains(EN)&&!address.contains(ES));
             if(address.equals(LibretroCheatCatalog.dat(revision))){
-                indexes++;return new LibretroCheatCatalog.HttpResult(200,null,raw(DAT));
+                indexes++;
+                String index=truncatedIndex?"clrmamepro (\n)\n"+game(ES_TITLE,"BPES","8C4D3108",ES)+"game (\n name \"Truncated\"\n":DAT;
+                return new LibretroCheatCatalog.HttpResult(200,null,raw(index));
             }
             collections++;
             check(address.contains("/"+revision+"/cht/"));
@@ -63,13 +65,19 @@ public final class LibretroCatalogCacheTest {
             check(after.read(BPEE).match.revision.equals(OLD));net.offline=false;
 
             net.revision=NEW;net.etag="W/\"second\"";
+            net.truncatedIndex=true;
+            boolean refused=false;
+            try{after.refresh(BPEE);}catch(IOException expected){refused=true;}
+            if(!refused)throw new AssertionError("A truncated pinned index must not replace the exact-edition cache");
+            check(after.read(BPEE).match.revision.equals(OLD)&&after.read(BPEE).match.rows.size()==1);
+            net.truncatedIndex=false;
             check(after.refresh(BPEE).match.rows.get(0).codes.startsWith("82000010"));
-            check(after.read(BPEE).match.revision.equals(NEW)&&net.indexes==2);
+            check(after.read(BPEE).match.revision.equals(NEW)&&net.indexes==3);
             net.revision=THIRD;net.etag="\"third\"";net.brokenCollection=true;
             try{after.refresh(BPEE);throw new AssertionError();}catch(IOException expected){}
             check(after.read(BPEE).match.revision.equals(NEW));
             net.brokenCollection=false;
-            check(after.refresh(BPEE).match.revision.equals(THIRD)&&net.indexes==3);
+            check(after.refresh(BPEE).match.revision.equals(THIRD)&&net.indexes==4);
 
             File snapshot=new File(dir,"catalog-"+CheatCatalog.US);
             try(RandomAccessFile file=new RandomAccessFile(snapshot,"rw")){
@@ -77,7 +85,7 @@ public final class LibretroCatalogCacheTest {
             }
             check(after.read(BPEE)==null&&after.read(BPES)!=null);
             // Repairs from the shared immutable index; no other cartridge cache changes.
-            check(after.refresh(BPEE).match.rows.size()==1&&net.indexes==3);
+            check(after.refresh(BPEE).match.rows.size()==1&&net.indexes==4);
             check(Arrays.stream(dir.list()).noneMatch(n->n.endsWith(".tmp")));
         }finally{
             for(File f:Objects.requireNonNull(dir.listFiles()))Files.delete(f.toPath());
