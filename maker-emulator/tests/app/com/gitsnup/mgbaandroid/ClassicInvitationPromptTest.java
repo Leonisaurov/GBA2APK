@@ -59,7 +59,7 @@ public final class ClassicInvitationPromptTest {
         boolean foreground=true,granted=true;
         int reads, invalidNotices, starts;
         void submit(Object prompt, boolean valid){
-            if(!ClassicPermissionFence.invitationSubmit(shown==prompt,foreground,granted))return;
+            if(!ClassicPermissionFence.currentPromptAction(shown==prompt,foreground,granted))return;
             readAndDispatch(valid);
         }
         void readAndDispatch(boolean valid){
@@ -82,9 +82,41 @@ public final class ClassicInvitationPromptTest {
         f.submit(f.current,false);
         need(f.invalidNotices==1&&f.reads==2,"current invalid invitation no longer reported");
     }
+    private static final class SelectionFlow {
+        final Object role=new Object(),peer=new Object(),replacement=new Object();
+        Object dialog=role;
+        boolean foreground=true,granted=true;
+        int choices,hosts,guests;
+        void choose(){choices++;dialog=peer;}
+        void pick(boolean host){if(host)hosts++;else guests++;}
+        boolean allowed(Object prompt){
+            return ClassicPermissionFence.currentPromptAction(prompt==dialog,foreground,granted);
+        }
+        void role(Object prompt){if(allowed(prompt))choose();}
+        void peer(Object prompt,boolean host){if(allowed(prompt))pick(host);}
+    }
+    private static void checkSelect(){
+        SelectionFlow old=new SelectionFlow();
+        old.dialog=old.replacement;old.choose(); // Old role callback did not check the prompt.
+        need(old.dialog==old.peer&&old.choices==1,"baseline role callback did not replace current menu");
+        old.dialog=old.replacement;old.pick(true); // Old peer callback allowed attempt side effects.
+        need(old.hosts==1,"baseline retired selection did not initiate host");
+        SelectionFlow f=new SelectionFlow();
+        f.dialog=f.replacement;f.role(f.role);f.peer(f.peer,true);f.peer(f.peer,false);
+        need(f.dialog==f.replacement&&f.choices==0&&f.hosts==0&&f.guests==0,"retired chooser acted on replacement");
+        f.dialog=f.role;f.foreground=false;f.role(f.role);
+        f.foreground=true;f.granted=false;f.role(f.role);
+        need(f.dialog==f.role&&f.choices==0,"unavailable chooser performed role selection");
+        f.granted=true;f.role(f.role);
+        need(f.dialog==f.peer&&f.choices==1,"current role did not open peer chooser");
+        f.role(f.role);
+        f.peer(f.peer,true);f.peer(f.peer,false);
+        need(f.choices==1&&f.hosts==1&&f.guests==1,"valid peer choices suppressed or retired role reused");
+    }
     public static void main(String[] ignored){
         checkCancel();
         checkSubmit();
+        checkSelect();
         Flow old=new Flow();
         old.showApproval();old.oldCopy(old.attempt);
         need(old.writes==1&&old.copiedHost,"original callback must reproduce stale clipboard write and retention");

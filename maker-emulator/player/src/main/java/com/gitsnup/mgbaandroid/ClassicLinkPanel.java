@@ -79,7 +79,9 @@ final class ClassicLinkPanel {
             if(bt==null || !bt.isEnabled()){message("Activa Bluetooth en Android y empareja ambos dispositivos.");return;}
         }catch(SecurityException changed){message("Permiso de Bluetooth no disponible.");return;}
         showDialog(new AlertDialog.Builder(activity).setTitle("Link Bluetooth experimental")
-            .setItems(new String[]{"Anfitrión: crear invitación","Invitado: usar invitación"},(d,w)->choose(bt,w==0))
+            .setItems(new String[]{"Anfitrión: crear invitación","Invitado: usar invitación"},(d,w)->{
+                if(mayUseCurrentPrompt(d))choose(bt,w==0);
+            })
             .setNegativeButton("Volver",null).create());
     }
     void result(){if(usable()){if(allowed())show();else message("Permiso de Bluetooth no concedido.");}}
@@ -93,7 +95,9 @@ final class ClassicLinkPanel {
             String[] choices=new String[devices.size()];
             for(int i=0;i<choices.length;i++)choices[i]=label(devices.get(i));
             showDialog(new AlertDialog.Builder(activity).setTitle("Selecciona el dispositivo emparejado")
-                .setItems(choices,(d,w)->{BluetoothDevice selected=devices.get(w);
+                .setItems(choices,(d,w)->{
+                    if(!mayUseCurrentPrompt(d))return;
+                    BluetoothDevice selected=devices.get(w);
                     if(host)start(selected,true,null);else askCode(selected);
                 }).setNegativeButton("Volver",null).create());
         }catch(SecurityException revoked){message("Permiso de Bluetooth no disponible.");}
@@ -113,7 +117,7 @@ final class ClassicLinkPanel {
         entry.setImportantForAutofill(android.view.View.IMPORTANT_FOR_AUTOFILL_NO);
         AlertDialog popup=new AlertDialog.Builder(activity).setTitle("Invitación Bluetooth")
             .setView(entry).setNegativeButton("Cancelar",null).setPositiveButton("Conectar",(d,w)->{
-                if(!ClassicPermissionFence.invitationSubmit(dialog==d,usable(),allowed()))return;
+                if(!mayUseCurrentPrompt(d))return;
                 String code=entry.getText().toString().trim();
                 entry.setText("");
                 try{byte[][] checked=ClassicPeerTls.decode(code);Arrays.fill(checked[1],(byte)0);}
@@ -213,6 +217,9 @@ final class ClassicLinkPanel {
     private void cancelInvitation(Attempt expected,android.content.DialogInterface prompting){
         // Android posts back/outside cancellation after dismissing the dialog.
         if(ClassicPermissionFence.invitationCancel(dialog==prompting,pending==expected,usable()))cancel();
+    }
+    private boolean mayUseCurrentPrompt(android.content.DialogInterface prompting){
+        return ClassicPermissionFence.currentPromptAction(dialog==prompting,usable(),allowed());
     }
     private boolean mayUseInvitationClipboard(AlertDialog prompting){
         android.view.Window window=prompting.getWindow();
