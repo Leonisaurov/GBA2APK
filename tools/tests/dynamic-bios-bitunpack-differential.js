@@ -13,15 +13,18 @@ if(process.argv.length>(native?4:3)||(native&&!oracle))throw Error("expected an 
 const temp=fs.mkdtempSync(path.join(os.tmpdir(),"gba-bitunpack-"));
 const MARK=0x7c592ab1, GUARD=0x13579bdf;
 function run(cmd,args){
-    const r=spawnSync(cmd,args,{cwd:root,timeout:45000,encoding:"utf8"});
+    const r=spawnSync(cmd,cmd===java?["-XX:-UsePerfData",...args]:args,{cwd:root,timeout:45000,encoding:"utf8"});
     if(r.error)throw r.error;
     assert.equal(r.status,0,r.stdout+r.stderr);
     return r.stdout.trim();
 }
-function fixture(thumb,swap,{srcWidth,dstWidth,bias,bytes,overlapDistance}){
-    const dst=swap?0x020025d0:0x030019a0,
-        src=overlapDistance===undefined?(swap?0x03001221:0x02001731):dst-overlapDistance,
-        info=swap?0x02002770:0x03001de0, sink=0x02000400, rom=Buffer.alloc(0x40100);
+function fixture(thumb,swap,{srcWidth,dstWidth,bias,bytes,overlapDistance,mirrors,edge}){
+    const dst0=swap?0x020025d0:0x030019a0,
+        src0=edge?(swap?0x03007dfd:0x0203fffd):
+            overlapDistance===undefined?(swap?0x03001221:0x02001731):dst0-overlapDistance,
+        info0=swap?0x02002770:0x03001de0, sink=0x02000400, rom=Buffer.alloc(0x40100);
+    const alias=(a,n)=>a+(mirrors?n*(a>>>24===2?0x40000:0x8000):0);
+    const src=alias(src0,5),dst=alias(dst0,9),info=alias(info0,7);
     const boot=swap?0x240:0xc0, thumbEntry=0x362, post=0x400, pool=0x500;
     let pc=boot, lp=pool;
     const w=(at,v)=>rom.writeUInt32LE(v>>>0,at), ins=v=>{w(pc,v);pc+=4;};
@@ -45,7 +48,7 @@ function fixture(thumb,swap,{srcWidth,dstWidth,bias,bytes,overlapDistance}){
         ins(0xea000000|((post-pc-8)>>2));
     }
     pc=post;
-    ldr(5,dst);
+    ldr(5,dst0); // Observe destination through its canonical physical alias.
     for(const [from,to] of [[-4,0],[8,4],[16,8],[0,0x3c],[4,0x40],[12,0x44]]){
         load(5,3,from); store(4,3,to);
     }
@@ -72,6 +75,8 @@ const cases=[
     {srcWidth:8,dstWidth:8,bias:1,bytes:[0xfe,0x11,0x22,0x33,0x44,0x55,0x66,0x77],overlapDistance:4,
         reject:"valor"}
 ];
+const mirrorCases=[0,1,4,13,14,15].map(i=>({...cases[i],mirrors:true}));
+mirrorCases.push({...cases[7],mirrors:true,edge:true,reject:"tamaño"});
 function expected({srcWidth,dstWidth,bias,bytes,overlapDistance}){
     // Independent byte array for the public bus. Commit a little-endian
     // word whenever the accumulated fields reach 32 bits.
@@ -111,7 +116,7 @@ final class UnpackProbe {
             System.out.print(e.getMessage()+"\\n");
             int to=Integer.parseInt(args[0],16);
             for(int off=-4;off<=16;off+=4)
-                if(raw(game,to>>>24,(to&0xffffff)+off)!=(int)Long.parseLong(args[4+(off+4)/4],16))
+                if(raw(game,to>>>24,(to&(to>>>24==2?0x3ffff:0x7fff))+off)!=(int)Long.parseLong(args[4+(off+4)/4],16))
                     throw new AssertionError("refusal already changed destination "+off);
             for(int i=0;i<3;i++)if(game.R[i]!=Integer.parseInt(args[i+1],16))
                 throw new AssertionError("refusal already changed R"+i);
@@ -128,8 +133,8 @@ try{
     const probe=path.join(temp,"UnpackProbe.java");
     fs.writeFileSync(probe,javaSource);
     const jvm=["-Xmx320m","-XX:ActiveProcessorCount=1","-m","jdk.compiler/com.sun.tools.javac.Main","-source","8","-target","8"];
-    let exact=0, refused=0, hle=0;
-    for(const thumb of [false,true])for(const swap of [false,true])for(const [idx,c] of cases.entries()){
+    let exact=0, refused=0, hle=0, mirrored=0, rejectedMirrors=0;
+    for(const thumb of [false,true])for(const swap of [false,true])for(const [idx,c] of (process.env.BITUNPACK_MIRRORS_ONLY?mirrorCases:[...cases,...mirrorCases]).entries()){
         const d=fs.mkdtempSync(path.join(temp,"case-")), cart=path.join(d,"synth.gba"),
             out=path.join(d,"generated"), classes=path.join(d,"classes");
         fs.mkdirSync(classes);
@@ -139,7 +144,7 @@ try{
         const hex=n=>(n>>>0).toString(16).padStart(8,"0");
         const answer=[bus[0],bus[3],bus[5],f.src+c.bytes.length,f.dst+words*4,MARK,
             bus[1],bus[2],bus[4],0].map(hex).join(" ");
-        if(oracle&&(!c.reject||c.overlapDistance===undefined)){
+        if(oracle&&!c.edge&&(!c.reject||c.overlapDistance===undefined)){
             const reference=native?run(oracle,[cart]):
                 run("python3",["java/tests/holdout/snapshot_mgba.py",oracle,cart]);
             assert.equal(reference,answer,
@@ -147,17 +152,17 @@ try{
             hle++;
         }
         run(process.execPath,["tools/recompiler.js",cart,"160","--profile","tools/profile-empty.json",
-            "--java-dir",out,"--no-cartridge"]);
+            "--java-dir",out,"--no-cartridge","--audit",path.join(d,"audit.json")]);
         fs.unlinkSync(cart);
         run(java,[...jvm,"-d",classes,...sources(out),...sources(path.join(root,"java/src/com/gba2apk/game")),probe]);
         const actual=run(java,["-Xmx120m","-cp",classes,"com.gba2apk.game.UnpackProbe",...[f.dst,f.src,f.dst,f.info,...initial].map(hex)]);
         if(c.reject){
-            assert.match(actual,/^valor BitUnPack BIOS fuera de ancho PC=/,`bank=${swap} case=${idx}`);
-            refused++;
+            assert.match(actual,c.edge?/^tamaño BitUnPack BIOS fuera de rango PC=/:/^valor BitUnPack BIOS fuera de ancho PC=/,`bank=${swap} case=${idx}`);
+            refused++; if(c.mirrors)rejectedMirrors++;
         }else{
             assert.equal(actual,answer,`detached JVM mode=${thumb} bank=${swap} case=${idx}`);
-            exact++;
+            exact++; if(c.mirrors)mirrored++;
         }
     }
-    console.log(`BitUnPack SWI10: ${exact} exact detached ARM/Thumb outcomes (8 overlapping), ${refused} atomic refusals${oracle?", plus "+hle+" mGBA HLE comparisons":""}`);
+    console.log(`BitUnPack SWI10: ${exact} exact detached ARM/Thumb outcomes (${mirrored} mirrored), ${refused} atomic refusals (${rejectedMirrors} mirrored)${oracle?", plus "+hle+" mGBA HLE comparisons":""}`);
 }finally{fs.rmSync(temp,{recursive:true,force:true});}

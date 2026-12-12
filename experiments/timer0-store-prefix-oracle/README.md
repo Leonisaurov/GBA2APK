@@ -51,3 +51,26 @@ not be timed. Inputs are only the authored, aligned WRAM lanes whose
 addresses were prepared by this fixture; the verifier does not infer
 memory-region ownership for arbitrary assembly. No production scheduler
 or Java timing behavior is changed.
+
+## Run the same cold fixture through the existing Java emitter
+
+Run `ARM_PREFIX=… MGBA_CORE=… ./detached.sh`. It selects eight WS0
+rows from the mixed-size sweep: both ISAs, reset and fast WAITCNT, and
+two ordered shapes (one independent IWRAM load and one same-address
+EWRAM load). It first verifies the stock mGBA result against the ordered
+disassembly, then emits twice with an empty profile and `--no-cartridge
+--audit`. The detached Java probe checks both live values, the completion
+marker and the exact terminal PC after the cartridge and ELF are deleted.
+
+Each stock measurement is between 267 and 1,031 cycles. All eight
+default Java runs report zero, as do all eight runs with the existing
+`--cart-fetch-timing --irq-timer-mmio-boundaries --irq-mixed-timer-prefix`
+opt-ins. The payload has a dispatch entry, but the read site has no
+separate dispatch entry. The timed body is outside the existing narrow
+Thumb timer-MMIO splitter (it contains ordinary WRAM loads and stores;
+ARM is outside the helper entirely). This reproduces a scheduling gap
+even while exact loads and stores work, not a failure to boot the
+fixture. The diagnostic intentionally fails if the timing or dispatch
+behavior changes, so a future correction cannot retain the old result
+by accident. It does not implement a scheduler, extend the opt-in
+proof, or establish behavior for IWRAM-resident Java code or hardware.

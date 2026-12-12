@@ -1319,21 +1319,24 @@ public final class Game {
     }
 
     private void unpackBits(){
-        int from=R[0],to=R[1],info=R[2],sourceEnd=biosBufferEnd(from,true),destEnd=biosBufferEnd(to,false);
-        if(((to|info)&3)!=0||biosBufferEnd(info,true)-info<8)
+        int from=R[0],to=R[1],info=R[2],sourceEnd=mirroredResourceBufferEnd(from,true),
+            destEnd=mirroredResourceBufferEnd(to,false);
+        if(((to|info)&3)!=0||mirroredResourceBufferEnd(info,true)-info<8)
             unsupported("alineación o cabecera BitUnPack BIOS");
         int count=rh(info),srcWidth=rb(info+2),dstWidth=rb(info+3),encodedBias=rw(info+4);
         if(srcWidth<1||srcWidth>8||(srcWidth&(srcWidth-1))!=0||dstWidth<srcWidth||dstWidth>32||
                 (dstWidth&(dstWidth-1))!=0)
             unsupported("ancho BitUnPack BIOS fuera de rango");
         int expandedBytes=count*dstWidth/srcWidth,bytes=expandedBytes&~3;
-        int ramEnd=packedWorkRamEnd(from);
-        // Canonical WRAM has byte-exact reads of the earlier complete words.
-        // Do not extend the overlay to other buses (e.g. VRAM or aliases).
-        boolean feedback=ramEnd!=0&&ramEnd==packedWorkRamEnd(to);
+        int physicalFrom=resourcePhysicalWram(from),physicalTo=resourcePhysicalWram(to),
+            physicalInfo=resourcePhysicalWram(info),ramEnd=packedWorkRamEnd(physicalFrom);
+        // Mirrors of the same checked WRAM window expose earlier complete
+        // output words, never the uncommitted tail or writes on other buses.
+        boolean feedback=ramEnd!=0&&ramEnd==packedWorkRamEnd(physicalTo);
         if(count==0||count>sourceEnd-from||expandedBytes>0x40000||bytes>destEnd-to||
                 (!feedback&&bytes!=expandedBytes&&bytes!=0&&
-                 ((from<to+bytes&&to<from+count)||(info<to+bytes&&to<info+8))))
+                 ((physicalFrom<physicalTo+bytes&&physicalTo<physicalFrom+count)||
+                  (physicalInfo<physicalTo+bytes&&physicalTo<physicalInfo+8))))
             unsupported("tamaño BitUnPack BIOS fuera de rango");
         // The BIOS consumes the source byte count but only stores complete
         // 32-bit words. Keep the partial tail away from the destination.
@@ -1341,7 +1344,7 @@ public final class Game {
         int at=0,bit=0,mask=(1<<srcWidth)-1,word=0;
         long bias=encodedBias&0x7fffffffL,limit=1L<<dstWidth;
         for(int i=0;i<count;i++){
-            int offset=from+i-to;
+            int offset=physicalFrom+i-physicalTo;
             // Read once per source byte, not once per field. The current
             // partial word is not yet visible, and the descriptor is latched
             // before the first source byte. Commit only after validation.
