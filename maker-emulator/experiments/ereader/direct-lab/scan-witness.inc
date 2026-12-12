@@ -84,4 +84,16 @@ JNIEXPORT jboolean JNICALL Java_com_gitsnup_mgbaandroid_DirectActivity_labNative
     exerciseScanner(d);
     return JNI_TRUE;
 }
+JNIEXPORT jboolean JNICALL Java_com_gitsnup_mgbaandroid_DirectActivity_labNativeOffer
+    (JNIEnv* env,jclass type,jlong core,jbyteArray array) {
+    (void)type;
+    uint8_t raw[1872];
+    if(!array || (*env)->GetArrayLength(env,array)!=sizeof raw) return JNI_FALSE;
+    (*env)->GetByteArrayRegion(env,array,0,sizeof raw,(jbyte*)raw);
+    if((*env)->ExceptionCheck(env) || raw[0]!=2) return JNI_FALSE;
+    for(size_t i=1;i<sizeof raw;i++) if(raw[i]) return JNI_FALSE;
+    struct Direct* d=(struct Direct*)(uintptr_t)core;
+    // This is the exact staging fixture, never a generic import route.
+    return reader_queue(d,raw,sizeof raw) && reader_pending(d) ? JNI_TRUE : JNI_FALSE;
+}
 #endif

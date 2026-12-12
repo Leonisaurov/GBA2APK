@@ -72,4 +72,5 @@ apksigner verify "$tmp/test.apk"
 timeout 30 "${adb[@]}" install "$tmp/test.apk"
 timeout 40 "${adb[@]}" shell am instrument -w -r "$pkg/$probe" | tr -d '\r' | tee "$tmp/result"
 [[ $(grep -Fxc 'INSTRUMENTATION_RESULT: maker_reader_activity=EREADER_DIRECT_ACTIVITY_ACTIVE_SCAN_OK' "$tmp/result") == 1 ]]
+[[ $(grep -Fxc 'INSTRUMENTATION_RESULT: maker_reader_retirement=EREADER_DIRECT_ACTIVITY_RETIRED_DELIVERY_OK' "$tmp/result") == 1 ]]
 [[ $(grep -Fxc 'INSTRUMENTATION_CODE: -1' "$tmp/result") == 1 ]]
