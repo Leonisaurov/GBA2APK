@@ -936,11 +936,12 @@ public final class MakerActivity extends Activity {
                 if(batch.previews[i]!=null)showComparedTile(stage,owner,use,batch,tile,cover,batch.previews[i]);
             }
             if(tiles.length%2!=0)gallerySpacer(row);
-            if(tiles.length==0)return;
+            java.util.BitSet pending=CoverGalleryPlan.pending(batch.previews,missing);
+            if(pending.isEmpty())return;
             int epoch=searchEpoch;
             // One batch load per generation. Bind to the current tiles even if another provider just finished.
             if(!loadingBatches.add(batch))return;
-            tasks.add(coverWorkers.submit(()->CoverGalleryPlan.load(batch.items,
+            tasks.add(coverWorkers.submit(()->CoverGalleryPlan.load(batch.items,pending::get,
                 ()->!Thread.currentThread().isInterrupted(),
                 cover->GameArtwork.fromImage(new ByteArrayInputStream(CoverCatalog.thumbnail(cover))),
                 new CoverGalleryPlan.Events<CoverCatalog.Cover>(){
