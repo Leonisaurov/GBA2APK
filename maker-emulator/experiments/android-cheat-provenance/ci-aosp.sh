@@ -5,7 +5,7 @@ cd "$(dirname "$0")"
 branch=refs/heads/maker-cheat-provenance-exact-aosp
 [[ ${GITHUB_ACTIONS:-} == true && ${GITHUB_REPOSITORY:-} == Leonisaurov/GBA2APK && ${GITHUB_REF:-} == "$branch" ]] || exit 64
 : "${RUNNER_TEMP:?}" "${GITHUB_SHA:?}" "${JAVA_HOME_21_X64:?}"
-[[ "$(git rev-parse HEAD)" == "$GITHUB_SHA" && "$(git rev-parse HEAD^)" == 00ccb8f4fa63800f11c2ae341cfedd44c8a87984 ]] || exit 65
+[[ "$(git rev-parse HEAD)" == "$GITHUB_SHA" && "$(git rev-parse HEAD^)" == 15436c178e308f16d7d7a4dbac41587b2132f312 ]] || exit 65
 test -z "$(git diff --name-only HEAD^ HEAD | grep -Ev '^([.]github/workflows/maker-cheat-provenance-exact-aosp[.]yml|maker-emulator/experiments/android-cheat-provenance/[^/]+)$' || true)"
 umask 077
 lab="$(mktemp -d "$RUNNER_TEMP/maker-cheat-provenance.XXXXXXXX")"
@@ -69,41 +69,54 @@ printf 'no\n' | "$ANDROID_SDK_ROOT/cmdline-tools/latest/bin/avdmanager" create a
 "$emu" -avd maker-cheat-provenance -port "$port" -accel "$accel" -gpu swiftshader_indirect \
     -no-window -noaudio -no-snapshot -no-boot-anim -no-metrics -cores 2 -memory 2048 >"$lab/emulator.log" 2>&1 &
 pid=$!
+guest(){ timeout -k 3 10 "$ADB" -s "$serial" shell "$@"; }
+guest_retry(){
+    local attempt
+    for attempt in 1 2 3; do
+        if guest "$@"; then return 0; fi
+        printf 'Guest shell attempt %d failed: %s\n' "$attempt" "$*" >&2
+        if ((attempt < 3)); then sleep 3; fi
+    done
+    return 1
+}
 booted=0
+stable=0
 for ((i=0; i<boot_attempts; i++)); do
-    if [[ "$(timeout 3 "$ADB" -s "$serial" shell getprop sys.boot_completed 2>/dev/null | tr -d '\r' || true)" == 1 ]]; then
-        services="$(timeout 5 "$ADB" -s "$serial" shell cmd -l 2>/dev/null | tr -d '\r' || true)"
-        if grep -qxE '[[:space:]]+activity' <<<"$services" &&
-           grep -qxE '[[:space:]]+package' <<<"$services" &&
-           grep -qxE '[[:space:]]+window' <<<"$services" &&
-           grep -qxE '[[:space:]]+connectivity' <<<"$services"; then
-            booted=1; break
-        fi
+    # Boot property and service registration alone can precede Binder stability.
+    if [[ "$(guest getprop sys.boot_completed 2>/dev/null | tr -d '\r' || true)" == 1 ]] &&
+       guest pm path android 2>/dev/null | tr -d '\r' | grep -E '^package:' >/dev/null &&
+       [[ "$(guest am get-current-user 2>/dev/null | tr -d '\r' || true)" =~ ^[0-9]+$ ]]; then
+        stable=$((stable + 1))
+        if ((stable >= 2)); then booted=1; break; fi
+    else
+        stable=0
     fi
     kill -0 "$pid" 2>/dev/null || break
     sleep 2
 done
-((booted)) || { printf 'Android boot or required services not ready\n%s\n' "${services:-}" >&2; exit 1; }
-timeout 10 "$ADB" -s "$serial" shell wm dismiss-keyguard >/dev/null
-# The AOSP image may not provide a telephony service (svc data needs it).
-# Disable the guest radios through ConnectivityService instead, then report routes.
-if grep -qxE '[[:space:]]+wifi' <<<"$services"; then
-    timeout 10 "$ADB" -s "$serial" shell svc wifi disable
+((booted)) || { echo 'Android boot, PackageManager or ActivityManager not stable' >&2; exit 1; }
+# Device shell settings are best-effort where not required for actual UI assertions.
+# The manifest must deny app Internet independently of the guest route state.
+if guest_retry cmd connectivity airplane-mode enable &&
+    [[ "$(guest_retry settings get global airplane_mode_on | tr -d '\r')" == 1 ]]; then
+    echo 'Guest airplane mode verified; this does not establish route absence.'
+else
+    echo 'Guest airplane mode unverified; retaining mandatory app no-INTERNET gate.' >&2
 fi
-timeout 10 "$ADB" -s "$serial" shell cmd connectivity airplane-mode enable
-[[ "$(timeout 10 "$ADB" -s "$serial" shell settings get global airplane_mode_on | tr -d '\r')" == 1 ]]
 for family in -4 -6; do
-    guest_routes="$(timeout 10 "$ADB" -s "$serial" shell ip "$family" route show table all | tr -d '\r')"
-    if grep -Eq '^default([[:space:]]|$)' <<<"$guest_routes"; then
-        printf 'Guest %s has a default route; the probe APK has no INTERNET permission.\n' "$family"
-        grep -E '^default([[:space:]]|$)' <<<"$guest_routes"
+    if guest_routes="$(guest_retry ip "$family" route show table all | tr -d '\r')"; then
+        if grep -Eq '^default([[:space:]]|$)' <<<"$guest_routes"; then
+            printf 'Guest %s has a default route; the probe APK has no INTERNET permission.\n' "$family"
+            grep -E '^default([[:space:]]|$)' <<<"$guest_routes"
+        else
+            printf 'Guest %s route query showed no default route.\n' "$family"
+        fi
     else
-        printf 'Guest %s has no default route.\n' "$family"
+        printf 'Guest %s route state unverified.\n' "$family" >&2
     fi
 done
-# run-avd checks the merged APK manifest, ensuring no Internet permission even
-# if a guest Ethernet route exists. The probe injects only in-memory data.
-timeout 10 "$ADB" -s "$serial" shell settings put secure immersive_mode_confirmations confirmed
-timeout 10 "$ADB" -s "$serial" shell wm size 400x720
-timeout 10 "$ADB" -s "$serial" shell wm density 160
+guest_retry wm dismiss-keyguard
+guest_retry settings put secure immersive_mode_confirmations confirmed
+guest_retry wm size 400x720
+guest_retry wm density 160
 bash run-avd.sh "$serial" "$lab/probe.apk"
