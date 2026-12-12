@@ -7,6 +7,10 @@ final class GamepadProfile {
     static final int[] TARGETS={A,B,START,SELECT,L,R,UP,DOWN,LEFT,RIGHT};
     static final String[] LABELS={"A","B","Start","Select","L","R","Arriba","Abajo","Izquierda","Derecha"};
 
+    // Android IDs are session handles, never persisted as binding identities.
+    static String bindingPrefix(String descriptor){return descriptor+"/";}
+    static String bindingKey(String descriptor,int code){return bindingPrefix(descriptor)+code;}
+
     static int mapped(int stored,int fallback) {
         for(int bit:TARGETS)if(stored==bit)return bit;
         return fallback;

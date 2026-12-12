@@ -37,6 +37,13 @@ final class PadRegistry {
     }
     List<Pad> snapshot(){return new ArrayList<>(connected.values());}
     boolean owns(Pad p){return p!=null&&connected.get(p.id)==p;}
+    boolean editable(Pad p){
+        if(!owns(p))return false;
+        for(Pad other:connected.values()){
+            if(other!=p&&p.descriptor.equals(other.descriptor))return false;
+        }
+        return true;
+    }
     boolean used(Pad p){return p!=null&&p==used;}
     boolean note(int id,String descriptor){
         Pad p=connected.get(id);
