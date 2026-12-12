@@ -21,13 +21,13 @@ cleanup(){
 trap cleanup EXIT
 "${a[@]}" install "$2"
 installed=1
-if ! timeout 190 "${a[@]}" shell am instrument -w -r \
+if ! timeout 230 "${a[@]}" shell am instrument -w -r \
     "$abi_fixed/com.gitsnup.mgbaandroid.BluetoothPermissionHandoffProbe" > "$tmp/receipt" ||
     ! bash receipt.sh "$tmp/receipt"; then
     tail -n 25 "$tmp/receipt" >&2
-    timeout 12 "${a[@]}" logcat -d -s MakerBtPermission:V PermissionsActivity:V GrantPermissionsActivity:V PackageManager:W '*:S' >&2 || true
-    timeout 12 "${a[@]}" logcat -b events -d -s wm_create_activity wm_resume_activity wm_finish_activity '*:S' |
-        grep -E 'bluetoothpermissionlab|[Pp]ermissioncontroller|[Pp]ackageinstaller' | tail -n 45 >&2 || true
+    timeout 12 "${a[@]}" logcat -d -s MakerBtPermission:V PermissionsActivity:V GrantPermissionsActivity:V ActivityTaskManager:I PackageManager:W '*:S' >&2 || true
+    timeout 12 "${a[@]}" logcat -b events -d -s wm_create_activity wm_resume_activity wm_on_create_called wm_on_start_called wm_on_resume_called wm_activity_launch_time wm_finish_activity '*:S' |
+        grep -E 'bluetoothpermissionlab|[Pp]ermissioncontroller|[Pp]ackageinstaller|GrantPermissionsActivity' | tail -n 45 >&2 || true
     timeout 12 "${a[@]}" shell dumpsys package "$abi_fixed" |
         grep -F 'android.permission.BLUETOOTH_CONNECT' >&2 || true
     exit 1

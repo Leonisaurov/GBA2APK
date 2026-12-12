@@ -6,9 +6,10 @@ branch=refs/heads/maker-link-bluetooth-permission-aosp
 [[ ${GITHUB_ACTIONS:-} == true && ${GITHUB_REPOSITORY:-} == Leonisaurov/GBA2APK && ${GITHUB_REF:-} == "$branch" ]] || exit 64
 : "${RUNNER_TEMP:?}" "${GITHUB_SHA:?}" "${JAVA_HOME_21_X64:?}"
 [[ "$(git rev-parse HEAD)" == "$GITHUB_SHA" &&
-   "$(git rev-parse HEAD^^{tree})" == fbfbb48e56c923868caf43d1c14c34520b6265b8 &&
-   "$(git rev-parse HEAD^^^{tree})" == da89c080113860eaf115063bb7c50106a991b2af &&
-   "$(git rev-parse HEAD^^^^{tree})" == 01e3a28f8fadd0488374603e4042c3f6172995e3 ]] || exit 65
+   "$(git rev-parse HEAD^^{tree})" == 005e9c11eb31b03de6452ddc2e09a1021c12dbc8 &&
+   "$(git rev-parse HEAD^^^{tree})" == fbfbb48e56c923868caf43d1c14c34520b6265b8 &&
+   "$(git rev-parse HEAD^^^^{tree})" == da89c080113860eaf115063bb7c50106a991b2af &&
+   "$(git rev-parse HEAD^^^^^{tree})" == 01e3a28f8fadd0488374603e4042c3f6172995e3 ]] || exit 65
 test -z "$(git diff --name-only HEAD^ HEAD | grep -Ev '^([.]github/workflows/maker-link-bluetooth-permission-aosp[.]yml|maker-emulator/experiments/link-serial-only/bluetooth-permission-handoff/[^/]+)$' || true)"
 umask 077
 bash check-receipt-host.sh

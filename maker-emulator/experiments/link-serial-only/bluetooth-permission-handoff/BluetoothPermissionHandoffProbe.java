@@ -13,6 +13,7 @@ import android.content.pm.PackageInfo;
 import android.content.res.Resources;
 import android.graphics.Rect;
 import android.os.Bundle;
+import android.os.ParcelFileDescriptor;
 import android.os.SystemClock;
 import android.view.InputDevice;
 import android.view.MotionEvent;
@@ -168,6 +169,30 @@ public final class BluetoothPermissionHandoffProbe extends Instrumentation {
         }
         return false;
     }
+    // Diagnostic only. Never uses a shell permission grant or injects a hardcoded coordinate.
+    private Thread snapshot(String stage){
+        Thread t=new Thread(()->{
+            snapshotCommand(stage,"dumpsys -t 4 activity activities",
+                "GrantPermissionsActivity|topResumedActivity|mResumedActivity|state=|mVisibleRequested");
+            snapshotCommand(stage,"dumpsys -t 4 window windows",
+                "GrantPermissionsActivity|mCurrentFocus|mFocusedApp|mDrawState|mHasSurface|isOnScreen");
+        },"permission-window-snapshot");
+        t.setDaemon(true);t.start();return t;
+    }
+    private void snapshotCommand(String stage,String command,String pattern){
+        java.util.regex.Pattern keep=java.util.regex.Pattern.compile(pattern);
+        try(java.io.BufferedReader reader=new java.io.BufferedReader(new java.io.InputStreamReader(
+                new ParcelFileDescriptor.AutoCloseInputStream(getUiAutomation().executeShellCommand(command))))){
+            int budget=28;
+            for(String line;(line=reader.readLine())!=null&&budget>0;){
+                if(keep.matcher(line).find()){
+                    android.util.Log.i("MakerBtPermission",stage+" "+line.trim());budget--;
+                }
+            }
+        }catch(java.io.IOException | RuntimeException unavailable){
+            android.util.Log.w("MakerBtPermission",stage+" diagnostic unavailable",unavailable);
+        }
+    }
     private String diagnostics(Host h){
         return "sawController="+sawController+" windows="+observedWindows+" controllerIds="+controllerNodes
             +" foreground="+h.foreground+" focus="+h.hasWindowFocus()+" callbacks="+h.callbacks
@@ -217,12 +242,27 @@ public final class BluetoothPermissionHandoffProbe extends Instrumentation {
                 require(h.foreground&&current(h)==dialogs[1]&&dialogs[1].isShowing(),"retired callback altered current prompt");
                 require(buttons[1].performClick(),"could not enqueue current Continue");
             });
-            long deadline=SystemClock.uptimeMillis()+25000;
+            // Allow for a cold PermissionController. A root shell is not the rendered prompt.
+            long launchDeadline=SystemClock.uptimeMillis()+25000;
+            long firstWindow=0;
+            Thread whileOpening=null;
             boolean denied=false;
             do{
                 denied=denyPrompt(h);
-                if(!denied)SystemClock.sleep(100);
-            }while(!denied&&h.callbacks==0&&SystemClock.uptimeMillis()<deadline);
+                long now=SystemClock.uptimeMillis();
+                if(sawController&&firstWindow==0){
+                    firstWindow=now;
+                    android.util.Log.i("MakerBtPermission","OS controller window observed");
+                }
+                if(firstWindow!=0&&!denied&&whileOpening==null&&now-firstWindow>=10000)
+                    whileOpening=snapshot("controller opening");
+                if(denied||h.callbacks!=0||now>=(firstWindow==0?launchDeadline:firstWindow+45000))break;
+                SystemClock.sleep(250);
+            }while(true);
+            if(!denied){
+                Thread beforeExit=snapshot("before verdict");
+                beforeExit.join(9000);
+            }
             String state=diagnostics(h);
             require(denied,(h.callbacks>0?"OS returned before a UI denial: ":sawController
                 ?"OS dialog surfaced but deny control was not actionable: "
