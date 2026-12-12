@@ -22,9 +22,12 @@ function run(cmd,args){
     assert.equal(r.status,0,r.stdout+r.stderr);
     return r.stdout.trim();
 }
-function fixture(thumb,swap,{service, destination, bytes, format, length}){
-    const src=swap?0x03001220:0x02001730, bank=swap?0x020025d0:0x030019a0,
-        base=destination==="video"?0x06000b20:destination==="overlap"?src+4:bank,
+function fixture(thumb,swap,{service, destination, bytes, format, length, mirrored}){
+    const wr=swap?0x03001220:0x02001730, quantum=swap?0x8000:0x40000,
+        bank=swap?0x020025d0:0x030019a0, otherQuantum=swap?0x40000:0x8000,
+        src=wr+(mirrored?5*quantum:0),
+        base=destination==="video"?0x06000b20:destination==="overlap"?wr+4:destination==="header"?wr+9*quantum:
+            destination==="same-bank"?wr+0x80+9*quantum:bank+(mirrored?7*otherQuantum:0),
         dst=destination==="odd"?base+1:base, sink=0x02000400, rom=Buffer.alloc(0x40100);
     const boot=swap?0x240:0xc0, thumbEntry=0x362, post=0x400, pool=0x500;
     let pc=boot, lp=pool;
@@ -67,12 +70,21 @@ const cases=[
     {service:0x18,destination:"odd",bytes:[1,2],reject:"alineación o destino"},
     {service:0x16,format:0x82,bytes:[1,2,3,4],reject:"cabecera o tamaño"},
     {service:0x16,destination:"overlap",bytes:[1,2,3,4],reject:"búferes BIOS superpuestos"},
-    {service:0x18,length:0x10fff0,bytes:[1,2],reject:"cabecera o tamaño"}
+    {service:0x18,length:0x10fff0,bytes:[1,2],reject:"cabecera o tamaño"},
+    {service:0x16,mirrored:true,destination:"odd",bytes:[0xf9,0x27,0xff]},
+    {service:0x16,mirrored:true,destination:"same-bank",bytes:[0xfe,0x33,0xf0,3,4]},
+    {service:0x17,mirrored:true,destination:"video",bytes:[0xfa,0x10,0x13,0xff,5,7]},
+    {service:0x18,mirrored:true,destination:"same-bank",bytes:[0xf0,0xff,0x12,0,0xff,0xff]},
+    {service:0x18,mirrored:true,bytes:[0x33,0x01,0x00,0xff,0xfe,0x01]},
+    {service:0x16,mirrored:true,destination:"header",bytes:[0x21,0xfc,0x10,0xe0]},
+    {service:0x18,mirrored:true,destination:"header",bytes:[0x7a,0xff,0xbc,0x34]},
+    {service:0x16,mirrored:true,destination:"overlap",bytes:[1,2,3,4],reject:"búferes BIOS superpuestos"}
 ];
 function expected({service,destination,bytes}){
     const width=service===0x18?2:1;
     const input=Buffer.from(bytes), result=Buffer.alloc(8);
     for(const offset of [0,4])result.writeUInt32LE(GUARD,offset);
+    if(destination==="header")input.copy(result,4); // Header already latched; unread stream remains disjoint.
     const values=[];
     for(let n=0;n<input.length;n+=width)
         if(n+width<=input.length)values.push(input.readUIntLE(n,width));
@@ -82,13 +94,14 @@ function expected({service,destination,bytes}){
     }
     return [result.readUInt32LE(0),result.readUInt32LE(4)];
 }
-let oraclePass=0,oracleMismatch=0,oracleRegisterMismatch=0;
+let oraclePass=0,oracleMismatch=0,oracleRegisterMismatch=0,positive=0,negative=0;
 const javaSource=`
 package com.gba2apk.game;
 final class DeltaProbe {
     static int raw(Game g,int base,int off){
         byte[] b=base==3?g.iwram:g.ewram;
         if(base==6)return g.rw(0x06000000+off);
+        off &= base==3?0x7fff:0x3ffff;
         return (b[off]&255)|((b[off+1]&255)<<8)|((b[off+2]&255)<<16)|((b[off+3]&255)<<24);
     }
     public static void main(String[] args){
@@ -117,6 +130,8 @@ try{
     fs.writeFileSync(probe,javaSource);
     const jvm=["-Xmx320m","-XX:ActiveProcessorCount=1","-m","jdk.compiler/com.sun.tools.javac.Main","-source","8","-target","8"];
     for(const thumb of [false,true])for(const swap of [false,true])for(const [idx,c] of cases.entries()){
+        const subset=process.env.GBA_DELTA_MIRRORS_ONLY;
+        if((subset==="1"&&!c.mirrored)||(subset==="header"&&c.destination!=="header"))continue;
         const d=fs.mkdtempSync(path.join(temp,"case-")), cart=path.join(d,"synth.gba"),
             out=path.join(d,"generated"), classes=path.join(d,"classes");
         fs.mkdirSync(classes);
@@ -143,13 +158,13 @@ try{
             if(p[3]!==q[3]||p[4]!==q[4])oracleRegisterMismatch++;
         }
         run(process.execPath,["tools/recompiler.js",cart,"160","--profile","tools/profile-empty.json",
-            "--java-dir",out,"--no-cartridge"]);
+            "--java-dir",out,"--no-cartridge","--audit",path.join(d,"audit.json")]);
         fs.unlinkSync(cart);
         run(java,[...jvm,"-d",classes,...sources(out),...sources(path.join(root,"java/src/com/gba2apk/game")),probe]);
         const actual=run(java,["-Xmx120m","-cp",classes,"com.gba2apk.game.DeltaProbe",...[f.base,f.src,f.dst,f.base,...guards].map(hex)]);
-        if(c.reject)assert.ok(actual.startsWith(c.reject),actual);
-        else assert.equal(actual,answer,`detached JVM mode=${thumb} bank=${swap} case=${idx}`);
+        if(c.reject){assert.ok(actual.startsWith(c.reject),actual);negative++;}
+        else {assert.equal(actual,answer,`detached JVM mode=${thumb} bank=${swap} case=${idx}`);positive++;}
     }
-    console.log("Delta SWIs: 24 detached ARM/Thumb cases with exact guards and register effects; 20 atomic policy refusals");
+    console.log(`Delta SWIs: ${positive} detached ARM/Thumb cases with exact guards and register effects; ${negative} atomic policy refusals`);
     if(oracle) console.log(`mGBA HLE (${nativeFlag?"exact native reference":"libretro diagnostic"}): ${oraclePass} matching byte outputs, ${oracleMismatch} byte mismatches, ${oracleRegisterMismatch} post-call pointer differences`);
 }finally{fs.rmSync(temp,{recursive:true,force:true});}

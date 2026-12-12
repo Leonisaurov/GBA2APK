@@ -1279,7 +1279,8 @@ public final class Game {
     }
 
     private void unpackDelta(int service){
-        int from=R[0],to=R[1],sourceEnd=biosBufferEnd(from,true),destEnd=biosBufferEnd(to,false);
+        int from=R[0],to=R[1],sourceEnd=mirroredResourceBufferEnd(from,true),
+            destEnd=mirroredResourceBufferEnd(to,false);
         boolean word=service==0x18,half=service!=0x16;
         if((from&3)!=0||sourceEnd-from<4||(half&&(to&1)!=0)||
                 (service==0x17&&to<0x06000000)||(service==0x16&&to>=0x06000000))
@@ -1289,19 +1290,18 @@ public final class Game {
                 (half&&(bytes&1)!=0))
             unsupported("cabecera o tamaño de filtro BIOS");
         int start=from+4,end=start+bytes;
-        if(start<to+bytes&&to<end)unsupported("búferes BIOS superpuestos");
-        // A numerically resident WRAM span may still contain untranslated
-        // data or virtual opcodes. Refuse before publishing decoded bytes.
-        // Keep the original first-lane read diagnostic on an opaque span.
+        int physicalStart=resourcePhysicalWram(start),physicalTo=resourcePhysicalWram(to);
+        // Different bus addresses can refer to the same lanes. Reject
+        // physical overlap, not merely overlap of the virtual arguments.
+        // The header was latched above; only the still-unread payload conflicts.
+        if(physicalStart<physicalTo+bytes&&physicalTo<physicalStart+bytes)
+            unsupported("búferes BIOS superpuestos");
+        // The mirror window is bounded above. Inspect the original
+        // physical ownership bits but keep the live virtual read diagnostic.
         int region=start>>>24;
         if(region==2||region==3){
-            int index=region==2?0x8000+(start&0x3ffff):start&0x7fff;
-            int opaque=missingIwram==null?-1:missingIwram.nextSetBit(index);
-            if(region==3&&virtualCrtCode!=null){
-                int code=virtualCrtCode.nextSetBit(index);
-                if(code>=0&&(opaque<0||code<opaque))opaque=code;
-            }
-            if(opaque>=index&&opaque-index<bytes)rb(start+opaque-index);
+            int index=region==2?0x8000+(physicalStart&0x3ffff):physicalStart&0x7fff;
+            requireReadableBiosLanes(start,index,bytes,region==3);
         }
         requireUnlockedBiosOutput(to,bytes);
         int sum=0;
@@ -1360,19 +1360,19 @@ public final class Game {
         R[0]=from+count;R[1]=to+bytes;
     }
 
-    private static int huffmanPhysicalWram(int a){
+    private static int resourcePhysicalWram(int a){
         if(a>>>24==2)return 0x02000000|(a&0x3ffff);
         if(a>>>24==3)return 0x03000000|(a&0x7fff);
         return a;
     }
-    private int huffmanBufferEnd(int a,boolean read){
-        int physical=huffmanPhysicalWram(a);
+    private int mirroredResourceBufferEnd(int a,boolean read){
+        int physical=resourcePhysicalWram(a);
         // Limit each span to one mirrored window; do not admit wraps or
         // the BIOS-reserved top of IWRAM via a different virtual address.
         return a+(biosBufferEnd(physical,read)-physical);
     }
     private void unpackHuffman(){
-        int from=R[0],to=R[1],sourceEnd=huffmanBufferEnd(from,true),destEnd=huffmanBufferEnd(to,false);
+        int from=R[0],to=R[1],sourceEnd=mirroredResourceBufferEnd(from,true),destEnd=mirroredResourceBufferEnd(to,false);
         if(((from|to)&3)!=0||sourceEnd-from<8)
             unsupported("alineación o cabecera Huffman BIOS");
         int header=rw(from),bits=header&15,bytes=header>>>8;
@@ -1387,8 +1387,8 @@ public final class Game {
         // can latch a node across a write, which is a separate contract.
         int bank=from>>>24;
         boolean feedback=(bank==2||bank==3)&&to>>>24==bank;
-        int physicalTo=huffmanPhysicalWram(to),
-            physicalRoot=huffmanPhysicalWram(root),physicalStream=huffmanPhysicalWram(stream);
+        int physicalTo=resourcePhysicalWram(to),
+            physicalRoot=resourcePhysicalWram(root),physicalStream=resourcePhysicalWram(stream);
         if(feedback&&physicalTo<physicalStream&&physicalTo+bytes>physicalRoot)
             unsupported("árbol Huffman solapado con destino");
         // Stage the output so malformed input still leaves memory/regs
@@ -1400,7 +1400,7 @@ public final class Game {
         while(dst<bytes){
             if(remain==0){
                 if(stream>sourceEnd-4)unsupported("flujo Huffman BIOS incompleto");
-                int prior=huffmanPhysicalWram(stream)-physicalTo;
+                int prior=resourcePhysicalWram(stream)-physicalTo;
                 if(feedback&&prior>=0&&prior<=dst-4)
                     bitword=(data[prior]&255)|((data[prior+1]&255)<<8)|
                             ((data[prior+2]&255)<<16)|(data[prior+3]<<24);
