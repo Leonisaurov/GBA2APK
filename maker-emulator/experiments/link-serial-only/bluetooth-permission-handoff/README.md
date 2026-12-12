@@ -1,0 +1,6 @@
+# Android Bluetooth runtime permission handoff
+The Player's unmodified candidate ClassicLinkPanel is linked into a disposable APK with only the BLUETOOTH_CONNECT runtime permission; neither ROMs, native libraries, network permission, sockets, radio connections nor product signing are involved.
+
+The Android fixture opens the actual panel permission explanation, goes behind Home and awaits real pause/resume, and opens a new explanation. It enqueues the retired button's Android OnClick message and requires that no operating-system permission window or permission callback results. The current button must then display PermissionController. The fixture denies it through the OS UI and requires one denied callback forwarded to the real controller. Fresh installs are required and the isolated AVD uninstalls the lab package afterward.
+
+Candidate and baseline trees are pinned independently of the lab; this workflow tests the candidate only and does not validate a radio, RFCOMM, the enabled-adapter screen or a physical Android device. Stock path was identified by source review, not executed on a device here. To compile the exact Java sources against SDK 35 without running Android, export ANDROID_SDK35_DIR and run build-sdk35.sh.
