@@ -1,0 +1,22 @@
+name: Maker synthetic Window gamepad API (isolated AOSP 35)
+on:
+  push:
+    branches: [maker-gamepad-api-exact-aosp]
+  workflow_dispatch:
+permissions:
+  contents: read
+concurrency:
+  group: maker-gamepad-api-exact-aosp
+  cancel-in-progress: false
+jobs:
+  gamepad:
+    if: github.repository == 'Leonisaurov/GBA2APK' && github.ref == 'refs/heads/maker-gamepad-api-exact-aosp'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 50
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          persist-credentials: false
+          fetch-depth: 2
+      - name: Exercise the unchanged Player Window dispatch and focus
+        run: bash maker-emulator/experiments/android-gamepad-api/ci-aosp.sh
