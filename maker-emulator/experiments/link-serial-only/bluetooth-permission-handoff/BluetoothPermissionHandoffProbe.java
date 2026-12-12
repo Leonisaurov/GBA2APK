@@ -8,11 +8,21 @@ import android.app.Instrumentation;
 import android.app.UiAutomation;
 import android.content.Intent;
 import android.content.pm.PackageManager;
+import android.content.pm.ApplicationInfo;
+import android.content.pm.PackageInfo;
+import android.content.res.Resources;
+import android.graphics.Rect;
 import android.os.Bundle;
 import android.os.SystemClock;
+import android.view.InputDevice;
+import android.view.MotionEvent;
 import android.view.accessibility.AccessibilityNodeInfo;
+import android.view.accessibility.AccessibilityWindowInfo;
 import android.widget.Button;
 import java.lang.reflect.Field;
+import java.util.ArrayDeque;
+import java.util.ArrayList;
+import java.util.Arrays;
 import java.util.List;
 import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.TimeUnit;
@@ -72,19 +82,96 @@ public final class BluetoothPermissionHandoffProbe extends Instrumentation {
         require(b!=null&&"Continuar".contentEquals(b.getText()),"did not reach the production permission action");
         return b;
     }
-    private AccessibilityNodeInfo permissionWindow(){
-        AccessibilityNodeInfo root=getUiAutomation().getRootInActiveWindow();
-        if(root==null||root.getPackageName()==null)return null;
-        String pkg=root.getPackageName().toString();
-        return pkg.endsWith(".permissioncontroller")?root:null;
+    private final java.util.Set<String> trustedSystemPackages=new java.util.HashSet<>();
+    private final java.util.Set<String> observedWindows=new java.util.LinkedHashSet<>();
+    private final java.util.Set<String> controllerNodes=new java.util.LinkedHashSet<>();
+    private boolean sawController;
+
+    private void trust(PackageManager pm,String pkg){
+        try{
+            ApplicationInfo app=pm.getApplicationInfo(pkg,0);
+            if((app.flags&(ApplicationInfo.FLAG_SYSTEM|ApplicationInfo.FLAG_UPDATED_SYSTEM_APP))!=0)
+                trustedSystemPackages.add(pkg);
+        }catch(PackageManager.NameNotFoundException absent){/* Not installed or not visible. */}
     }
-    private boolean denyPrompt() {
-        AccessibilityNodeInfo root=permissionWindow();
-        if(root==null)return false;
-        List<AccessibilityNodeInfo> buttons=root.findAccessibilityNodeInfosByViewId(
-            root.getPackageName()+":id/permission_deny_button");
-        for(AccessibilityNodeInfo b:buttons)if(b.performAction(AccessibilityNodeInfo.ACTION_CLICK))return true;
+    private void prepareController(Host h)throws Exception{
+        PackageManager pm=h.getPackageManager();
+        PackageInfo self=pm.getPackageInfo(PKG,PackageManager.GET_PERMISSIONS);
+        require(self.requestedPermissions!=null&&Arrays.asList(self.requestedPermissions).contains(PERMISSION),
+            "lab APK omitted BLUETOOTH_CONNECT");
+        android.content.pm.ResolveInfo runtime=pm.resolveActivity(
+            new Intent("android.content.pm.action.REQUEST_PERMISSIONS"),PackageManager.MATCH_DEFAULT_ONLY);
+        if(runtime!=null&&runtime.activityInfo!=null)trust(pm,runtime.activityInfo.packageName);
+        for(String pkg:new String[]{"com.android.permissioncontroller","com.google.android.permissioncontroller",
+            "com.android.packageinstaller","com.google.android.packageinstaller"})trust(pm,pkg);
+        require(!trustedSystemPackages.isEmpty(),"no trusted OS permission controller is visible");
+        android.util.Log.i("MakerBtPermission","trusted OS permission packages="+trustedSystemPackages
+            +" bluetoothFeature="+pm.hasSystemFeature(PackageManager.FEATURE_BLUETOOTH)
+            +" locale="+java.util.Locale.getDefault());
+    }
+    private List<AccessibilityNodeInfo> controllerRoots(){
+        List<AccessibilityNodeInfo> roots=new ArrayList<>();
+        AccessibilityNodeInfo active=getUiAutomation().getRootInActiveWindow();
+        if(active!=null)roots.add(active);
+        for(AccessibilityWindowInfo window:getUiAutomation().getWindows()){
+            AccessibilityNodeInfo root=window.getRoot();
+            if(root!=null)roots.add(root);
+        }
+        List<AccessibilityNodeInfo> trusted=new ArrayList<>();
+        for(AccessibilityNodeInfo root:roots){
+            if(root.getPackageName()==null)continue;
+            String pkg=root.getPackageName().toString();
+            if(observedWindows.size()<12)observedWindows.add(pkg);
+            if(trustedSystemPackages.contains(pkg)){sawController=true;trusted.add(root);}
+        }
+        return trusted;
+    }
+    private boolean tap(AccessibilityNodeInfo node){
+        if(node.performAction(AccessibilityNodeInfo.ACTION_CLICK))return true;
+        Rect bounds=new Rect();
+        node.getBoundsInScreen(bounds);
+        if(bounds.isEmpty())return false;
+        long now=SystemClock.uptimeMillis();
+        MotionEvent down=MotionEvent.obtain(now,now,MotionEvent.ACTION_DOWN,bounds.centerX(),bounds.centerY(),0);
+        MotionEvent up=MotionEvent.obtain(now,now+25,MotionEvent.ACTION_UP,bounds.centerX(),bounds.centerY(),0);
+        down.setSource(InputDevice.SOURCE_TOUCHSCREEN);up.setSource(InputDevice.SOURCE_TOUCHSCREEN);
+        try{return getUiAutomation().injectInputEvent(down,true)&&getUiAutomation().injectInputEvent(up,true);}
+        finally{down.recycle();up.recycle();}
+    }
+    private boolean denyPrompt(Host h){
+        for(AccessibilityNodeInfo root:controllerRoots()){
+            String pkg=root.getPackageName().toString();
+            String denyText=null;
+            try{
+                Resources r=h.getPackageManager().getResourcesForApplication(pkg);
+                int id=r.getIdentifier("grant_dialog_button_deny","string",pkg);
+                if(id!=0)denyText=r.getString(id);
+            }catch(PackageManager.NameNotFoundException absent){/* Resource-ID path remains available. */}
+            ArrayDeque<AccessibilityNodeInfo> todo=new ArrayDeque<>();
+            todo.add(root);
+            for(int i=0;!todo.isEmpty()&&i<96;i++){
+                AccessibilityNodeInfo node=todo.removeFirst();
+                String id=node.getViewIdResourceName();
+                CharSequence text=node.getText();
+                if(controllerNodes.size()<24&&id!=null)controllerNodes.add(id);
+                boolean isDeny=(pkg+":id/permission_deny_button").equals(id)
+                    ||(denyText!=null&&text!=null&&denyText.contentEquals(text))
+                    ||(java.util.Locale.getDefault().getLanguage().equals("en")&&text!=null
+                       &&"Don't allow".equals(text.toString().replace('’','\'')));
+                if(node.getPackageName()!=null&&pkg.contentEquals(node.getPackageName())&&node.isVisibleToUser()&&node.isEnabled()
+                    &&node.isClickable()&&isDeny&&tap(node))return true;
+                for(int n=0;n<node.getChildCount();n++){
+                    AccessibilityNodeInfo child=node.getChild(n);
+                    if(child!=null)todo.add(child);
+                }
+            }
+        }
         return false;
+    }
+    private String diagnostics(Host h){
+        return "sawController="+sawController+" windows="+observedWindows+" controllerIds="+controllerNodes
+            +" foreground="+h.foreground+" focus="+h.hasWindowFocus()+" callbacks="+h.callbacks
+            +" permissionResult="+h.grantResult;
     }
     @Override public void onCreate(Bundle args){super.onCreate(args);start();}
     @Override public void onStart(){
@@ -94,10 +181,12 @@ public final class BluetoothPermissionHandoffProbe extends Instrumentation {
             // Connect automation before dispatching any permission UI.
             UiAutomation automation=getUiAutomation();
             AccessibilityServiceInfo info=automation.getServiceInfo();
-            info.flags|=AccessibilityServiceInfo.FLAG_REPORT_VIEW_IDS;
+            info.flags|=AccessibilityServiceInfo.FLAG_REPORT_VIEW_IDS
+                |AccessibilityServiceInfo.FLAG_RETRIEVE_INTERACTIVE_WINDOWS;
             automation.setServiceInfo(info);
             Host h=(Host)startActivitySync(hostIntent());
             host=h;
+            prepareController(h);
             require(h.resumed.await(15,TimeUnit.SECONDS),"initial activity did not resume");
             Button[] buttons=new Button[2];
             AlertDialog[] dialogs=new AlertDialog[2];
@@ -121,20 +210,24 @@ public final class BluetoothPermissionHandoffProbe extends Instrumentation {
             waitForIdleSync();
             long quietUntil=SystemClock.uptimeMillis()+2000;
             do{
-                require(permissionWindow()==null&&h.callbacks==0,"retired Continue activated Android permission UI");
+                require(controllerRoots().isEmpty()&&h.callbacks==0,"retired Continue activated Android permission UI");
                 SystemClock.sleep(100);
             }while(SystemClock.uptimeMillis()<quietUntil);
             onMain(()->{
                 require(h.foreground&&current(h)==dialogs[1]&&dialogs[1].isShowing(),"retired callback altered current prompt");
                 require(buttons[1].performClick(),"could not enqueue current Continue");
             });
-            long deadline=SystemClock.uptimeMillis()+15000;
+            long deadline=SystemClock.uptimeMillis()+25000;
             boolean denied=false;
             do{
-                denied=denyPrompt();
+                denied=denyPrompt(h);
                 if(!denied)SystemClock.sleep(100);
-            }while(!denied&&SystemClock.uptimeMillis()<deadline);
-            require(denied,"current Continue did not produce actionable Android permission UI");
+            }while(!denied&&h.callbacks==0&&SystemClock.uptimeMillis()<deadline);
+            String state=diagnostics(h);
+            require(denied,(h.callbacks>0?"OS returned before a UI denial: ":sawController
+                ?"OS dialog surfaced but deny control was not actionable: "
+                :"no OS permission dialog surfaced: ")+state);
+            android.util.Log.i("MakerBtPermission","real OS deny selected: "+state);
             require(h.permissionResult.await(15,TimeUnit.SECONDS),"actual permission callback did not arrive");
             waitForIdleSync();
             onMain(()->require(h.callbacks==1&&h.grantResult==PackageManager.PERMISSION_DENIED

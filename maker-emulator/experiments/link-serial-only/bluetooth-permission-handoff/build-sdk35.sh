@@ -35,6 +35,13 @@ cat > "$tmp/manifest.xml" <<'XML'
 <manifest xmlns:android="http://schemas.android.com/apk/res/android" package="app.gbamaker.bluetoothpermissionlab">
     <uses-sdk android:minSdkVersion="26" android:targetSdkVersion="35"/>
     <uses-permission android:name="android.permission.BLUETOOTH_CONNECT"/>
+    <queries>
+        <intent><action android:name="android.content.pm.action.REQUEST_PERMISSIONS"/></intent>
+        <package android:name="com.android.permissioncontroller"/>
+        <package android:name="com.google.android.permissioncontroller"/>
+        <package android:name="com.android.packageinstaller"/>
+        <package android:name="com.google.android.packageinstaller"/>
+    </queries>
     <application android:theme="@android:style/Theme.Material.Light.NoActionBar">
         <meta-data android:name="app.gbamaker.LINK_BLUETOOTH_EXPERIMENTAL" android:value="true"/>
         <activity android:name="com.gitsnup.mgbaandroid.BluetoothPermissionHandoffProbe$Host" android:exported="false" android:launchMode="singleTask"/>
