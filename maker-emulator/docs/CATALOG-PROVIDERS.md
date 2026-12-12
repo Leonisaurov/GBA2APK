@@ -9,7 +9,7 @@ Maker integra fuentes mediante adaptadores incluidos en la APK. El catálogo rem
 - Protocolo acotado con HTTPS, destinos y formatos específicos; rechazar redirecciones no admitidas, catálogos truncados, rutas engañosas y respuestas excesivas. Ninguna clave privada se distribuye en la APK.
 - Resultados conservados por fuente y edición. Una búsqueda vacía o un fallo no borra el resultado de otra fuente. Un diseño original, la imagen local y la importación local no requieren internet.
 - Para imágenes, conservar referencia, autor, licencia cuando aplique y adaptación. Una portada de un editor o una referencia externa no se presenta como arte libre. Una foto temática no se presenta como portada oficial.
-- Para códigos, conservar la procedencia y la edición exacta. La fuente no activa nada directamente. El flujo valida el formato con el motor, permite elegir y guarda apagado. No sustituir regiones, revisiones, demos, ROMs modificadas ni formatos binarios por aproximación. No deduplicar implementaciones distintas por el nombre del efecto; no duplicar instrucciones idénticas al guardar.
+- Para códigos, conservar la procedencia y la edición exacta. La fuente no activa nada directamente. El flujo valida el formato con el motor, permite elegir y guarda apagado. No sustituir regiones, revisiones, demos, ROMs modificadas ni formatos binarios por aproximación. El selector mantiene filas por fuente y edición; una actualización nunca cambia la fuente de una fila elegida. No deduplicar implementaciones distintas por el nombre del efecto. Al guardar, eliminar solo copias de igual formato y secuencia de instrucciones, conservando el primer resultado seleccionado (o el que ya estaba guardado).
 
 ## Alta de otra fuente
 

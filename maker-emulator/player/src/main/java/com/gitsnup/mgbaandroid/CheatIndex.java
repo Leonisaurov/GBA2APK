@@ -95,7 +95,7 @@ final class CheatIndex {
         if(first!=null&&first.startsWith("\uFEFF"))first=first.substring(1);
         if(!MAGIC.equals(first))throw new IOException("Formato de catálogo no reconocido");
         ArrayList<CheatCatalog.Entry> out=new ArrayList<>();
-        Set<String> seen=new HashSet<>();String line;
+        Set<List<String>> seen=new HashSet<>();String line;
         for(int n=0;(line=reader.readLine())!=null;){
             if(++n>1024)throw new IOException("Demasiadas filas");
             if(line.isEmpty()||line.startsWith("#"))continue;
@@ -108,9 +108,11 @@ final class CheatIndex {
             if(rev>255||size<192||size>32*1024*1024)throw new IOException("Identidad de ROM no válida");
             String code=CheatInput.normalize(format,f[6].replace('|','\n'));
             if(code==null)throw new IOException("Código inválido");
-            if(cart!=null&&f[0].equals(cart.code)&&rev==cart.rev&&size==cart.size&&f[3].equals(cart.sha)
-                &&seen.add(format+":"+code))
-                out.add(new CheatCatalog.Entry(f[5],format,code,f[7]));
+            if(cart!=null&&f[0].equals(cart.code)&&rev==cart.rev&&size==cart.size&&f[3].equals(cart.sha)){
+                CheatCatalog.Entry offer=new CheatCatalog.Entry(f[5],format,code,
+                    "Archivo local · "+f[7]+" · "+cart.code+" · rev. "+cart.rev);
+                if(seen.add(CheatCatalog.offerKey(offer)))out.add(offer);
+            }
             if(out.size()>128)throw new IOException("Demasiados resultados para este cartucho");
         }
         return out;

@@ -10,7 +10,7 @@ Sigue disponible la importación de colecciones RetroArch (.cht), exportaciones 
 
 - Primera línea de un catálogo local: `GBA2APK-CHEATS-1`.
 - Cada fila tiene ocho columnas separadas por tabuladores: código GBA, revisión decimal, tamaño en bytes, SHA-256 en minúsculas, formato (0 CodeBreaker, 1 GameShark, 2 GameShark raw, 3 Action Replay, 4 Action Replay raw, 5 VBA), nombre, instrucciones separadas por `|` y nota de procedencia/licencia.
-- En un catálogo local solo aparecen entradas de la edición exacta. No se transmiten archivos ni se activan códigos al importar.
+- En un catálogo local solo aparecen entradas de la edición exacta. La procedencia declarada en el archivo y la edición cotejada se muestran en cada fila. Las ofertas de dos fuentes se pueden elegir por separado aunque sus instrucciones sean iguales; la biblioteca guarda un solo código por formato e instrucciones. No se transmiten archivos ni se activan códigos al importar.
 
 `catalog/cheats-v1.tsv` se conserva congelado por compatibilidad con Maker 0.1.11 y 0.1.12. Las versiones nuevas no lo consultan.
 

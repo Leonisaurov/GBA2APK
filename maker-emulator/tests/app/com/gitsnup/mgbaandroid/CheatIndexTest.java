@@ -37,7 +37,12 @@ public final class CheatIndexTest {
         final String english="BPEE\t0\t16777216\t"+CheatCatalog.US+"\t5\tPrueba US\t0203f000:a1\tFixture";
         List<CheatCatalog.Entry> c=CheatIndex.contribution(in("\uFEFF"+header+"# test\n"+spanish+"\n"+english+"\n"+spanish),es);
         ok(c.size()==1&&c.get(0).name.equals("Prueba ES")&&c.get(0).codes.equals("8203F000 0001\n8203F002 0002"));
-        ok(c.get(0).source.equals("Prueba sintética, CC0"));
+        String otherSource=spanish.replace("Prueba sintética, CC0","Otra fuente");
+        String otherTitle=spanish.replace("Prueba ES","Otro título");
+        c=CheatIndex.contribution(in(header+spanish+"\n"+otherSource+"\n"+otherTitle+"\n"+otherSource),es);
+        ok(c.size()==3&&c.get(1).source.equals("Archivo local · Otra fuente · BPES · rev. 0"));
+        ok(c.get(0).source.equals("Archivo local · Prueba sintética, CC0 · BPES · rev. 0"));
+        ok(c.get(2).name.equals("Otro título")&&c.get(0).codes.equals(c.get(1).codes));
         c=CheatIndex.contribution(in(header+spanish+"\n"+english),us);
         ok(c.size()==1&&c.get(0).name.equals("Prueba US")&&c.get(0).codes.equals("0203F000:A1"));
         ok(CheatIndex.contribution(in(header+spanish),null).isEmpty());

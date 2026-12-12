@@ -33,6 +33,10 @@ final class CheatCatalog {
         Entry(String name,int format,String codes){this(name,format,codes,"");}
         Entry(String name,int format,String codes,String source){this.name=name;this.format=format;this.codes=codes;this.source=source;}
     }
+    // Offers may share instructions but still carry distinct labels or sources.
+    static List<String> offerKey(Entry row){
+        return Arrays.asList(Integer.toString(row.format),row.codes,row.source,row.name);
+    }
     static String identity(CheatIndex.Cart cart){
         CheatIndex.Edition edition=CheatIndex.installed(cart);
         if(edition!=null)return edition.title+" · "+edition.code+" · "+edition.language;
