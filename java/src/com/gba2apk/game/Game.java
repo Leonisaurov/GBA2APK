@@ -3387,7 +3387,9 @@ public final class Game {
                 if(colorFx&&(!windowed||(windows[i]&32)!=0)){
                     boolean first=(blend&(1<<layerOf(top)))!=0,second=(blend&(256<<layerOf(other)))!=0;
                     if((semi||style==1&&first)&&second)c=effect(c,d,fa,fb);
-                    else if(!semi&&first&&style>=2)c=brightness(c,fy,style==2);
+                    // A semi-transparent OBJ forces alpha only with an eligible
+                    // second pixel. Otherwise it can still be a brightness target.
+                    else if(first&&style>=2)c=brightness(c,fy,style==2);
                 }
                 drawPixels[i]=argb(c);
             }

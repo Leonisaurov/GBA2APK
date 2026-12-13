@@ -727,6 +727,43 @@ function classify(rom,bank,details=false){
                     unresolved.add(bank.dest+p-start);
                 }
                 next=cond!==14;
+            }else if(cond<15&&(instr&0x0f70f070)===0x0710f000){
+                // LDR{cc} PC,[Rn,±Rm,LSL #imm]. Both independent
+                // operands must have unconditional adjacent producers.
+                // Either source order is valid, but neither may be bypassed.
+                const rn=(instr>>>16)&15,rm=instr&15,
+                    before=prev===p-4&&p-8>=start&&origins.get(prev*2)?.size===1&&origins.get(prev*2).has(p-8);
+                let admitted=false;
+                if(before&&rn<13&&rm<13&&rn!==rm){
+                    const one=w(p-8),two=w(prev),mov=op=>(op&0xfffff000)>>>0===((0xe3a00000|(rm<<12))>>>0),
+                        indexAt=mov(one)?p-8:prev,adrAt=indexAt===prev?p-8:prev,
+                        indexOp=indexAt===prev?two:one,adrOp=adrAt===prev?two:one,
+                        adrClass=(adrOp&0xfffff000)>>>0,add=adrClass===((0xe28f0000|(rn<<12))>>>0),
+                        sub=adrClass===((0xe24f0000|(rn<<12))>>>0),
+                        decode=op=>{const byte=op&255,n=(op>>>8&15)*2;return ((byte>>>n)|(byte<<((32-n)&31)))>>>0;};
+                    if(mov(indexOp)&&(add||sub)){
+                        const base=adrAt+8+(add?1:-1)*decode(adrOp),index=decode(indexOp),
+                            magnitude=(index<<((instr>>>7)&31))>>>0,
+                            at=base+((instr&0x00800000)?magnitude:-magnitude);
+                        if(magnitude<=bank.bytes&&base>=start&&base<end&&at>=start&&at+4<=end&&
+                            !((base|at)&3)&&(at+4<=p-8||at>=p+4)){
+                            const target=w(at),site=start+target-bank.dest;
+                            if(!(target&3)&&site>=start&&site+4<=end&&site!==at&&
+                                (site+4<=p-8||site>=p+4)){
+                                links.set(prev*2,p-8);links.set(key,prev);pool(at);edge(site,false);
+                                guardedCalls.push({offset:p-start,reg:rn,baseAddress:bank.dest+base-start,
+                                    indexReg:rm,indexValue:index,literalOffset:at-start,target,
+                                    ...(cond===14?{}:{condition:cond})});
+                                admitted=true;
+                            }
+                        }
+                    }
+                }
+                if(!admitted){
+                    findings.add("lectura ARM indirecta al PC");
+                    unresolved.add(bank.dest+p-start);
+                }
+                next=cond!==14;
             }else if((instr&0x0c10f000)===0x0410f000){
                 // ADR [; MOV alias or ADD/SUB immediate]; LDR{cc} PC,[Rn,#±imm]: one
                 // local live word, no writeback or register indexing.

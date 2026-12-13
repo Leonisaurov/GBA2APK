@@ -3646,8 +3646,9 @@ if (javaDir) {
       const loads=guard.loadRegisters??[],end=bank.dest+guard.literalOffset,
         read=loads.map((r,i)=>`int lane${r}=g.rw(${end-4*(loads.length-i)}u); `).join(""),
         commit=loads.map(r=>`R[${r}]=lane${r}; `).join("");
+      const index=guard.indexReg===undefined?"":`if(R[${guard.indexReg}]!=${guard.indexValue}u)g.unsupported("índice de salto RAM no comprobado"); `;
       const taken=`{ if(R[${guard.reg}]!=${guard.baseAddress}u)g.unsupported("base de salto RAM no comprobada"); `+
-        read+`int target=g.rw(${end}u); `+
+        index+read+`int target=g.rw(${end}u); `+
         `if(target!=${guard.target}u)g.unsupported("destino de llamada RAM no comprobado"); `+
         commit+`R[15]=target; return; }`;
       lines.push(guard.condition===undefined?taken:`if(g.cond(${guard.condition}))${taken}`);
