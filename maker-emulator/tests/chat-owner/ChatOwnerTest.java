@@ -80,8 +80,38 @@ final class ChatOwnerTest {
         ok(r.x.incoming.isEmpty());
         System.out.println("PASS game menu replacement CANCEL+REQUEST and fresh explicit consent");
     }
+    private static void reconnectWithRetainedOfferAndWithdrawal(){
+        Rig r=new Rig(false,false);
+        r.A.pulse(++r.now);r.A.pulse(++r.now);
+        r.a.choose(2,4);r.A.pulse(++r.now);
+        int oldTicket=r.A.pendingWithdrawalTicket();
+        ok(oldTicket>0&&oldTicket==r.a.reply);
+        ok(Arrays.equals(r.y.incoming.poll(),DirectCoopConsent.frame(DirectCoopConsent.REQUEST,2,null)));
+        r.x.close();r.A.pulse(++r.now);
+        ok(r.A.retired()&&r.A.pendingWithdrawalTicket()==0);
+
+        // Reuse the same Core with the guest reply/ticket held across retirement.
+        Wire fresh=new Wire(true,false),other=new Wire(false,false);
+        fresh.peer=other;other.peer=fresh;
+        DirectCoopOwner replacement=new DirectCoopOwner(r.a,fresh,s->{});
+        ok(replacement.bind());
+        replacement.pulse(++r.now);replacement.pulse(++r.now);
+        ok(other.incoming.isEmpty()&&r.a.menu==2&&r.a.ticket>oldTicket);
+        r.a.choose(2,4);replacement.pulse(++r.now);
+        int newTicket=replacement.pendingWithdrawalTicket();
+        ok(newTicket>oldTicket);
+        ok(Arrays.equals(other.incoming.poll(),DirectCoopConsent.frame(DirectCoopConsent.REQUEST,2,null)));
+        // Protocol IDs restart on a new link; the local withdrawal tickets must not.
+        ok(!r.A.withdraw(oldTicket,++r.now)&&!replacement.withdraw(oldTicket,++r.now));
+        ok(other.incoming.isEmpty()&&replacement.pendingWithdrawalTicket()==newTicket);
+        ok(replacement.withdraw(newTicket,++r.now));
+        ok(Arrays.equals(other.incoming.poll(),DirectCoopConsent.frame(DirectCoopConsent.CANCEL,2,null)));
+        ok(other.incoming.isEmpty()&&replacement.pendingWithdrawalTicket()==0);
+        System.out.println("PASS reconnect retained offer and retired withdrawal with reused wire request ID");
+    }
     public static void main(String[] args){
         replacedIncomingGamePrompt();
+        reconnectWithRetainedOfferAndWithdrawal();
         Rig r=new Rig(true,true);
         // Syntactically chat-like content from an invited transport without play grant.
         r.y.incoming.add(ByteBuffer.allocate(23).putInt(0x47424301).putInt(2)
