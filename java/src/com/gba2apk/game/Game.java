@@ -19,8 +19,8 @@ public final class Game {
     private transient int[] activeRaster;
     // Renderer-only latch lives for the visible portion of a frame.
     private final byte[] bgEnablePhase=new byte[4];
-    private transient byte[][] historicalLayerPalettes;
-    private transient int paletteRowsSampled,paletteRowsPreserved;
+    private transient byte[][] historicalLayerPalettes,historicalOam;
+    private transient int paletteRowsSampled,paletteRowsPreserved,oamRowsPreserved;
     private transient int[] completedVisible, drawPixels;
     final int[] R = new int[16], rgb = new int[W*H], priority = new int[W*H];
     private final int[] bottomPri=new int[W*H], bottomColor=new int[W*H],
@@ -248,7 +248,8 @@ public final class Game {
             // restored frame nor a prior live frame can reuse a DMA grant.
             if(fragmentedThumbCode!=null)fragmentedThumbCode.clear();
             privateLeafFrame=false;
-            activeRaster=null;historicalLayerPalettes=null;paletteRowsSampled=paletteRowsPreserved=0;
+            activeRaster=null;historicalLayerPalettes=historicalOam=null;
+            paletteRowsSampled=paletteRowsPreserved=oamRowsPreserved=0;
         }
     }
     // Opt-in emitted leaf callbacks only. A grant cannot cross the boundary
@@ -845,6 +846,15 @@ public final class Game {
             return historicalLayerPalettes[row];
         return palette;
     }
+    // Preserve finished rows before accepted OAM writes. Consecutive writes
+    // between two drawing cutoffs share one 1 KiB immutable generation.
+    private void preserveOam(){
+        if(activeRaster==null||paletteRowsSampled==oamRowsPreserved||
+            activeRaster.length<=VISIBLE_COMPLETE||activeRaster[VISIBLE_COMPLETE]!=0)return;
+        if(historicalOam==null)historicalOam=new byte[H][];
+        Arrays.fill(historicalOam,oamRowsPreserved,paletteRowsSampled,oam.clone());
+        oamRowsPreserved=paletteRowsSampled;
+    }
     void installRgbPalette(int dest,int[] colors){
         if(dest<0||(dest&1)!=0||dest+2*colors.length>palette.length)
             throw new IllegalArgumentException("Paleta generada fuera de rango");
@@ -888,7 +898,7 @@ public final class Game {
                 }
                 if((R[0]&4)!=0){preserveLayerPalette();Arrays.fill(palette,(byte)0);}
                 if((R[0]&8)!=0)Arrays.fill(vram,(byte)0);
-                if((R[0]&16)!=0)Arrays.fill(oam,(byte)0);
+                if((R[0]&16)!=0){preserveOam();Arrays.fill(oam,(byte)0);}
                 if((R[0]&32)!=0)resetSerialRegisters();
                 if((R[0]&64)!=0)resetSoundRegisters();
                 if((R[0]&128)!=0)resetGeneralRegisters();
@@ -1917,7 +1927,11 @@ public final class Game {
                 palette[offset]=(byte)v;break;
             }
             case 6:if(!bitmapVramHole(a))vram[videoAddr(a)]=(byte)v;break;
-            case 7:oam[a&1023]=(byte)v;break;
+            case 7:{
+                int offset=a&1023;
+                if(oam[offset]!=(byte)v)preserveOam();
+                oam[offset]=(byte)v;break;
+            }
             case 14:case 15:saveWrite(a,v);break;
         }
     }
@@ -3169,6 +3183,12 @@ public final class Game {
     private void overflow(int t){
         timers[t]=raw16(io,0x100+t*4);
         if((io[0x102+t*4]&64)!=0)flag(3+t);
+        // Power-off stops sampling and new FIFO DMA requests, not the
+        // overflow itself, cascades, or the already queued/held samples.
+        if(t<2&&(io[0x84]&0x80)!=0)sampleDirectFifos(t);
+        if(t<3&&(io[0x106+t*4]&132)==132){if(++timers[t+1]==65536)overflow(t+1);}
+    }
+    private void sampleDirectFifos(int t){
         int sound=raw16(io,0x82),left=0,right=0;
         boolean sampled=false;
         for(int ch=0;ch<2;ch++){
@@ -3186,7 +3206,6 @@ public final class Game {
             sampled=true;
         }
         if(sampled&&!psgStream)enqueueAudio(foldAudioBuses(left,right));
-        if(t<3&&(io[0x106+t*4]&132)==132){if(++timers[t+1]==65536)overflow(t+1);}
     }
     private int foldAudioBuses(int left,int right){
         return (clipDirectBus(left)+clipDirectBus(right))/2;
@@ -3647,10 +3666,25 @@ public final class Game {
     private static final int[][] SW={{8,16,32,64},{16,32,32,64},{8,8,16,32}};
     private static final int[][] SH={{8,16,32,64},{8,8,16,32},{16,32,32,64}};
     private void objects(int ctrl,int mode,boolean maskOnly,int[] raster){
+        if(raster==null||raster!=activeRaster||historicalOam==null){
+            objectsInRows(ctrl,mode,maskOnly,raster,oam,0,H);
+            return;
+        }
+        int first=0;
+        while(first<oamRowsPreserved){
+            byte[] attributes=historicalOam[first];
+            int last=first+1;
+            while(last<oamRowsPreserved&&historicalOam[last]==attributes)last++;
+            objectsInRows(ctrl,mode,maskOnly,raster,attributes,first,last);
+            first=last;
+        }
+        if(first<H)objectsInRows(ctrl,mode,maskOnly,raster,oam,first,H);
+    }
+    private void objectsInRows(int ctrl,int mode,boolean maskOnly,int[] raster,byte[] attributes,int first,int last){
         int fixedHeight=1+((io[0x4d]>>>4)&15);
         int fixedMasks=maskOnly?currentWindowMasks():0;
         for(int i=0;i<128;i++){
-            int a0=raw16(oam,i*8),a1=raw16(oam,i*8+2),a2=raw16(oam,i*8+4),shape=a0>>>14;
+            int a0=raw16(attributes,i*8),a1=raw16(attributes,i*8+2),a2=raw16(attributes,i*8+4),shape=a0>>>14;
             boolean rot=(a0&0x100)!=0,doubled=rot&&(a0&0x200)!=0;
             int objMode=(a0>>>10)&3;
             if(shape>=3||!rot&&(a0&0x200)!=0||objMode==3||(maskOnly&&objMode!=2)||
@@ -3658,14 +3692,14 @@ public final class Game {
             int s=a1>>>14,w=SW[shape][s],h=SH[shape][s];
             int bw=doubled?w*2:w,bh=doubled?h*2:h,ox=a1&511,oy=a0&255;
             if(ox>=256)ox-=512;if(oy+bh>256)oy-=256;
-            if(ox>=W||oy>=H||ox+bw<=0||oy+bh<=0)continue;
+            if(ox>=W||oy>=last||ox+bw<=0||oy+bh<=first)continue;
             int matrix=((a1>>>9)&31)*32+6;
-            int a=(short)raw16(oam,matrix),b=(short)raw16(oam,matrix+8),
-                cMat=(short)raw16(oam,matrix+16),d=(short)raw16(oam,matrix+24);
+            int a=(short)raw16(attributes,matrix),b=(short)raw16(attributes,matrix+8),
+                cMat=(short)raw16(attributes,matrix+16),d=(short)raw16(attributes,matrix+24);
             int base=a2&1023,prio=((a2>>>10&3)<<4);boolean deep=(a0&8192)!=0;
             if(mode>=3&&base<512)continue;
             if(deep)base&=~1;
-            for(int y=Math.max(0,-oy),ys=Math.min(bh,H-oy);y<ys;y++){
+            for(int y=Math.max(0,first-oy),ys=Math.min(bh,last-oy);y<ys;y++){
               // Keep the true output bounds and Y. Sample a screen-aligned
               // line, clamped to this OBJ's top, before either transform.
               int line=(oy+y)*RASTER_FIELDS;

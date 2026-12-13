@@ -48,7 +48,7 @@ case $mode in
             cpu+=(detached-copied-arm-tag-literal-bx.js detached-copied-thumb-pic-literal-bx.js
                   detached-copied-thumb-adr-load-bx.js detached-copied-arm-literal-offset-add-pc.js
                   detached-copied-arm-adr-load-bx.js detached-copied-arm-register-shift-pc.js
-                  detached-copied-arm-rrx-pc.js detached-copied-arm-register-right-shift-pc.js)
+                  detached-copied-arm-rrx-pc.js detached-copied-arm-register-right-shift-pc.js detached-copied-arm-adc-sbc-pc.js)
         fi
         oracle copied-thumb-shifted-add-pc-mgba.c "${cpu[@]}"
         oracle bios-timer-reset-mgba.c detached-bios-ram-mask-reset.js
@@ -64,6 +64,7 @@ case $mode in
             oracle bitmap-obj-page-cpu-phase-mgba.c detached-bitmap-obj-page-cpu-phase.js
             oracle obj-plane-cpu-phase-mgba.c detached-obj-plane-cpu-phase.js
             oracle bg-enable-cpu-phase-mgba.c detached-bg-enable-cpu-phase.js
+            oracle oam-hblank-cpu-phase-mgba.c detached-oam-hblank-cpu-phase.js
         fi
         echo 'PASS detached stock PPU matrix';;
 esac
@@ -75,6 +76,7 @@ case $mode in
         node "$here/detached-boot-control-word.js" "$core"
         node "$here/detached-unused-psg-lanes.js" "$core"
         node "$here/detached-mixer-power-gains.js" "$core"
+        node "$here/detached-fifo-master-gate.js" "$core"
         node "$here/detached-dma-gamepak-source-step.js" "$core"
         oracle timer-hot-divider-mgba.c detached-timer-hot-divider.js
         MGBA_CORE="$core" node "$here/../../experiments/timer0-store-prefix-oracle/byte-beats.js"

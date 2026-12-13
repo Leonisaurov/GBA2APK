@@ -1004,6 +1004,29 @@ function classify(rom,bank,details=false){
                     else edge(p+8+((instr>>>21&15)===4?delta:-delta),false);
                 }
                 next=cond!==14;
+            }else if(cond<15&&(instr&0x0e1ff000)===0x020ff000&&
+                ((instr>>>21&15)===5||(instr>>>21&15)===6)){
+                // ADC/SBC use C as a whole-word add/subtract input. A
+                // contiguous unconditional CMP of an immediate-defined
+                // register proves C without presuming anything about
+                // unrelated flags or replacing the guest instruction.
+                const move=prev===p-4&&p-8>=start?w(p-8):0,cmp=w(p-4),rm=(move>>>12)&15;
+                let admitted=false;
+                if(rm<13&&(move&0xfffff000)>>>0===((0xe3a00000|(rm<<12))>>>0)&&
+                    (cmp&0xfffff000)>>>0===((0xe3500000|(rm<<16))>>>0)&&
+                    origins.get(prev*2)?.size===1&&origins.get(prev*2).has(p-8)){
+                    const decode=word=>{const byte=word&255,n=(word>>>8&15)*2;return ((byte>>>n)|(byte<<((32-n)&31)))>>>0;};
+                    const value=decode(move),carry=value>=decode(cmp),imm=decode(instr),
+                        target=p+8+((instr>>>21&15)===5?imm+Number(carry):-imm-Number(!carry));
+                    if(!(target&3)&&target>=start&&target+4<=end&&(target+4<=p-8||target>=p+4)){
+                        links.set(prev*2,p-8);links.set(key,prev);edge(target,false);
+                        guardedCalls.push({offset:p-start,reg:rm,target:value,carryExpected:carry,
+                            ...(cond===14?{}:{condition:cond})});
+                        admitted=true;
+                    }
+                }
+                if(!admitted)findings.add("control ARM indirecto");
+                next=cond!==14;
             }else if((instr&0x0e1ff000)===0x020ff000&&
                        ((instr>>>21&15)===2||(instr>>>21&15)===4)){
                 // Immediate ADD/SUB of architectural PC with S clear
