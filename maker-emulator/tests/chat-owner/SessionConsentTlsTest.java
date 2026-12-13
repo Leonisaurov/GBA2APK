@@ -54,18 +54,24 @@ public final class SessionConsentTlsTest {
 
     private static final class Trace implements DirectCoopOwner.Link {
         final DirectCoopSession session;
-        int positions, keyboardFrames, textFrames;
+        int positions, keyboardFrames, textFrames, offers, accepts, identities;
+        boolean holdInbound;
         Trace(DirectCoopSession session){this.session=session;}
         public boolean host(){return session.host();}
         public boolean closed(){return session.closed();}
         public boolean chatCapable(){return session.chatCapable();}
         public boolean busyCapable(){return session.busyCapable();}
         public long busyEpoch(){return session.busyEpoch();}
-        public byte[] poll(){return session.poll();}
+        public byte[] poll(){return holdInbound?null:session.poll();}
         public void close(){session.close();}
         public void send(byte[] data)throws java.io.IOException{
             session.send(data);
             if(data[0]==3)positions++;
+            if(data[0]==4){
+                if(data[2]==DirectCoopConsent.REQUEST)offers++;
+                if(data[2]==DirectCoopConsent.ACCEPT)accepts++;
+                if(data[2]==DirectCoopConsent.IDENTITY)identities++;
+            }
             if(data[0]==0x47)textFrames++;
             if(data[0]==0x48)keyboardFrames++;
         }
@@ -154,9 +160,37 @@ public final class SessionConsentTlsTest {
         System.out.println("FIRERED_LOOPBACK_TLS_KEYBOARD_QUIET_AND_ONE_CONFIRMED_TEXT_OK");
     }
 
+    private void crossedOffers()throws Exception{
+        try(Pair p=connect(true,profile)){
+            p.until(()->p.a.menu==2&&p.b.menu==2,"cable ready before both offers");
+            // Hold owner delivery only; both actual TLS writers and readers
+            // remain live. This exercises two outstanding game offers, not
+            // a response to a request that has already been read.
+            p.wireA.holdInbound=p.wireB.holdInbound=true;
+            p.a.choose(2,4);p.b.choose(2,4);
+            p.until(()->p.wireA.offers==1&&p.wireB.offers==1,"both game offers on the wire");
+            p.wireA.holdInbound=p.wireB.holdInbound=false;
+            p.until(()->p.a.menu==2&&p.b.menu==2,"crossed offers retire to idle");
+            p.steps(12);
+            require(p.wireA.accepts+p.wireB.accepts+p.wireA.identities+p.wireB.identities==0
+                    &&p.wireA.positions+p.wireB.positions+p.a.publishes+p.b.publishes==0,
+                    "crossing did not stand in for explicit acceptance");
+            p.b.choose(2,4);
+            p.until(()->p.a.menu==1,"fresh reverse-direction invite after crossing");
+            p.a.choose(1,1);
+            p.until(()->p.a.publishes>=2&&p.b.publishes>=2,"fresh consent admits independent fields");
+            require(p.wireB.offers==2&&p.wireA.accepts==1&&p.wireB.accepts==0
+                    &&p.wireA.identities==1&&p.wireB.identities==1
+                    &&p.a.remoteX==5&&p.b.remoteX==2&&p.a.x==2&&p.b.x==5,
+                    "only the fresh grant exchanged identities and positions");
+        }
+        System.out.println("FIRERED_LOOPBACK_TLS_CROSSED_OFFERS_DO_NOT_SHARE_AND_FRESH_CONSENT_OK");
+    }
+
     private void run()throws Exception{
         require(connect(false,profile)==null,"host must explicitly allow the cable");
         require(connect(true,other)==null,"different certified profile refused");
+        crossedOffers();
         try(Pair p=connect(true,profile)){
             p.until(()->p.a.menu==2&&p.b.menu==2,"both show invite, not a shared field");
             p.steps(8);
