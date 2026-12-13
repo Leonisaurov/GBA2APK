@@ -45,9 +45,11 @@ int main(int argc,char **argv) {
         c->reset(c);
         unsigned depth=kind&1,cat=kind>>1,bytes=depth?8:4;
         uint32_t address=cat==0?0x06000000+bytes:cat==1?0x06004146:0x06010400+bytes;
-        if(cat>=3)address=0x06000000+(depth?0xA000:0)+(cat==4?24:48);
+        if(cat>=3&&cat<6)address=0x06000000+(depth?0xA000:0)+(cat==4?24:48);
+        if(cat>=6)address=0x06000000+(cat==6?2:0x4002);
         uint32_t status=0xa00000df|(thumb?32:0),pc=p+8*thumb;
-        c->busWrite16(c,0x04000000,cat>=3?(0x400|cat|(depth<<4)):cat==2?0x1060:0x100);
+        c->busWrite16(c,0x04000000,cat>=6?(0x400|(1+depth)):cat>=3?(0x400|cat|(depth<<4)):cat==2?0x1060:0x100);
+        if(cat>=6)c->busWrite16(c,0x0400000c,0x4800);
         c->busWrite16(c,0x04000020,0x100); c->busWrite16(c,0x04000026,0);
         c->busWrite16(c,0x04000008,0x0800|(depth<<7));
         c->busWrite16(c,0x05000000,0x6208);
@@ -63,11 +65,14 @@ int main(int argc,char **argv) {
         for(unsigned i=0;i<128;i++)c->busWrite16(c,0x07000000+i*8,0x0200);
         c->busWrite16(c,0x07000000,40|(depth<<13));
         c->busWrite16(c,0x07000002,88);c->busWrite16(c,0x07000004,32);
-        if(cat>=3) {
+        if(cat>=3&&cat<6) {
             const unsigned page=depth?0xA000:0;
             const unsigned rowBytes=cat==3?480:cat==4?240:320;
             for(unsigned x=0;x<rowBytes;x+=2)
                 c->busWrite16(c,0x06000000+page+x,cat==4?0x0101:0x2010);
+        }
+        if(cat>=6)for(unsigned i=0;i<32;i++){
+            c->busWrite16(c,0x06000000+2*i,0x0101);c->busWrite16(c,0x06000040+2*i,0x0202);
         }
         c->busWrite16(c,address,old);
         if(!row(c,160,0)||!row(c,0,0)||!row(c,cut,blank))return 6;

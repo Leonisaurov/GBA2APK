@@ -28,3 +28,20 @@ They report collapsed reads as a diagnostic (or a failure with
 The new opt-in must advance between reads in all candidate sequences. The
 fixture also checks that the same dynamic halfword accesses still return raw
 EWRAM data and that PC-dependent instructions make the whole block ineligible.
+
+## Remaining read-to-read costs
+
+`TIMER_COUNTER_BUS_MATRIX=1` runs only the observation build over three
+unbuffered ROM0 WAITCNT settings (0, 4, 0x10) and two destinations for the same
+halfword stores (EWRAM, IWRAM). That is 144 comparisons against stock mGBA,
+including 72 straight-line cases and 72 branch controls. The native runner
+records the cycles consumed by each of the first LDRH, STRH, and following
+scalar instruction independently, without injecting time in either runtime.
+
+For the straight-line cases the scalar fetch is already accounted for. Stock
+mGBA charges two replaced sequential fetches (one per data access), an I/O
+halfword hit and load internal cycle, and a destination halfword beat (3 for
+EWRAM, 1 for IWRAM). Java's gap is therefore 5, 7, 9, or 11 cycles in these
+profiles, not a fixed +9. The branch controls are not modeled by this
+decomposition; they exercise a separate pipeline refill. No production timing
+or IRQ ordering changes are made by the diagnostic.

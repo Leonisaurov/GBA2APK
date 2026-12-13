@@ -24,11 +24,13 @@ public final class VramHblankProbe {
             int restore=Integer.parseInt(a[6]);
             int depth=kind&1,cat=kind>>>1,width=depth==1?8:4;
             int addr=cat==0?VRAM+width:cat==1?VRAM+0x4146:VRAM+0x10400+width;
-            if(cat>=3)addr=VRAM+(depth==1?0xa000:0)+(cat==4?24:48);
+            if(cat>=3&&cat<6)addr=VRAM+(depth==1?0xa000:0)+(cat==4?24:48);
+            if(cat>=6)addr=VRAM+(cat==6?2:0x4002);
             final int storeAddress=addr;
             Game g=new Game(new byte[0]);
             if(g.rom.length!=0)throw new AssertionError("cartridge payload");
-            g.wh(IO,cat>=3?(0x400|cat|(depth<<4)):cat==2?0x1060:0x100);
+            g.wh(IO,cat>=6?(0x400|(1+depth)):cat>=3?(0x400|cat|(depth<<4)):cat==2?0x1060:0x100);
+            if(cat>=6)g.wh(IO+0x0c,0x4800);
             g.wh(IO+0x20,0x100);g.wh(IO+0x26,0);g.wh(IO+8,0x0800|(depth<<7));g.wh(0x05000000,0x6208);
             g.wh(0x05000002,0x2010);g.wh(0x05000004,0x4108);
             g.wh(0x05000202,0x2010);g.wh(0x05000204,0x4108);
@@ -39,10 +41,15 @@ public final class VramHblankProbe {
             }
             for(int i=0;i<128;i++)g.wh(0x07000000+i*8,0x0200);
             g.wh(0x07000000,40|(depth<<13));g.wh(0x07000002,88);g.wh(0x07000004,32);
-            if(cat>=3){
+            if(cat>=3&&cat<6){
                 int page=depth==1?0xa000:0;
                 for(int off=0;off<(cat==3?480:cat==4?240:320);off+=2)
                     g.wh(VRAM+page+off,cat==4?0x0101:0x2010);
+            }
+            if(cat>=6){
+                for(int i=0;i<32;i++){
+                    g.wh(VRAM+2*i,0x0101);g.wh(VRAM+64+2*i,0x0202);
+                }
             }
             g.wh(storeAddress,old);
             g.stepFrame(20000);
@@ -118,6 +125,22 @@ function fixtures(){
         }
         expected.push(pixels);
     }
+    // Affine BG2 has an 8-bit map entry and 8-bit texel, unlike text BG.
+    // A constant source row makes a tile-data or tilemap write observable
+    // again after a restore, without changing the affine position registers.
+    for(let thumb=0;thumb<2;thumb++)for(const cat of [6,7])
+    for(const depth of [0,1])for(const invert of [false,true])for(const cut of [13,111])
+    for(const restore of [cut+3,160]){
+        const a=cat===6?0x0101:0,b=cat===6?0x0202:0x0101;
+        rows.push([thumb,1,cut,cat*2+depth,invert?b:a,invert?a:b,restore].join(" "));
+        let pixels="";
+        for(let y=0;y<160;y++)for(let x=0;x<240;x++){
+            const selected=cat===6?x%8===2||x%8===3:x>=16&&x<32;
+            const alternate=(y>cut&&y<=restore)!==invert;
+            pixels+=rgb(selected&&alternate?0x4108:0x2010);
+        }
+        expected.push(pixels);
+    }
     return {rows,expected};
 }
 function check(out,rows,expected,label){
@@ -163,5 +186,5 @@ try{
             "-d",classes,...src(gen),...src(path.join(root,"java/src/com/gba2apk/game")),file]);
         checkBatches(java,["-Xmx96m","-cp",classes,"com.gba2apk.game.VramHblankProbe",p.toString(16)],"detached JVM "+off);
     }
-    console.log("APKC_GBA_VRAM_HBLANK_CPU_PHASE_OK 376 cases 14438400 exact pixels per runtime");
+    console.log("APKC_GBA_VRAM_HBLANK_CPU_PHASE_OK 504 cases 19353600 exact pixels per runtime");
 }finally{fs.rmSync(tmp,{recursive:true,force:true});}

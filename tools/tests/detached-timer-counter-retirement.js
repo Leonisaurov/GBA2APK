@@ -56,21 +56,22 @@ final class TimerCounterRetirement {
     public static void main(String[] a)throws Exception{
         if(!Program.NO_CARTRIDGE)throw new AssertionError("not detached");
         for(String s:Files.readAllLines(Paths.get(a[0]))){
-            int k=Integer.parseUnsignedInt(s,16),out=0x02000000,timer=0x04000100;
+            int k=Integer.parseUnsignedInt(s,16),out=a.length==4?Integer.decode(a[3]):0x02000000,timer=0x04000100;
             Game g=new Game(new byte[0]);
             g.R[15]=k&~1;g.CPSR=0xdf|((k&1)<<5);
             g.R[0]=out;g.R[1]=timer;g.R[3]=0x1234;
+            if(a.length==4)g.wh(0x04000204,Integer.decode(a[2]));
             g.wh(timer,0x4000);g.wh(timer+2,0x80);
             g.stepLogicFrame(400000);
             if(g.rh(out+6)!=0x1234)throw new AssertionError("incomplete "+s);
             System.out.printf("%d %d %d%n",g.rh(out),g.rh(out+2),g.rh(out+4));
-            if(a.length==2){
+            if(a.length>=2){
                 // The very same dynamic halfword instructions must still
                 // read real EWRAM when given a non-MMIO base.
                 Game h=new Game(new byte[0]);
                 h.R[15]=k&~1;h.CPSR=0xdf|((k&1)<<5);
-                h.R[0]=out;h.R[1]=out+0x100;h.R[3]=0x1234;
-                h.wh(out+0x100,0xabcd);
+                h.R[0]=out;h.R[1]=0x02000100;h.R[3]=0x1234;
+                h.wh(0x02000100,0xabcd);
                 h.stepLogicFrame(400000);
                 if(h.rh(out)!=0xabcd||h.rh(out+2)!=0xabcd||h.rh(out+4)!=0xabcd||h.rh(out+6)!=0x1234)
                     throw new AssertionError("wrong dynamic EWRAM read "+s);
@@ -79,6 +80,14 @@ final class TimerCounterRetirement {
     }
 }`);
     const stock=parse(run(oracle,[cart,vectors]));
+    const busMatrix=process.env.TIMER_COUNTER_BUS_MATRIX==="1"?[0,4,0x10].flatMap(wait=>
+        [0x02000000,0x03000000].map(dest=>{
+            const args=[String(wait),"0x"+dest.toString(16)];
+            const native=parse(run(oracle,[cart,vectors,...args]));
+            assert.equal(native.length,cases.length);
+            return {wait,dest,args,native};
+        })):[];
+
     assert.equal(stock.length,cases.length);
     cases.forEach((c,i)=>{
         assert(stock[i].every(n=>n>=0x4000&&n<0x4100),"stock sampled cold epoch "+c.key.toString(16)+" "+stock[i]);
@@ -87,6 +96,7 @@ final class TimerCounterRetirement {
     const builds=[["ordinary",[]],["cart-fetch",["--cart-fetch-timing"]],
         ["timer-mmio-boundaries",["--cart-fetch-timing","--irq-timer-mmio-boundaries"]],
         ["halfword-boundaries",["--cart-fetch-timing","--observe-halfword-boundaries"]]];
+    if(busMatrix.length)builds.splice(0,builds.length-1);
     for(let i=0;i<builds.length;i++){
         const gen=path.join(tmp,"gen"+i);
         run(process.execPath,["tools/recompiler.js",cart,"2048","--profile",profile,"--java-dir",gen,
@@ -119,7 +129,37 @@ final class TimerCounterRetirement {
             else assert(jd.every(d=>d>0),"split control or partial change must advance");
             console.log(JSON.stringify({build:builds[i][0],...c,stock:delta(stock[j]),java:jd}));
         }
-        if(builds[i][0]==="halfword-boundaries")assert.equal(flat,0,"new opt-in must preserve timer progress");
+        if(observed){
+            assert.equal(flat,0,"new opt-in must preserve timer progress");
+            const residual=new Set();
+            for(const {wait,dest,args,native} of busMatrix){
+                const jrows=parse(run(java,["-Xmx96m","-cp",classes,
+                    "com.gba2apk.game.TimerCounterRetirement",vectors,"ewram-control",...args]));
+                assert.equal(jrows.length,cases.length);
+                for(let j=0;j<cases.length;j++){
+                    const c=cases[j],nd=delta(native[j]),jd=delta(jrows[j]);
+                    const [load,store,scalar]=native[j].slice(3);
+                    assert(load>0&&store>0&&scalar>0&&nd.every(d=>d>0)&&jd.every(d=>d>0),"cold bus phase");
+                    // Independent unbuffered ROM0 cost model: each memory
+                    // access exchanges one sequential halfword fetch for a
+                    // non-sequential one; LDRH has IO+load cost, STRH pays RAM.
+                    const first=wait===4?4:5,next=wait===16?2:3;
+                    const nominal=(c.thumb?1:2)*next,gap=first-next,
+                        ramBeat=dest===0x02000000?3:1;
+                    assert.deepEqual([load,store,scalar],[nominal+gap+2,nominal+gap+ramBeat,nominal]);
+                    if(!c.split){
+                        const count=(c.work+2)*nominal+2*gap+2+ramBeat;
+                        assert.deepEqual(nd,[count,count],"stock merged read-to-read composition");
+                    }
+                    const mismatch=nd.map((d,i)=>d-jd[i]);
+                    if(!c.split)mismatch.forEach(d=>residual.add(d));
+                    console.log(JSON.stringify({build:"halfword-bus",wait,dest,...c,
+                        nativeInstructionCosts:{load,store,scalar},stock:nd,java:jd,mismatch}));
+                }
+            }
+            if(busMatrix.length)console.log("APKC_GBA_TIMER_COUNTER_BUS_DIAGNOSTIC "+(cases.length*busMatrix.length)+
+                " cases; merged residuals "+[...residual].sort((a,b)=>a-b).join(","));
+        }
         totalCollapsed+=flat;
         console.log(`APKC_GBA_TIMER_COUNTER_RETIREMENT_DIAGNOSTIC ${builds[i][0]} ${flat}/${cases.length/2} merged paths collapsed`);
     }
