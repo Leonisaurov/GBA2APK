@@ -189,6 +189,22 @@ function classify(rom,bank,details=false){
             (producer!==prev&&(at<p+2&&at+4>producer||target<p+2&&target+width>producer)))return null;
         return {value,target,thumb,producer};
     }
+    function thumbAdrWordTarget(p,rm,prev){
+        if(rm>=8||prev!==p-2||p-4<start||((start^bank.dest)&3)!==0||
+            origins.get(prev*2+1)?.size!==1||!origins.get(prev*2+1).has(p-4))return null;
+        const load=h(prev),rn=(load>>>3)&7,adr=h(p-4);
+        if((load&0xf807)!==(0x6800|rm)||rn===rm||
+            (adr&0xff00)!==(0xa000|(rn<<8)))return null;
+        // Thumb ADR establishes an aligned table base; the native LDR
+        // uses one specific word, whose contents remain live.
+        const base=(p&~3)+4*(adr&255),at=base+4*(load>>>6&31);
+        if(base<start||at+4>end||at<p+2&&at+4>p-4)return null;
+        const value=w(at),thumb=!!(value&1),width=thumb?2:4,
+            address=(value&~1)>>>0,target=start+address-bank.dest;
+        if((address&(width-1))||target<start||target+width>end||
+            target<at+4&&target+width>at||target<p+2&&target+width>p-4)return null;
+        return {value,target,thumb,at,producer:p-4};
+    }
     function thumbPicLiteralTarget(p,rm,prev){
         if(rm>=8||prev!==p-2||p-4<start||((start^bank.dest)&3)!==0||
             h(prev)!==(0x4478|rm)||(h(p-4)&0xff00)!==(0x4800|(rm<<8))||
@@ -412,7 +428,8 @@ function classify(rom,bank,details=false){
                 edge(p+4+2*signed(instr&255,8),true);
             }else if((instr&0xff87)===0x4700){
                 const rm=(instr>>>3)&15,pic=thumbPicLiteralTarget(p,rm,prev),
-                    localLiteral=pic||thumbLiteralTarget(p,rm,prev),highAdr=thumbAdrTarget(p,rm,prev);
+                    table=thumbAdrWordTarget(p,rm,prev),localLiteral=table||pic||thumbLiteralTarget(p,rm,prev),
+                    highAdr=thumbAdrTarget(p,rm,prev);
                 if(rm===15){
                     edge((p+4)&~3,false);stateChanges.add(bank.dest+p-start);
                 }else if(rm<13&&prev===p-2&&h(prev)===(0x4678|(rm&7)|((rm&8)<<4))){
@@ -452,6 +469,7 @@ function classify(rom,bank,details=false){
                     // keep the guest load and guard the live BX register.
                     if(localLiteral.producer!==prev)links.set(prev*2+1,localLiteral.producer);
                     if(pic)displacements.add(pic.at-start);
+                    if(table)pool(table.at);
                     links.set(key,prev);
                     if(localLiteral.external)externalTargets.add(localLiteral.value);
                     else edge(localLiteral.target,localLiteral.thumb);

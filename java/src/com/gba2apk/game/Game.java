@@ -2451,6 +2451,10 @@ public final class Game {
             // including in a state saved by the old permissive writer.
             if(before==0||(val&0x80)==0)put16(io,0x80,0);
             if((val&0x80)==0){
+                // Every disabled master write clears the PSG/PCM gains.
+                // Direct Sound routing, clocks and queued samples survive;
+                // later SOUNDCNT_H writes may still change gains while off.
+                io[0x82]=0;
                 Arrays.fill(squareOn,false);Arrays.fill(squareLength,0);Arrays.fill(squareVolume,0);
                 Arrays.fill(squareEnvelope,0);Arrays.fill(squareTicks,0);Arrays.fill(squarePhase,0);
                 sweepShadow=sweepTimer=0;sweepEnabled=sweepDecreased=false;

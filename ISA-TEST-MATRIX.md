@@ -69,3 +69,15 @@ tools/tests/check-detached-stock-mgba-smoke.sh /ruta/mgba /ruta/build-mgba
 La prueba fija la revisión del árbol local de mGBA y genera sus propias
 entradas. No descarga juegos ni sustituye la matriz ISA. El directorio
 de compilación debe corresponder a ese mismo árbol.
+
+### Matriz ampliada con mGBA de referencia
+
+`bash tools/tests/check-detached-stock-mgba-smoke.sh --extended FUENTES BUILD_ESTATICO LIBRETRO_SO`
+añade saltos ARM/Thumb desde RAM, sprites afines de tamaño doble y recorte,
+pendientes BG2 con signo, serie sin cable, registros PSG sin uso y la prueba
+optativa de tiempos de byte en WRAM. El archivo libretro es una biblioteca
+ejecutable: utiliza solo una compilación de confianza de la misma revisión.
+
+La matriz se ejecuta en orden, genera cartuchos propios y elimina los
+artefactos de trabajo al terminar. Compara Java sin ROM con mGBA; no certifica
+Android, compatibilidad con juegos comerciales ni precisión de cada ciclo.
