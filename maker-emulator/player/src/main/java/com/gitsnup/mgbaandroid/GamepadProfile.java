@@ -30,12 +30,20 @@ final class GamepadProfile {
         if(travel<=flat)return 0;
         return (float)Math.min(1,travel/span);
     }
+    static boolean directionalRangeUsable(float min,float max,float flat) {
+        if(!Float.isFinite(min)||!Float.isFinite(max)||!Float.isFinite(flat)||flat<0||min>=max)return false;
+        double center=axisCenter(min,max);
+        return Math.max(max-center,center-min)>flat;
+    }
+    private static float axisCenter(float min,float max){
+        return min<0&&max>0?0:(float)(((double)min+max)*.5);
+    }
     static float axis(float v,float min,float max,float flat) {
         if(!Float.isFinite(v)||!Float.isFinite(min)||!Float.isFinite(max)||
            !Float.isFinite(flat)||min>=max||flat<0)return 0;
         // Signed axes use the reported zero. Zero is not a neutral
         // position when it is an endpoint of a raw directional range.
-        float center=min<0&&max>0?0:(float)(((double)min+max)*.5);
+        float center=axisCenter(min,max);
         float delta=v-center;
         if(!Float.isFinite(delta)||Math.abs(delta)<=flat)return 0;
         float span=delta>0?max-center:center-min;

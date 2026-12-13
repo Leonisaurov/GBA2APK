@@ -93,13 +93,15 @@ cp "$work/transfer1.gba" "$work/late1.gba"
 cp "$work/transfer0.gba" "$work/host-first0.gba"
 cp "$work/transfer1.gba" "$work/host-first1.gba"
 cp "$work/transfer1.gba" "$work/menu1.gba"
+cp "$work/menu0.gba" "$work/classic0.gba"
+cp "$work/menu1.gba" "$work/classic1.gba"
 "${JAVA:-java}" -m jdk.compiler/com.sun.tools.javac.Main -source 8 -target 8 -cp "$work/fixed" -d "$work/reconnect" \
-    "$src"/DirectLan{Tls,Wire,Channel}.java DirectLinkTlsReconnectProbe.java
+    "$src"/DirectLan{Tls,Wire,Channel}.java "$src"/Classic{TlsStream,AsyncChannel}.java DirectLinkTlsReconnectProbe.java
 "${KEYTOOL:-keytool}" -genkeypair -keyalg RSA -keysize 2048 -alias test -dname CN=EphemeralMakerTlsReconnect \
     -validity 1 -storetype PKCS12 -keystore "$work/key.p12" -storepass lab-only-password >/dev/null 2>&1
 timeout 20 "${JAVA:-java}" -ea -cp "$work/fixed:$work/reconnect" com.gitsnup.mgbaandroid.DirectLinkTlsReconnectProbe \
     "$work/link.so" "$work/key.p12" "$work/idle0.gba" "$work/idle1.gba" "$work/transfer0.gba" "$work/transfer1.gba" "$work/late0.gba" "$work/late1.gba" \
-    "$work/host-first0.gba" "$work/host-first1.gba" "$work/menu0.gba" "$work/menu1.gba"
+    "$work/host-first0.gba" "$work/host-first1.gba" "$work/menu0.gba" "$work/menu1.gba" "$work/classic0.gba" "$work/classic1.gba"
 if [[ -n ${BASELINE_OWNER:-} ]]; then
     mkdir "$work/old-source"
     cp -- "$BASELINE_OWNER" "$work/old-source/DirectLinkOwner.java"

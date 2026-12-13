@@ -3,9 +3,12 @@ package com.gitsnup.mgbaandroid;
 import java.io.InputStream;
 import java.lang.reflect.Field;
 import java.net.InetAddress;
+import java.net.ServerSocket;
+import java.net.Socket;
 import java.nio.file.Files;
 import java.nio.file.Paths;
 import java.security.KeyStore;
+import java.security.SecureRandom;
 import java.security.cert.X509Certificate;
 import java.util.concurrent.BlockingQueue;
 import java.util.concurrent.ExecutorService;
@@ -14,6 +17,9 @@ import java.util.concurrent.Future;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicInteger;
 import javax.net.ssl.KeyManagerFactory;
+import javax.net.ssl.SSLContext;
+import javax.net.ssl.SSLEngine;
+import javax.net.ssl.TrustManagerFactory;
 import static com.gitsnup.mgbaandroid.DirectLinkHostTest.*;
 
 /** Rejoin the exact native cores over a fresh authenticated wire after peer FIN. */
@@ -366,6 +372,95 @@ public final class DirectLinkTlsReconnectProbe {
             }
         }
     }
+    /** Product Classic stream/adapter over a desktop byte carrier, not Android Bluetooth. */
+    private static ClassicAsyncChannel[] classicPair(KeyManagerFactory keys,X509Certificate cert,
+                                                       ExecutorService workers,AtomicInteger approvals)throws Exception{
+        SSLContext hostContext=SSLContext.getInstance("TLS"),guestContext=SSLContext.getInstance("TLS");
+        hostContext.init(keys.getKeyManagers(),null,null);
+        KeyStore trust=KeyStore.getInstance(KeyStore.getDefaultType());trust.load(null,null);
+        trust.setCertificateEntry("exact test peer",cert);
+        TrustManagerFactory trusts=TrustManagerFactory.getInstance(TrustManagerFactory.getDefaultAlgorithm());
+        trusts.init(trust);guestContext.init(null,trusts.getTrustManagers(),null);
+        byte[] token=new byte[24];new SecureRandom().nextBytes(token);
+        InetAddress loop=InetAddress.getByAddress(new byte[]{127,0,0,1});
+        try(ServerSocket listener=new ServerSocket(0,1,loop)){
+            Socket guest=new Socket(loop,listener.getLocalPort()),host=null;
+            Future<ClassicAsyncChannel> admitted=null;
+            boolean handedOff=false;
+            try{
+                host=listener.accept();
+                host.setSoTimeout(3000);guest.setSoTimeout(3000);
+                final Socket hostSocket=host;
+                admitted=workers.submit(()->{
+                    SSLEngine engine=hostContext.createSSLEngine();engine.setUseClientMode(false);
+                    ClassicTlsStream stream=new ClassicTlsStream(engine,hostSocket.getInputStream(),hostSocket.getOutputStream(),hostSocket);
+                    stream.handshake();stream.host(token,()->{approvals.incrementAndGet();return true;});
+                    hostSocket.setSoTimeout(0);
+                    return new ClassicAsyncChannel(stream);
+                });
+                SSLEngine engine=guestContext.createSSLEngine();engine.setUseClientMode(true);
+                ClassicTlsStream stream=new ClassicTlsStream(engine,guest.getInputStream(),guest.getOutputStream(),guest);
+                stream.handshake();stream.guest(token);
+                guest.setSoTimeout(0);
+                ClassicAsyncChannel hostWire=admitted.get(5,TimeUnit.SECONDS),guestWire=new ClassicAsyncChannel(stream);
+                handedOff=true;
+                return new ClassicAsyncChannel[]{hostWire,guestWire};
+            }finally{
+                java.util.Arrays.fill(token,(byte)0);
+                if(!handedOff){
+                    if(admitted!=null)admitted.cancel(true);
+                    try{guest.close();}finally{if(host!=null)host.close();}
+                }
+            }
+        }
+    }
+    private static void voluntaryLanToClassic(KeyManagerFactory keys,X509Certificate cert,
+                                               ExecutorService workers,AtomicInteger approvals,
+                                               String left,String right)throws Exception{
+        int before=approvals.get();
+        long[] cores={open(left),open(right)};
+        DirectLinkOwner[] owners={new DirectLinkOwner(),new DirectLinkOwner()};
+        int[][] pixels={new int[LEN],new int[LEN]};
+        try{
+            check(cores[0]!=0&&cores[1]!=0,"open transport-switch fixtures");
+            int[] solo={frameSolo(cores[0],0,pixels[0]),frameSolo(cores[1],0,pixels[1])};
+            DirectLanWire[] old=pair(keys,cert,workers,approvals);
+            try(DirectLanWire oldHost=old[0];DirectLanWire oldGuest=old[1]){
+                start(owners,cores,old);
+                readyFrames(owners,cores,pixels,solo);
+                expectActualTransfer(owners,cores,pixels,0x1357);
+                for(int side=0;side<2;side++){
+                    owners[side].stopByUser();
+                    check(owners[side].status().startsWith("Saliste de Link")&&stateSave(cores[side])==0,
+                            "voluntary Wi-Fi stop must restore native local save access");
+                }
+                // Reenter the authored cable menu as a solo player. The new
+                // local clock has a distinct outbound word and no old host IRQ.
+                for(int i=0;i<3;i++)check(frameSolo(cores[0],2,pixels[0])>=0,"leave the menu in solo");
+                check((read(cores[0],SIOCNT,2)&0x3000)==0&&(read(cores[0],IF,2)&IRQ)==0,
+                        "clear the old clock before switching transport");
+                solo[0]=frameSolo(cores[0],0,pixels[0]);solo[1]=frameSolo(cores[1],0,pixels[1]);
+                ClassicAsyncChannel[] next=classicPair(keys,cert,workers,approvals);
+                try(AutoCloseable classicHost=next[0]::close;AutoCloseable classicGuest=next[1]::close){
+                    for(int side=0;side<2;side++)
+                        check(owners[side].start(cores[side],side,next[side])&&stateSave(cores[side])==5,
+                                "fresh Classic stream claims the same native core independently");
+                    oldHost.close();oldGuest.close();
+                    readyFrames(owners,cores,pixels,solo);
+                    expectActualTransfer(owners,cores,pixels,0x1358);
+                    check(approvals.get()==before+2&&!next[0].isClosed()&&!next[1].isClosed(),
+                            "Classic exchange needs its own consent and is independent of retired Wi-Fi");
+                    owners[0].stopByUser();owners[1].stopByUser();
+                }
+            }
+            check(stateSave(cores[0])==0&&stateSave(cores[1])==0,"local saves return after voluntary Classic unlink");
+            System.out.println("PASS real TLS+JNI voluntary Wi-Fi to Classic adapter switch: independent approvals, exact native words, saves restored");
+        }finally{
+            for(int side=0;side<2;side++){
+                owners[side].stop();if(cores[side]!=0)close(cores[side]);
+            }
+        }
+    }
     public static void main(String[] args)throws Exception{
         System.load(args[0]);
         KeyStore store=KeyStore.getInstance("PKCS12");
@@ -416,6 +511,7 @@ public final class DirectLinkTlsReconnectProbe {
             interruptedTransferThenFreshClock(keys,cert,workers,approvals,args[6],args[7],true);
             hostCommitsBeforeGuest(keys,cert,workers,approvals,args[8],args[9]);
             voluntaryMenuReentry(keys,cert,workers,approvals,args[10],args[11]);
+            voluntaryLanToClassic(keys,cert,workers,approvals,args[12],args[13]);
         }finally{
             for(int side=0;side<2;side++){
                 owners[side].stop();if(cores[side]!=0)close(cores[side]);

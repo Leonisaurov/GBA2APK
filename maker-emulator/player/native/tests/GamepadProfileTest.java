@@ -49,6 +49,7 @@ public final class GamepadProfileTest {
         input.touch(0,0);
         expect(input.frame()==0);
         triggerCapabilities();
+        directionalCapabilities();
         System.out.println("PASS "+checks+" gamepad checks");
     }
     private static void triggerCapabilities(){
@@ -63,5 +64,23 @@ public final class GamepadProfileTest {
         expect(GamepadProfile.preferTriggerRange(null,null,valid)==null);
         expect(GamepadProfile.trigger(1,0,1,1)==0);
         expect(GamepadProfile.trigger(1,-1,1,.2f)==1);
+    }
+    private static void directionalCapabilities(){
+        expect(!GamepadProfile.directionalRangeUsable(1,1,0));
+        expect(!GamepadProfile.directionalRangeUsable(-1,1,1));
+        expect(!GamepadProfile.directionalRangeUsable(0,255,130));
+        expect(!GamepadProfile.directionalRangeUsable(Float.NEGATIVE_INFINITY,1,0));
+        expect(!GamepadProfile.directionalRangeUsable(0,1,-1));
+        expect(GamepadProfile.directionalRangeUsable(-2,1,1.2f)); // only negative side travels past flat
+        expect(GamepadProfile.directionalRangeUsable(0,255,5));
+        InputState input=new InputState();
+        input.motionBatch(7,1,i->100,(sample,channel)->1,1,L,R);
+        expect(input.frame()==RIGHT);
+        boolean available=GamepadProfile.directionalRangeUsable(0,255,130);
+        input.motionBatch(7,1,i->101,(sample,channel)->channel==0?
+            GamepadProfile.axis(128,0,255,130):-1,(available?1:0)|2,L,R);
+        expect(input.held()==(RIGHT|UP)&&input.frame()==(RIGHT|UP));
+        input.motionBatch(7,1,i->102,(sample,channel)->0,1,L,R);
+        expect(input.frame()==UP);
     }
 }

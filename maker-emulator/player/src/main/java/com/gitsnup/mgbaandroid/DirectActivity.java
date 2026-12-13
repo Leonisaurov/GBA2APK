@@ -531,7 +531,12 @@ public final class DirectActivity extends Activity implements InputManager.Input
                     :GamepadBindings.triggerRange(d,e.getSource(),i==4);
             }
             int channels=0;
-            for(int i=0;i<ranges.length;i++)if(ranges[i]!=null)channels|=1<<i;
+            for(int i=0;i<ranges.length;i++){
+                InputDevice.MotionRange range=ranges[i];
+                // An unusable directional range is absent, not a centered stick/hat.
+                if(range!=null&&(i>=4||GamepadProfile.directionalRangeUsable(
+                    range.getMin(),range.getMax(),range.getFlat())))channels|=1<<i;
+            }
             int leftTarget=gamepad==null?L:gamepad.mapped(d,KeyEvent.KEYCODE_BUTTON_L2,L);
             int rightTarget=gamepad==null?R:gamepad.mapped(d,KeyEvent.KEYCODE_BUTTON_R2,R);
             int history=e.getHistorySize();
