@@ -1739,11 +1739,12 @@ public final class Game {
                 int overlay=transientCartByte(a);
                 if(overlay!=NO_CART_OVERLAY)return overlay;
                 off=a&0x1ffffff;
-                // No ROM was mapped there even in a cartridge-backed run.
-                // Keep the established unmapped-bus value; an address inside
-                // the original image still requires a typed conversion.
+                // A missing ordinary Game Pak halfword exposes the low
+                // 16 bits of its word address. Byte lanes compose the wider
+                // reads without restoring any ROM bytes. Mapped data still
+                // needs its own typed authority; EEPROM halfword reads stay separate.
                 if(Program.NO_CARTRIDGE){
-                    if(off>=Program.ROM_LENGTH)return 0;
+                    if(off>=Program.ROM_LENGTH)return (a>>>1>>>((a&1)*8))&255;
                     int textByte=Program.stringResourceByte(0x08000000+off);
                     if(textByte>=0)return textByte;
                     unsupported("lectura de cartucho no traducida: 0x"+Integer.toHexString(a));

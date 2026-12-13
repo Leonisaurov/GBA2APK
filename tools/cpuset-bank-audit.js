@@ -205,6 +205,25 @@ function classify(rom,bank,details=false){
             target<at+4&&target+width>at||target<p+2&&target+width>p-4)return null;
         return {value,target,thumb,at,producer:p-4};
     }
+    function thumbAdrIndexTarget(p,rm,prev){
+        if(rm>=8||prev!==p-2||p-6<start||((start^bank.dest)&3)!==0||
+            origins.get(prev*2+1)?.size!==1||!origins.get(prev*2+1).has(p-4)||
+            origins.get((p-4)*2+1)?.size!==1||!origins.get((p-4)*2+1).has(p-6))return null;
+        const load=h(prev),rn=(load>>>3)&7,ri=(load>>>6)&7;
+        if((load&0xfe07)!==(0x5800|rm)||rn===rm||ri===rm||rn===ri)return null;
+        const adrAt=(h(p-6)&0xff00)===(0xa000|(rn<<8))?p-6:p-4,
+            indexAt=adrAt===p-6?p-4:p-6,adr=h(adrAt),index=h(indexAt);
+        if((adr&0xff00)!==(0xa000|(rn<<8))||(index&0xff00)!==(0x2000|(ri<<8)))return null;
+        // ADR and MOVS prove that the native register-index LDR reads a
+        // particular owned aligned table word. Both definitions stay live.
+        const base=((adrAt+4)&~3)+4*(adr&255),at=base+(index&255);
+        if(base<start||at+4>end||(at&3)||at<p+2&&at+4>p-6)return null;
+        const value=w(at),thumb=!!(value&1),width=thumb?2:4,
+            address=(value&~1)>>>0,target=start+address-bank.dest;
+        if((address&(width-1))||target<start||target+width>end||
+            target<at+4&&target+width>at||target<p+2&&target+width>p-6)return null;
+        return {value,target,thumb,at,producer:p-6};
+    }
     function thumbPicLiteralTarget(p,rm,prev){
         if(rm>=8||prev!==p-2||p-4<start||((start^bank.dest)&3)!==0||
             h(prev)!==(0x4478|rm)||(h(p-4)&0xff00)!==(0x4800|(rm<<8))||
@@ -431,7 +450,8 @@ function classify(rom,bank,details=false){
                 edge(p+4+2*signed(instr&255,8),true);
             }else if((instr&0xff87)===0x4700){
                 const rm=(instr>>>3)&15,pic=thumbPicLiteralTarget(p,rm,prev),
-                    table=thumbAdrWordTarget(p,rm,prev),localLiteral=table||pic||thumbLiteralTarget(p,rm,prev),
+                    table=thumbAdrIndexTarget(p,rm,prev)||thumbAdrWordTarget(p,rm,prev),
+                    localLiteral=table||pic||thumbLiteralTarget(p,rm,prev),
                     highAdr=thumbAdrTarget(p,rm,prev);
                 if(rm===15){
                     edge((p+4)&~3,false);stateChanges.add(bank.dest+p-start);
@@ -470,7 +490,7 @@ function classify(rom,bank,details=false){
                 }else if(localLiteral){
                     // A variable RAM literal is not a runtime guarantee:
                     // keep the guest load and guard the live BX register.
-                    if(localLiteral.producer!==prev)links.set(prev*2+1,localLiteral.producer);
+                    for(let node=localLiteral.producer+2;node<=prev;node+=2)links.set(node*2+1,node-2);
                     if(pic)displacements.add(pic.at-start);
                     if(table)pool(table.at);
                     links.set(key,prev);

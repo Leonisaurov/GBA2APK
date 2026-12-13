@@ -7,7 +7,7 @@ const root=path.resolve(__dirname,"../.."),tmp=fs.mkdtempSync(path.join(os.tmpdi
     oracle=process.argv[2]&&path.resolve(process.argv[2]),java=process.env.JAVA_HOME?
         path.join(process.env.JAVA_HOME,"bin/java"):"java";
 if(!oracle||process.argv.length!==3)throw new Error("usage: node detached-vram-hblank-cpu-phase.js oracle");
-const run=(bin,args)=>execFileSync(bin,args,{cwd:root,timeout:80000,encoding:"utf8",maxBuffer:8*1024*1024}).trim();
+const run=(bin,args)=>execFileSync(bin,args,{cwd:root,timeout:80000,encoding:"utf8",maxBuffer:16*1024*1024}).trim();
 const src=d=>fs.readdirSync(d).filter(n=>n.endsWith(".java")).map(n=>path.join(d,n));
 const probe=`
 package com.gba2apk.game;
@@ -23,9 +23,12 @@ public final class VramHblankProbe {
             int kind=Integer.parseInt(a[3]),old=Integer.parseInt(a[4]),next=Integer.parseInt(a[5]);
             int depth=kind&1,cat=kind>>>1,width=depth==1?8:4;
             int addr=cat==0?VRAM+width:cat==1?VRAM+0x4146:VRAM+0x10400+width;
+            if(cat>=3)addr=VRAM+(depth==1?0xa000:0)+(cat==4?24:48);
+            final int storeAddress=addr;
             Game g=new Game(new byte[0]);
             if(g.rom.length!=0)throw new AssertionError("cartridge payload");
-            g.wh(IO,cat==2?0x1060:0x100);g.wh(IO+8,0x0800|(depth<<7));g.wh(0x05000000,0x6208);
+            g.wh(IO,cat>=3?(0x400|cat|(depth<<4)):cat==2?0x1060:0x100);
+            g.wh(IO+0x20,0x100);g.wh(IO+0x26,0);g.wh(IO+8,0x0800|(depth<<7));g.wh(0x05000000,0x6208);
             g.wh(0x05000002,0x2010);g.wh(0x05000004,0x4108);
             g.wh(0x05000202,0x2010);g.wh(0x05000204,0x4108);
             for(int i=0;i<width*4;i++){
@@ -35,7 +38,12 @@ public final class VramHblankProbe {
             }
             for(int i=0;i<128;i++)g.wh(0x07000000+i*8,0x0200);
             g.wh(0x07000000,40|(depth<<13));g.wh(0x07000002,88);g.wh(0x07000004,32);
-            g.wh(addr,old);
+            if(cat>=3){
+                int page=depth==1?0xa000:0;
+                for(int off=0;off<(cat==3?480:cat==4?240:320);off+=2)
+                    g.wh(VRAM+page+off,cat==4?0x0101:0x2010);
+            }
+            g.wh(storeAddress,old);
             g.stepFrame(20000);
             final boolean[] written={false};
             g.blockObserver=key->{
@@ -43,7 +51,7 @@ public final class VramHblankProbe {
                 written[0]=true;
                 int saved=g.R[15],state=g.CPSR,site=p+8*thumb;
                 g.CPSR=0xa00000df|(thumb==1?32:0);g.R[15]=site;
-                g.R[0]=addr;g.R[1]=next;
+                g.R[0]=storeAddress;g.R[1]=next;
                 if(Program.run(g,site|thumb)<=0)throw new AssertionError("missing emitted store");
                 g.R[15]=saved;g.CPSR=state;
             };
@@ -73,6 +81,21 @@ function fixtures(){
             const changed=cat===1?y>=40&&y<48&&x>=24&&x<32:
                 y%8===1&&x%8<affected;
             pixels+=rgb(updated&&changed?0x4108:0x2010);
+        }
+        expected.push(pixels);
+    }
+    // All screen rows sample bitmap row 0 (PD=0). Thus a changed pixel can
+    // affect past rows if the deferred renderer does not retain VRAM versions.
+    for(let thumb=0;thumb<2;thumb++)for(const mode of [3,4,5])
+    for(let page=0;page<(mode===3?1:2);page++)
+    for(const forward of [false,true])for(const cut of [7,79,151]){
+        const old=mode===4?0x0101:0x2010,next=mode===4?0x0202:0x4108;
+        rows.push([thumb,1,cut,mode*2+page,forward?old:next,forward?next:old].join(" "));
+        let pixels="";
+        for(let y=0;y<160;y++)for(let x=0;x<240;x++){
+            const updated=(y>cut)===forward;
+            const changed=x===24||(mode===4&&x===25);
+            pixels+=rgb(mode===5&&x>=160?0x6208:updated&&changed?0x4108:0x2010);
         }
         expected.push(pixels);
     }
@@ -115,5 +138,5 @@ try{
             "-d",classes,...src(gen),...src(path.join(root,"java/src/com/gba2apk/game")),file]);
         check(run(java,["-Xmx96m","-cp",classes,"com.gba2apk.game.VramHblankProbe",p.toString(16),matrix]),rows,expected,"detached JVM "+off);
     }
-    console.log("APKC_GBA_VRAM_HBLANK_CPU_PHASE_OK 144 cases 5529600 exact pixels per runtime");
+    console.log("APKC_GBA_VRAM_HBLANK_CPU_PHASE_OK 264 cases 10137600 exact pixels per runtime");
 }finally{fs.rmSync(tmp,{recursive:true,force:true});}
