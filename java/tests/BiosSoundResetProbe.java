@@ -59,6 +59,9 @@ public final class BiosSoundResetProbe {
             int[] waveBefore=new int[16];
             for(int i=0;i<16;i++)waveBefore[i]=g.rb(IO+0x90+i);
             wh(g,0x128,0x4020);
+            // Disconnected normal serial asserts the input status bit.
+            int serialBefore=g.ldrh(IO+0x128);
+            need(serialBefore==0x4024,"valid disconnected serial sentinel",mask);
             g.wh(0x02001000,0xbeef);
             g.ww(IO+0xb0,0x02000100);g.ww(IO+0xb4,0x02000200);
             wh(g,0xb8,1);wh(g,0xba,0x9000);
@@ -68,7 +71,7 @@ public final class BiosSoundResetProbe {
             for(int i=0;i<PSG.length;i++)need(raw(g,PSG[i])==(bit6?PSG[i]==0x88?0x200:0:original[i]),
                 "sound control "+Integer.toHexString(PSG[i]),mask);
             need(g.ldrh(IO)==0x80,"forced blank",mask);
-            need(g.ldrh(IO+0x128)==0x4020,"serial independent",mask);
+            need(g.ldrh(IO+0x128)==serialBefore,"serial independent",mask);
             need(g.ldrh(0x02001000)==((mask&1)!=0?0:0xbeef),"RAM independently selected",mask);
             need(g.ldrh(IO+0x102)==(general?0:0x80),"timer control independent",mask);
             need(raw(g,0xba)==(general?0:0x9000),"DMA control independent",mask);
