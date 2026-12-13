@@ -45,10 +45,55 @@ final class NativeCoopChatProbe {
         check(!DirectCoopNative.ackText(c,EPOCH,TICKET),"cannot acknowledge "+why);
         check(getWord(c,232)==0&&getWord(c,236)==0,"no acknowledgment write "+why);
     }
+    private static void releaseBeforeGuestPulse(byte[] proof) {
+        for(boolean chat:new boolean[]{false,true})for(int observed=0;observed<2;observed++){
+            long c=create();
+            try{
+                header(c,chat);
+                set(c,248,17,2);lane(c,250,1); // Historical reply, not authority.
+                check(arm(c,chat,proof),"arm before any owner writes");
+                if(observed!=0)DirectCoopNative.menuPoll(c);
+                DirectCoopNative.disarm(c,true);
+                check(arm(c,chat,proof),"explicit clean stop permanently retired the untouched native core");
+                check((getWord(c,248)&0xffffff)==0x010011&&getWord(c,0)==0
+                        &&getWord(c,105)==0,"the fresh session retains only the unchanged guest reply");
+                DirectCoopNative.menuPoll(c);
+                check(DirectCoopNative.nextTicket(c)==0,"restart still needs a second heartbeat");
+                word(c,32,2); DirectCoopNative.menuPoll(c);
+                check(DirectCoopNative.nextTicket(c)==18,"restart cannot reuse the historical ticket");
+            }finally{close(c);}
+        }
+        for(int dirty:new int[]{0,36,105,232}) {
+            long c=create();
+            try{
+                header(c,true);
+                check(arm(c,true,proof),"arm before dirty control");
+                lane(c,dirty,1);
+                DirectCoopNative.disarm(c,true);
+                check((getWord(c,dirty)&255)==1,"uncertain stop cannot clear dirty memory");
+                lane(c,dirty,0);
+                check(!arm(c,true,proof),"dirty stop must remain retired after memory looks clean");
+            }finally{close(c);}
+        }
+        long c=create();
+        try{
+            header(c,true);
+            check(arm(c,true,proof),"arm before fail-closed control");
+            DirectCoopNative.disarm(c,false);
+            check(!arm(c,true,proof),"non-explicit release stays fail-closed");
+        }finally{close(c);}
+        System.out.println("PASS native fresh reconnect after explicit clean early release, no guest writes");
+    }
+
+    private static boolean arm(long c,boolean chat,byte[] proof){
+        return chat?DirectCoopNative.armChat(c,proof,SIZE):DirectCoopNative.arm(c,proof,SIZE);
+    }
+
     public static void main(String[] args)throws Exception {
         System.load(args[0]);
         check(DirectCoopNative.built(),"expected JNI bridge");
         byte[] proof=MessageDigest.getInstance("SHA-256").digest(new byte[SIZE]);
+        releaseBeforeGuestPulse(proof);
         long old=create(), c=create();
         check(old!=0&&c!=0,"fixture allocation");
         try{

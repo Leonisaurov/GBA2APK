@@ -273,11 +273,29 @@ JNIEXPORT jboolean JNICALL COOP(publish)(JNIEnv *e,jclass cls,jlong ptr,jlong ep
     d->coop_write_heartbeat=d->coop_heartbeat;
     return JNI_TRUE;
 }
+/* Release owner bookkeeping without changing guest RAM. Keep monotonically
+ * allocated tickets and the guest's historical reply across a new connection. */
+static void coop_release(struct Direct *d) {
+    d->coop_granted=false;
+    d->coop_rom=NULL;d->coop_mailbox=NULL;
+    d->coop_epoch=d->coop_heartbeat=d->coop_ready=d->coop_commit=d->coop_magic=0;
+    d->coop_write_heartbeat=d->coop_menu_written=0;
+}
 JNIEXPORT void JNICALL COOP(disarm)(JNIEnv *e,jclass cls,jlong ptr,jboolean clear){
     (void)e;(void)cls;
     struct Direct *d=(struct Direct*)(uintptr_t)ptr;
     uint8_t *p=coop_area(d);
     if(!p)return;
+    if(clear&&!d->coop_granted&&!d->coop_commit&&!d->coop_menu_written&&!d->coop_write_heartbeat
+        &&coop_clean(p)&&!coop_u32(p+105)&&!coop_u32(p+108)
+        &&coop_u32(p+32)>0&&coop_u32(p+32)>=d->coop_heartbeat
+        &&!coop_u32(p+36)&&!coop_u32(p+48)&&(coop_u16(p+46)&9)==1
+        &&(d->coop_magic!=COOP_CHAT_MAGIC||(!coop_u32(p+232)&&!coop_u32(p+236)))){
+        // A clean explicit cancellation immediately after arm needs no
+        // guest writes, even without two observed heartbeats.
+        coop_release(d);
+        return;
+    }
     if(clear&&coop_fresh(d,p,d->coop_write_heartbeat)
         &&(!d->coop_commit||coop_u32(p+36)==d->coop_epoch)){
         if(d->coop_commit)memset(p,0,32);
@@ -287,10 +305,7 @@ JNIEXPORT void JNICALL COOP(disarm)(JNIEnv *e,jclass cls,jlong ptr,jboolean clea
         /* Healthy owner release may re-arm after the guest observes cleanup.
          * Preserve +248..250 exactly; new owner must skip the old reply ticket.
          * No pointer or capability from the previous TLS connection survives. */
-        d->coop_granted=false;
-        d->coop_rom=NULL;d->coop_mailbox=NULL;
-        d->coop_epoch=d->coop_heartbeat=d->coop_ready=d->coop_commit=d->coop_magic=0;
-        d->coop_write_heartbeat=d->coop_menu_written=0;
+        coop_release(d);
         return;
     }
     d->coop_retired=true;
