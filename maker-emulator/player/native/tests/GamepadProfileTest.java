@@ -48,6 +48,20 @@ public final class GamepadProfileTest {
         input.key(2,100,0);
         input.touch(0,0);
         expect(input.frame()==0);
+        triggerCapabilities();
         System.out.println("PASS "+checks+" gamepad checks");
+    }
+    private static void triggerCapabilities(){
+        float[] usable={0,255,3},alias={-1,1,.2f};
+        java.util.function.Predicate<float[]> valid=a->GamepadProfile.triggerRangeUsable(a[0],a[1],a[2]);
+        expect(GamepadProfile.preferTriggerRange(usable,alias,valid)==usable);
+        expect(GamepadProfile.preferTriggerRange(null,alias,valid)==alias);
+        for(float[] impossible:new float[][]{{0,0,0},{0,1,1},{0,1,-1},{Float.NaN,1,0},{0,Float.POSITIVE_INFINITY,0}}){
+            expect(GamepadProfile.preferTriggerRange(impossible,alias,valid)==alias);
+            expect(GamepadProfile.preferTriggerRange(impossible,impossible,valid)==null);
+        }
+        expect(GamepadProfile.preferTriggerRange(null,null,valid)==null);
+        expect(GamepadProfile.trigger(1,0,1,1)==0);
+        expect(GamepadProfile.trigger(1,-1,1,.2f)==1);
     }
 }

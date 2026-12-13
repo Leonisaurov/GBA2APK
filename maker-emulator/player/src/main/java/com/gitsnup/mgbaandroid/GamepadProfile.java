@@ -15,12 +15,19 @@ final class GamepadProfile {
         for(int bit:TARGETS)if(stored==bit)return bit;
         return fallback;
     }
+    static boolean triggerRangeUsable(float min,float max,float flat) {
+        return Float.isFinite(min)&&Float.isFinite(max)&&Float.isFinite(flat)
+            &&flat>=0&&(double)max-min>flat;
+    }
+    static <T> T preferTriggerRange(T primary,T alias,java.util.function.Predicate<T> usable){
+        if(primary!=null&&usable.test(primary))return primary;
+        return alias!=null&&usable.test(alias)?alias:null;
+    }
     /** Android shoulder axes are released at their reported minimum. */
     static float trigger(float v,float min,float max,float flat) {
-        if(!Float.isFinite(v)||!Float.isFinite(min)||!Float.isFinite(max)
-           ||!Float.isFinite(flat)||flat<0||min>=max)return 0;
+        if(!Float.isFinite(v)||!triggerRangeUsable(min,max,flat))return 0;
         double travel=(double)v-min,span=(double)max-min;
-        if(travel<=flat||span<=flat)return 0;
+        if(travel<=flat)return 0;
         return (float)Math.min(1,travel/span);
     }
     static float axis(float v,float min,float max,float flat) {

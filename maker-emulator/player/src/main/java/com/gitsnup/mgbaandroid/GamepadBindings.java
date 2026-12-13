@@ -163,15 +163,16 @@ final class GamepadBindings {
     static InputDevice.MotionRange triggerRange(InputDevice device,int source,boolean left){
         if(device==null)return null;
         InputDevice.MotionRange match=device.getMotionRange(left?MotionEvent.AXIS_LTRIGGER:MotionEvent.AXIS_RTRIGGER,source);
-        // Prefer the primary Android axes; some devices expose only these aliases.
-        return match!=null?match:device.getMotionRange(left?MotionEvent.AXIS_BRAKE:MotionEvent.AXIS_GAS,source);
+        // Choose a capability by its metadata, not by current sample values.
+        InputDevice.MotionRange alias=device.getMotionRange(left?MotionEvent.AXIS_BRAKE:MotionEvent.AXIS_GAS,source);
+        return GamepadProfile.preferTriggerRange(match,alias,
+            range->GamepadProfile.triggerRangeUsable(range.getMin(),range.getMax(),range.getFlat()));
     }
     private static boolean ownsEvent(PadRegistry.Pad pad,InputDevice device,int id){
         return device!=null&&pad.id==id&&pad.descriptor.equals(device.getDescriptor());
     }
     private static float triggerSample(MotionEvent e,InputDevice.MotionRange range,int sample,int history){
-        if(range==null||!Float.isFinite(range.getMin())||!Float.isFinite(range.getMax())
-           ||!Float.isFinite(range.getFlat())||range.getFlat()<0||range.getMin()>=range.getMax())return Float.NaN;
+        if(range==null)return Float.NaN; // triggerRange already validates metadata.
         float value=sample<history?e.getHistoricalAxisValue(range.getAxis(),sample):e.getAxisValue(range.getAxis());
         return Float.isFinite(value)?GamepadProfile.trigger(value,range.getMin(),range.getMax(),range.getFlat()):Float.NaN;
     }

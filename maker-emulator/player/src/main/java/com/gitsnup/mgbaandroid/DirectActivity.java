@@ -62,15 +62,31 @@ public final class DirectActivity extends Activity implements InputManager.Input
     // obtaining confirmation for the exact peer. These hooks do not open
     // sockets or expose a menu. UI-thread entry, core-owner execution.
     private void startAuthenticatedLink(int role,DirectLinkOwner.Channel channel,DirectCableAttempt.Transport transport){
+        startAuthenticatedLink(role,channel,transport,null);
+    }
+    private void reportCableAdmission(java.util.function.Consumer<String> result,String failure){
+        runOnUiThread(()->{
+            if(result!=null)result.accept(failure);
+            else if(failure!=null&&active&&!closed)Toast.makeText(this,failure,Toast.LENGTH_SHORT).show();
+        });
+    }
+    private void startAuthenticatedLink(int role,DirectLinkOwner.Channel channel,DirectCableAttempt.Transport transport,
+                                        java.util.function.Consumer<String> result){
         if(channel==null)return;
         if(!active || closed || channel.isClosed() || cableAttempt.starting() || cable.running() || coopOwner!=null){
-            channel.close(); return;
+            channel.close();
+            if(result!=null)reportCableAdmission(result,"No se pudo iniciar Link. Intenta nuevamente.");
+            return;
         }
         final long attempt=cableAttempt.reserve(transport);
         final boolean enableSound=active && showSound && drawn;
         queue.post(()->{
             try {
-                if(core==0 || !active || closed || coopOwner!=null || !cableAttempt.current(attempt)){channel.close();return;}
+                if(core==0 || !active || closed || coopOwner!=null || !cableAttempt.current(attempt)){
+                    channel.close();
+                    if(result!=null)reportCableAdmission(result,"No se pudo iniciar Link. Intenta nuevamente.");
+                    return;
+                }
                 if(!cable.start(core,role,channel,()->{
                     // Rejected Link must not change the solo rate, PCM or
                     // pacer. Enforce 1× only on an admitted core session.
@@ -81,8 +97,9 @@ public final class DirectActivity extends Activity implements InputManager.Input
                     pacer.reset(SystemClock.uptimeMillis(),FramePacer.NORMAL);
                     queue.post(tick);
                 })){
-                    final String failure=cable.status();
-                    runOnUiThread(()->{if(active && !closed)Toast.makeText(DirectActivity.this,failure,Toast.LENGTH_SHORT).show();});
+                    reportCableAdmission(result,cable.status());
+                }else if(result!=null){
+                    reportCableAdmission(result,null);
                 }
             } finally {
                 cableAttempt.complete(attempt);
@@ -1221,9 +1238,9 @@ public final class DirectActivity extends Activity implements InputManager.Input
         if(!LAN_LINK_MENU||lanOptIn==null||!active||closed)return;
         if(lanOptIn.isEnabled()){
             if(lanPanel==null)lanPanel=new DirectLanPanel(this,new DirectLanPanel.Peer(){
-                @Override public void paired(int role,DirectLanWire wire){
-                    if(mayUseLanLink())startAuthenticatedLink(role,new DirectLanChannel(wire),DirectCableAttempt.Transport.WIFI);
-                    else wire.close();
+                @Override public void paired(int role,DirectLanWire wire,java.util.function.Consumer<String> result){
+                    if(mayUseLanLink())startAuthenticatedLink(role,new DirectLanChannel(wire),DirectCableAttempt.Transport.WIFI,result);
+                    else{wire.close();result.accept("Enlace Wi-Fi cancelado.");}
                 }
                 @Override public void stopped(){stopLanLink();}
                 @Override public boolean leftByUser(){return leaveLinkByUser(DirectCableAttempt.Transport.WIFI);}

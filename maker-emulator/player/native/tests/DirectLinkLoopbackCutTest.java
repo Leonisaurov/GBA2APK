@@ -538,6 +538,28 @@ public final class DirectLinkLoopbackCutTest {
             check(core.cancels==1&&accepted.in.read()==-1,"only successful lease canceled");
         }
     }
+    static void wifiUiReadyRequiresLiveAdmissionReceipt()throws Exception {
+        for(int result=0;result<3;result++){
+            final boolean rejected=result==0, finBeforeReceipt=result==2;
+            Core core=new Core(){
+                public int begin(long h,long g,int role){return rejected?0:super.begin(h,g,role);}
+            };
+            DirectLinkOwner link=new DirectLinkOwner(core);
+            try(Pair p=new Pair()){
+                DirectLanAdmissionReceipt pending=new DirectLanAdmissionReceipt(p.wire);
+                check(!pending.ready(),"live encrypted wire was labeled ready before admission");
+                boolean admitted=link.start(1,0,p.channel);
+                check(admitted!=rejected&&!pending.ready(),"owner result bypassed the pending receipt");
+                if(finBeforeReceipt){p.peer.shutdownOutput();p.awaitClosed();}
+                check(pending.complete(admitted)&&pending.ready()==(!rejected&&!finBeforeReceipt),
+                        "denied or closed wire became ready, or live accepted wire did not");
+                check(!pending.complete(!admitted)&&pending.ready()==(!rejected&&!finBeforeReceipt),
+                        "duplicate receipt changed the result");
+                if(admitted){link.stop();check(!pending.ready()&&core.cancels==1,"retired wire stayed ready");}
+                check(p.in.read()==-1,"finished receipt case did not close TCP");
+            }
+        }
+    }
     public static void main(String[] args)throws Exception{
         Core core=new Core();
         DirectLinkOwner link=new DirectLinkOwner(core);
@@ -584,6 +606,8 @@ public final class DirectLinkLoopbackCutTest {
         System.out.println("PASS first eligible solo frame after TCP FIN recovers one deferred autosave");
         failedLaunchDoesNotChangeSoloPlayback();
         System.out.println("PASS rejected Link preserves solo rate; admitted replacement changes rate exactly once");
+        wifiUiReadyRequiresLiveAdmissionReceipt();
+        System.out.println("PASS LAN readiness waits for live core admission; rejection and EOF are not ready");
         System.out.println("PASS Link RX backpressure preserves 35 TCP events in order and closes while saturated");
         System.out.println("PASS Link checks the full buffered receive batch before expiring, but notices do not extend the deadline");
         System.out.println("PASS Link back-to-back host clocks have independent timeouts; refused answers cannot extend wait");

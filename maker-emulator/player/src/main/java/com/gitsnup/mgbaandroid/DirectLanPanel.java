@@ -19,7 +19,7 @@ import java.util.function.BooleanSupplier;
 /** Foreground, explicitly confirmed manual LAN pairing. Explicit opt-in presence is separate from pairing. */
 final class DirectLanPanel {
     interface Peer {
-        void paired(int role,DirectLanWire wire);
+        void paired(int role,DirectLanWire wire,java.util.function.Consumer<String> result);
         void stopped();
         boolean leftByUser();
     }
@@ -31,6 +31,7 @@ final class DirectLanPanel {
         new ArrayBlockingQueue<>(1),r->background("MakerLanPair",r));
     private Attempt attempt;
     private DirectLanWire channel;
+    private DirectLanAdmissionReceipt admission;
     private AlertDialog dialog;
     private DirectLanPresencePanel presencePanel;
 
@@ -91,7 +92,7 @@ final class DirectLanPanel {
             DirectLanWire shownWire=channel;
             Attempt shownAttempt=attempt;
             show(new AlertDialog.Builder(activity).setTitle("Cable Link")
-                .setMessage(shownWire==null?"Emparejamiento pendiente.":"Canal cifrado listo. Entra al modo Link de ambos juegos.")
+                .setMessage(admission==null||!admission.ready()?"Emparejamiento pendiente.":"Canal cifrado listo. Entra al modo Link de ambos juegos.")
                 .setNeutralButton("Desactivar Link",(d,w)->{
                     if(currentStatus(d,shownAttempt,shownWire))disable.run();
                 })
@@ -184,7 +185,9 @@ final class DirectLanPanel {
                     activity.runOnUiThread(()->{
                         if(!current(p)){p.wire.close();return;}
                         p.guest.release();attempt=null;channel=p.wire;dismiss();
-                        peer.paired(role,channel);toast("Canal listo. Entra a Link en ambos juegos.");
+                        DirectLanAdmissionReceipt receipt=new DirectLanAdmissionReceipt(p.wire);
+                        admission=receipt;
+                        peer.paired(role,p.wire,failure->admissionResult(receipt,failure));
                     });
                 }catch(Exception ex){activity.runOnUiThread(()->{
                     p.guest.stop();
@@ -192,6 +195,17 @@ final class DirectLanPanel {
                 });}
             });
         }catch(RejectedExecutionException ex){stop();toast("Espera unos segundos y vuelve a intentar");}
+    }
+    private void admissionResult(DirectLanAdmissionReceipt expected,String failure){
+        if(admission!=expected||channel!=expected.wire||!permitted.getAsBoolean()
+                ||activity.isDestroyed()||activity.isFinishing()||!expected.complete(failure==null))return;
+        if(expected.ready()){
+            if(dialog!=null&&dialog.isShowing())dialog.setMessage("Canal cifrado listo. Entra al modo Link de ambos juegos.");
+            toast("Canal listo. Entra a Link en ambos juegos.");
+        }else{
+            channel=null;admission=null;expected.wire.close();dismiss();
+            toast(failure!=null?failure:"Se perdió la conexión de Link. Intenta nuevamente.");
+        }
     }
     private void cancelHostInvitation(DialogInterface prompting,Attempt expected){
         DirectLanInvitationActions.run(dialog==prompting,current(expected),this::stop);
@@ -244,7 +258,7 @@ final class DirectLanPanel {
     private void stop(boolean requested){
         if(presencePanel!=null){presencePanel.stop();presencePanel=null;}
         Attempt p=attempt;attempt=null;if(p!=null)p.stop();
-        DirectLanWire w=channel;channel=null;
+        DirectLanWire w=channel;channel=null;admission=null;
         if(w!=null){
             if(requested){if(!peer.leftByUser())w.close();}
             else{w.close();peer.stopped();}
