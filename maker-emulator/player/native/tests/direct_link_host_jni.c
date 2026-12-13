@@ -37,6 +37,12 @@ JNIEXPORT jint JNICALL CLS(stateSave)(JNIEnv *e,jclass c,jlong core) {
 JNIEXPORT jint JNICALL CLS(stateLoad)(JNIEnv *e,jclass c,jlong core) {
     (void)e;(void)c; return direct_load(PLAYER(core),DIRECT_SAVE_AUTO);
 }
+JNIEXPORT jint JNICALL CLS(saveSlot)(JNIEnv *e,jclass c,jlong core,jint slot) {
+    (void)e;(void)c; return direct_save(PLAYER(core),slot);
+}
+JNIEXPORT jint JNICALL CLS(loadSlot)(JNIEnv *e,jclass c,jlong core,jint slot) {
+    (void)e;(void)c; return direct_load(PLAYER(core),slot);
+}
 JNIEXPORT jint JNICALL CLS(cheat)(JNIEnv *e,jclass c,jlong core,jboolean on) {
     (void)e;(void)c; return direct_cheat_set(PLAYER(core),0,5,on?"0203FE00:57":NULL,on!=0);
 }

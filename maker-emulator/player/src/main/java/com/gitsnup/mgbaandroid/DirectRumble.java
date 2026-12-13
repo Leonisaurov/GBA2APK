@@ -22,6 +22,7 @@ final class DirectRumble {
     private static native int strength(long core);
 
     private final RumblePulse pulses=new RumblePulse();
+    private final RumblePulse.Options options=new RumblePulse.Options();
     private Vibrator sink;
     private int target=OFF;
     private boolean running,closed,nativeAttached,resetNative;
@@ -44,6 +45,8 @@ final class DirectRumble {
 
     /** Call for removal/capability changes; never switch to a different motor automatically. */
     synchronized void deviceChanged(int id){
+        if(id<0)return; // Phone/off are not InputDevice handles.
+        options.retire(id);
         if(id==target)choose(null,OFF);
     }
 
@@ -148,21 +151,31 @@ final class DirectRumble {
             if(available(controller(device)))choices.add(new Choice(id,"Mando: "+device.getName(),device.getDescriptor()));
         }
         String[] labels=new String[choices.size()];
+        int[] ids=new int[choices.size()];
         int checked=0;
         for(int i=0;i<labels.length;i++){
             Choice choice=choices.get(i);
             labels[i]=choice.label;
+            ids[i]=choice.id;
             if(choice.id==target)checked=i;
         }
-        new AlertDialog.Builder(screen).setTitle("Vibración del cartucho")
+        RumblePulse.Options.Lease lease=options.open(ids);
+        AlertDialog picker=new AlertDialog.Builder(screen).setTitle("Vibración del cartucho")
             .setSingleChoiceItems(labels,checked,(dialog,index)->{
+                select(screen,lease,choices.get(index));
                 dialog.dismiss();
-                select(screen,choices.get(index));
-            }).setNegativeButton("Cancelar",null).show();
+            }).setNegativeButton("Cancelar",null).create();
+        picker.setOnDismissListener(dialog->endPicker(lease));
+        picker.show();
     }
+    private synchronized void endPicker(RumblePulse.Options.Lease lease){options.end(lease);}
 
-    private synchronized void select(Activity screen,Choice choice){
+    private synchronized void select(Activity screen,RumblePulse.Options.Lease lease,Choice choice){
         if(closed)return;
+        if(!options.consume(lease,choice.id)){
+            Toast.makeText(screen,"La lista cambió. Abre Vibración para elegir de nuevo.",Toast.LENGTH_SHORT).show();
+            return;
+        }
         if(choice.id==OFF){choose(null,OFF);return;}
         Vibrator selected=null;
         if(choice.id==PHONE)selected=handset(screen);

@@ -5,11 +5,16 @@ import java.lang.reflect.Field;
 import java.net.InetAddress;
 import java.net.ServerSocket;
 import java.net.Socket;
+import java.nio.ByteBuffer;
+import java.nio.ByteOrder;
 import java.nio.file.Files;
+import java.nio.file.Path;
 import java.nio.file.Paths;
 import java.security.KeyStore;
 import java.security.SecureRandom;
 import java.security.cert.X509Certificate;
+import java.util.Arrays;
+import java.util.zip.CRC32;
 import java.util.concurrent.BlockingQueue;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
@@ -461,6 +466,73 @@ public final class DirectLinkTlsReconnectProbe {
             }
         }
     }
+    private static void checkStateEnvelope(byte[] image){
+        check(image.length>36&&Arrays.equals(Arrays.copyOf(image,8),
+                new byte[]{'G','B','A','M','K','S','T',1}),"native metadata marks the exact state format");
+        ByteBuffer fields=ByteBuffer.wrap(image).order(ByteOrder.LITTLE_ENDIAN);
+        CRC32 crc=new CRC32();crc.update(image,36,image.length-36);
+        check(fields.getInt(28)==image.length-36&&fields.getInt(32)==(int)crc.getValue(),
+                "saved payload and native CRC agree");
+    }
+    private static void slotFilesSurviveLiveLink(KeyManagerFactory keys,X509Certificate cert,
+                                                 ExecutorService workers,AtomicInteger approvals,
+                                                 String left,String right)throws Exception{
+        long[] cores={open(left),open(right)};
+        DirectLinkOwner[] owners={new DirectLinkOwner(),new DirectLinkOwner()};
+        int[][] pixels={new int[LEN],new int[LEN]};
+        int[] slots={-1,0,1}; // quick, auto, numbered
+        Path[] files={Paths.get(left+".quick.state"),Paths.get(left+".auto.state"),Paths.get(left+".slot1.state")};
+        byte[][] before=new byte[slots.length][];
+        try{
+            check(cores[0]!=0&&cores[1]!=0,"open state isolation fixtures");
+            int[] solo={frameSolo(cores[0],0,pixels[0]),frameSolo(cores[1],0,pixels[1])};
+            for(int i=0;i<slots.length;i++){
+                check(saveSlot(cores[0],slots[i])==0,"seed each host save kind");
+                before[i]=Files.readAllBytes(files[i]);
+                checkStateEnvelope(before[i]);
+            }
+            DirectLanWire[] pair=pair(keys,cert,workers,approvals);
+            try(DirectLanWire host=pair[0];DirectLanWire guest=pair[1]){
+                start(owners,cores,pair);
+                readyFrames(owners,cores,pixels,solo);
+                expectActualTransfer(owners,cores,pixels,0x1357);
+                long watch=cycles(cores[0]);
+                for(int i=0;i<slots.length;i++){
+                    check(saveSlot(cores[0],slots[i])==5&&loadSlot(cores[0],slots[i])==5,
+                            "native must reject both save and load during a live cable");
+                    check(Arrays.equals(before[i],Files.readAllBytes(files[i])),
+                            "blocked operation changed existing slot bytes");
+                }
+                check(finished(cores[0],SIOMULTI1,0x2468)&&cycles(cores[0])==watch,
+                        "blocked state loads cannot revert or advance the committed native clock");
+                owners[0].stopByUser();owners[1].stopByUser();
+            }
+            for(int i=0;i<slots.length;i++)check(Arrays.equals(before[i],Files.readAllBytes(files[i])),
+                    "unlink itself must not rewrite snapshots");
+            check(saveSlot(cores[0],0)==0,"explicit autosave after unlink");
+            byte[] nowAuto=Files.readAllBytes(files[1]);checkStateEnvelope(nowAuto);
+            check(!Arrays.equals(before[1],nowAuto)&&Arrays.equals(before[0],Files.readAllBytes(files[0]))
+                    &&Arrays.equals(before[2],Files.readAllBytes(files[2])),
+                    "new autosave must affect only its own slot");
+            // Both authored carts share the same visible title/header; the
+            // linker fixture differs in executable bytes and must not load a
+            // valid-CRC snapshot generated from its other local ROM.
+            Path guestFile=Paths.get(right+".slot1.state");
+            Files.write(guestFile,before[0]);
+            long guestBefore=cycles(cores[1]);
+            check(loadSlot(cores[1],1)==4&&cycles(cores[1])==guestBefore
+                    &&finished(cores[1],SIOMULTI0,0x1357),"same-header wrong-ROM snapshot must not mutate the guest");
+            check(loadSlot(cores[0],-1)==0&&(read(cores[0],IF,2)&IRQ)==0,
+                    "pre-Link quick-save still restores the correct local game state");
+            check(loadSlot(cores[0],0)==0&&finished(cores[0],SIOMULTI1,0x2468),
+                    "post-Link autosave restores the later committed local state");
+            System.out.println("PASS real TLS+JNI save isolation: live Link leaves quick/auto/slot byte-exact; valid CRC and ROM binding survive voluntary unlink");
+        }finally{
+            for(int side=0;side<2;side++){
+                owners[side].stop();if(cores[side]!=0)close(cores[side]);
+            }
+        }
+    }
     public static void main(String[] args)throws Exception{
         System.load(args[0]);
         KeyStore store=KeyStore.getInstance("PKCS12");
@@ -512,6 +584,7 @@ public final class DirectLinkTlsReconnectProbe {
             hostCommitsBeforeGuest(keys,cert,workers,approvals,args[8],args[9]);
             voluntaryMenuReentry(keys,cert,workers,approvals,args[10],args[11]);
             voluntaryLanToClassic(keys,cert,workers,approvals,args[12],args[13]);
+            slotFilesSurviveLiveLink(keys,cert,workers,approvals,args[14],args[15]);
         }finally{
             for(int side=0;side<2;side++){
                 owners[side].stop();if(cores[side]!=0)close(cores[side]);

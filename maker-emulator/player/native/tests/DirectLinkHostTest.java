@@ -12,6 +12,8 @@ public final class DirectLinkHostTest {
     static native int frameSolo(long core,int keys,int[] pixels);
     static native int stateSave(long core);
     static native int stateLoad(long core);
+    static native int saveSlot(long core,int slot);
+    static native int loadSlot(long core,int slot);
     static native int cheat(long core,boolean on);
     static final int BASE=0x02000000;
     static final int LEN=240*160;

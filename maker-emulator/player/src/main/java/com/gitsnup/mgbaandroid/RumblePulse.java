@@ -22,4 +22,20 @@ final class RumblePulse {
         playing=false;
         return had;
     }
+    /** One visible picker owns its offered device handles until selected, dismissed or retired. */
+    static final class Options {
+        static final class Lease {
+            private final java.util.Set<Integer> offered=new java.util.HashSet<>();
+            Lease(int[] ids){for(int id:ids)offered.add(id);}
+        }
+        private Lease current;
+        Lease open(int[] ids){return current=new Lease(ids);}
+        void retire(int id){if(id>=0&&current!=null)current.offered.remove(id);}
+        void end(Lease lease){if(lease==current)current=null;}
+        boolean consume(Lease lease,int id){
+            if(lease!=current||lease==null||!lease.offered.contains(id))return false;
+            current=null;
+            return true;
+        }
+    }
 }

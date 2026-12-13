@@ -1,21 +1,44 @@
 package com.gitsnup.mgbaandroid;
 
 public final class RumblePulseTest {
+    private static void check(boolean condition){if(!condition)throw new AssertionError();}
+    private static void check(boolean condition,String reason){if(!condition)throw new AssertionError(reason);}
     public static void main(String[] args){
         RumblePulse p=new RumblePulse();
-        assert p.onFrame(0,0)==RumblePulse.IGNORE;
-        assert p.onFrame(700,0)==255;
-        for(int i=1;i<32;i++)assert p.onFrame(80,i)==RumblePulse.IGNORE;
-        assert p.onFrame(80,32)==80;
-        assert p.onFrame(-1,33)==RumblePulse.STOP;
-        assert p.onFrame(0,34)==RumblePulse.IGNORE;
-        assert p.onFrame(30,34)==30;
-        assert p.stop();
-        assert !p.stop();
-        assert p.onFrame(30,35)==30;
-        assert p.onFrame(47,0)==47; // clock reset must not lock the gate
-        assert RumblePulse.DURATION_MS>RumblePulse.REFRESH_MS;
-        assert RumblePulse.DURATION_MS<=50;
-        System.out.println("PASS rumble pulse amplitude, finite duration, rate limit, immediate cut, and clock reset");
+        check(p.onFrame(0,0)==RumblePulse.IGNORE);
+        check(p.onFrame(700,0)==255);
+        for(int i=1;i<32;i++)check(p.onFrame(80,i)==RumblePulse.IGNORE);
+        check(p.onFrame(80,32)==80);
+        check(p.onFrame(-1,33)==RumblePulse.STOP);
+        check(p.onFrame(0,34)==RumblePulse.IGNORE);
+        check(p.onFrame(30,34)==30);
+        check(p.stop());
+        check(!p.stop());
+        check(p.onFrame(30,35)==30);
+        check(p.onFrame(47,0)==47); // clock reset must not lock the gate
+        check(RumblePulse.DURATION_MS>RumblePulse.REFRESH_MS);
+        check(RumblePulse.DURATION_MS<=50);
+        pickerLease();
+        System.out.println("PASS rumble pulse amplitude, finite duration, rate limit, immediate cut, clock reset and hotplug picker ownership");
+    }
+    private static void pickerLease(){
+        RumblePulse.Options opts=new RumblePulse.Options();
+        RumblePulse.Options.Lease a=opts.open(new int[]{-2,-1,7,9});
+        opts.retire(7);
+        check(!opts.consume(a,7),"old equal-descriptor controller choice must not select a recycled motor");
+        check(opts.consume(a,9),"unrelated pad remains valid");
+        check(!opts.consume(a,9),"selection one-shot");
+        RumblePulse.Options.Lease b=opts.open(new int[]{-2,-1,7});
+        RumblePulse.Options.Lease c=opts.open(new int[]{-2,-1,7});
+        opts.end(b);
+        check(!opts.consume(b,7),"stale picker cannot select");
+        check(opts.consume(c,7),"new dialog can choose reconnected pad");
+        RumblePulse.Options.Lease d=opts.open(new int[]{-2,-1,7});
+        opts.retire(7);
+        opts.retire(-1);
+        check(opts.consume(d,-1),"virtual callbacks never revoke handset");
+        RumblePulse.Options.Lease e=opts.open(new int[]{-2,-1});
+        opts.end(e);
+        check(!opts.consume(e,-2),"dismissed picker cannot change destination");
     }
 }
