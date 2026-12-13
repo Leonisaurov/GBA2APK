@@ -35,3 +35,14 @@ failed arm, and covers failure with a live route and a healthy attach. Only
 a successful arm followed by a known close is disarmed on failed attach;
 it never publishes a menu or scene and cannot be disarmed twice. This
 models EOF at the owner boundary, not physical network or JNI timing.
+
+## Loopback: connection consent does not grant the game
+
+Run `bash check-session-tls.sh` with a JDK and a Linux C compiler. The
+harness uses the actual localhost TCP, pinned TLS invitation, profile
+negotiation, framing and Player owner, with ephemeral keys and synthetic
+guest callbacks. It checks cable refusal, different profile refusal,
+separate in-game refusal, exact peer positions only after two-party
+consent, one ordered chat receipt, real TLS EOF retirement and a fresh
+connection without old consent. No external sockets, save writes, native
+gameplay, ROMs, Android UI, BPS, or signing keys for products are involved.

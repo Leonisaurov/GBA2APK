@@ -1,0 +1,148 @@
+package com.gitsnup.mgbaandroid;
+
+import com.gba2apk.coop.CoopProfile;
+import com.gba2apk.coop.CoopProfile.VerifiedCoopProfile;
+
+import javax.net.ssl.KeyManagerFactory;
+import java.net.InetAddress;
+import java.nio.ByteBuffer;
+import java.nio.charset.StandardCharsets;
+import java.nio.file.Files;
+import java.nio.file.Paths;
+import java.security.KeyPair;
+import java.security.KeyPairGenerator;
+import java.security.KeyStore;
+import java.security.Signature;
+import java.security.cert.X509Certificate;
+import java.security.spec.ECGenParameterSpec;
+import java.util.Arrays;
+import java.util.concurrent.ExecutionException;
+import java.util.concurrent.FutureTask;
+import java.util.concurrent.TimeUnit;
+import java.util.function.BooleanSupplier;
+
+public final class SessionConsentTlsTest {
+    private static final int SIZE=16*1024*1024;
+    private final KeyManagerFactory keys=KeyManagerFactory.getInstance(KeyManagerFactory.getDefaultAlgorithm());
+    private final X509Certificate cert;
+    private final VerifiedCoopProfile profile,other;
+    private SessionConsentTlsTest(String keyStore)throws Exception{
+        char[] password="localhost-test".toCharArray();
+        KeyStore local=KeyStore.getInstance("PKCS12");
+        try(java.io.InputStream in=Files.newInputStream(Paths.get(keyStore))){local.load(in,password);}
+        keys.init(local,password);Arrays.fill(password,'\0');
+        cert=(X509Certificate)local.getCertificate("localhost");
+        KeyPairGenerator ec=KeyPairGenerator.getInstance("EC");
+        ec.initialize(new ECGenParameterSpec("secp256r1"));
+        KeyPair signer=ec.generateKeyPair();
+        profile=profile(signer,(byte)42);
+        other=profile(signer,(byte)43);
+    }
+    private static VerifiedCoopProfile profile(KeyPair signer,byte id)throws Exception{
+        // Authored descriptor ids used only by the localhost fixture; no cart loaded.
+        byte[] out=new byte[32];Arrays.fill(out,id);
+        byte[] signed=ByteBuffer.allocate(112).put(new byte[]{'G','C','P','R',1,7,0,0})
+                .putInt(SIZE).putInt(SIZE).put(new byte[64]).put(out).array();
+        Signature ecdsa=Signature.getInstance("SHA256withECDSA");ecdsa.initSign(signer.getPrivate());
+        ecdsa.update("GBA2APK/COOP-PROFILE/V1\0".getBytes(StandardCharsets.US_ASCII));
+        ecdsa.update(signed);byte[] der=ecdsa.sign();
+        byte[] record=ByteBuffer.allocate(113+der.length).put(signed).put((byte)der.length).put(der).array();
+        return new CoopProfile.Verifier(signer.getPublic().getEncoded()).parseVerified(record,out,SIZE);
+    }
+    private static long now(){return TimeUnit.NANOSECONDS.toMillis(System.nanoTime());}
+    private static void require(boolean ok,String why){if(!ok)throw new AssertionError(why);}
+
+    private static final class Pair implements AutoCloseable {
+        final DirectCoopSession x,y;
+        final ChatOwnerTest.Native a=new ChatOwnerTest.Native(true), b=new ChatOwnerTest.Native(true);
+        final DirectCoopOwner A,B;
+        Pair(DirectCoopSession host,DirectCoopSession joining)throws Exception{
+            x=host;y=joining;
+            a.x=2;b.x=5;
+            A=new DirectCoopOwner(a,x,s->{});B=new DirectCoopOwner(b,y,s->{});
+            require(A.startAndBind(x::start)&&B.startAndBind(y::start),"start both owners");
+        }
+        void until(BooleanSupplier condition,String label)throws Exception{
+            long end=now()+3500;
+            do{if(condition.getAsBoolean())return;step();}while(now()<end);
+            require(condition.getAsBoolean(),label);
+        }
+        void step()throws Exception{long t=now();A.pulse(t);B.pulse(t);Thread.sleep(17);}
+        void steps(int count)throws Exception{while(count-->0)step();}
+        @Override public void close(){A.retire(false);B.retire(false);x.close();y.close();}
+    }
+
+    private Pair connect(boolean accept,VerifiedCoopProfile joinProfile)throws Exception{
+        InetAddress address=InetAddress.getByAddress(new byte[]{127,0,0,1});
+        try(DirectCoopLanTls.Host host=new DirectCoopLanTls.Host(address,keys.getKeyManagers(),cert,true)){
+            FutureTask<DirectCoopSession> hostSide=new FutureTask<>(()->DirectCoopSession.fromLan(host.accept(()->accept),profile,true));
+            Thread waiting=new Thread(hostSide,"local-test-invite");
+            waiting.setDaemon(true);
+            waiting.start();
+            DirectCoopSession x=null,y=null;
+            try{
+                DirectCoopLanTls.Invite invite=DirectCoopLanTls.parse(host.invite.encode(),true);
+                y=DirectCoopSession.fromLan(DirectCoopLanTls.join(invite),joinProfile,true);
+                x=hostSide.get(5,TimeUnit.SECONDS);
+                if(!accept||joinProfile==other)throw new AssertionError("unexpected admission");
+                return new Pair(x,y);
+            }catch(java.io.IOException refused){
+                try{
+                    x=hostSide.get(5,TimeUnit.SECONDS);
+                    throw new AssertionError("asymmetric admission",refused);
+                }catch(ExecutionException bothDenied){
+                    require(!accept||joinProfile==other,"unexpected TLS failure: "+refused);
+                    require(bothDenied.getCause() instanceof java.io.IOException,"host failed at wrong layer");
+                    String hostError=accept?"v3 profile not mutually accepted":"Invitación rechazada";
+                    String joinError=accept?"v3 profile not mutually accepted":"El anfitrión no aceptó la conexión";
+                    require(hostError.equals(bothDenied.getCause().getMessage())&&joinError.equals(refused.getMessage()),
+                            "unexpected rejection layer: "+bothDenied.getCause()+" / "+refused);
+                    return null;
+                }finally{if(x!=null)x.close();if(y!=null)y.close();}
+            }catch(Exception|AssertionError denied){
+                if(x!=null)x.close();if(y!=null)y.close();
+                throw denied;
+            }
+        }
+    }
+    private void run()throws Exception{
+        require(connect(false,profile)==null,"host must explicitly allow the cable");
+        require(connect(true,other)==null,"different certified profile refused");
+        try(Pair p=connect(true,profile)){
+            p.until(()->p.a.menu==2&&p.b.menu==2,"both show invite, not a shared field");
+            p.steps(8);
+            require(p.a.publishes==0&&p.b.publishes==0,"cable isn't play consent");
+            p.a.choose(2,4);
+            p.until(()->p.b.menu==1,"real incoming invitation");
+            p.b.choose(1,2);
+            p.until(()->p.a.menu==2&&p.b.menu==2,"rejected control and both return to idle");
+            require(p.a.publishes==0&&p.b.publishes==0,"denial doesn't reveal either scene");
+            p.a.choose(2,4);
+            p.until(()->p.b.menu==1,"new game invite");
+            p.b.choose(1,1);
+            p.until(()->p.a.publishes>=2&&p.b.publishes>=2,"both publish only after distinct accept");
+            require(p.a.remoteX==5&&p.b.remoteX==2&&p.a.remoteMap==7&&p.b.remoteMap==7
+                    &&p.a.remoteY==4&&p.b.remoteY==4&&p.a.x==2&&p.b.x==5,
+                    "the peer positions reach only the independent guest mailboxes");
+            p.a.text(1);
+            final DirectCoopChat.Receipt[] receipt={null};
+            p.until(()->(receipt[0]=p.B.pollChatNotice())!=null,"ordered text after consent over TLS");
+            require(ChatOwnerTest.hello(receipt[0])&&receipt[0].canPresent(),"exact peer receipt");
+            p.x.close();
+            p.until(()->p.A.retired()&&p.B.retired(),"real TLS EOF retires the field");
+            require(!receipt[0].canPresent(),"no stale peer caption across real EOF");
+            require(p.a.disarms==1&&p.b.disarms==1,"each guest drops its field authorization exactly once");
+        }
+        try(Pair replacement=connect(true,profile)){
+            replacement.until(()->replacement.a.menu==2&&replacement.b.menu==2,"fresh cable");
+            replacement.steps(12);
+            require(replacement.a.publishes==0&&replacement.b.publishes==0&&replacement.B.pollChatNotice()==null,
+                    "fresh cable cannot restore old game consent or caption");
+        }
+        System.out.println("FIRERED_LOOPBACK_TLS_DOUBLE_CONSENT_REJECT_REJOIN_NO_STALE_FIELD_OK");
+    }
+    public static void main(String[] args)throws Exception{
+        System.load(args[1]);
+        new SessionConsentTlsTest(args[0]).run();
+    }
+}
