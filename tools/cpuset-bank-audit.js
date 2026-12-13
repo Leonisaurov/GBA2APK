@@ -807,7 +807,24 @@ function classify(rom,bank,details=false){
                     const at=loadAt+8+((producer&0x800000)?1:-1)*(producer&4095);
                     const value=at>=start&&at+4<=end&&!(at&3)?w(at):0,
                         addr=value&~3,target=start+addr-bank.dest;
-                    if(((producer&0xff7ff000)>>>0)===((0xe51f0000|(loadReg<<12))>>>0)&&
+                    const adrClass=(copy&0xfffff000)>>>0;
+                    const adrAdd=adrClass===((0xe28f0000|(reg<<12))>>>0),
+                        adrSub=adrClass===((0xe24f0000|(reg<<12))>>>0);
+                    if(adrAdd||adrSub){
+                        // Adjacent unconditional ADR from the relocated
+                        // architectural PC, consumed by MOVEQ or its other
+                        // S-clear ARM predicates. It cannot change ISA.
+                        const byte=copy&255,rot=(copy>>>8&15)*2,
+                            imm=((byte>>>rot)|(byte<<((32-rot)&31)))>>>0,
+                            dest=((bank.dest+prev-start+8)+(adrAdd?imm:-imm))>>>0,
+                            offset=dest-bank.dest,landing=start+offset;
+                        if(!(dest&3)&&offset>=0&&dest+4<=bank.dest+bank.bytes&&
+                            (landing+4<=prev||landing>=p+4)){
+                            links.set(key,prev);edge(landing,false);
+                            guardedCalls.push({offset:p-start,reg,target:dest,
+                                ...(cond===14?{}:{condition:cond})});
+                        }else findings.add("control ARM indirecto");
+                    }else if(((producer&0xff7ff000)>>>0)===((0xe51f0000|(loadReg<<12))>>>0)&&
                         (loadAt===prev||origins.get(prev*2)?.size===1&&origins.get(prev*2).has(loadAt))&&
                         !(value&2)&&target>=start&&target+4<=end&&
                         (at+4<=loadAt||at>=p+4)&&(target+4<=loadAt||target>=p+4)&&
