@@ -887,25 +887,31 @@ function classify(rom,bank,details=false){
                     site:bank.dest+p-start,condition:cond,baseReg:(instr>>>16)&15,
                     writeback:!!(instr&0x00200000),registerMask:instr&0xffff,
                     modeSource:"SPSR",targetSource:"memory",proof:"unproved"});
-                // An owned singleton LDM Rn,{PC} with no writeback has
-                // exactly one bus transaction. Its address is the proved
-                // adjacent ADR plus the block mode's singleton lane.
-                const rn=(instr>>>16)&15,adr=prev===p-4?w(prev):0,alu=(adr&0xfff00000)>>>0;
+                // The highest lane of an owned LDM with PC is the
+                // destination. Earlier ordinary register lanes stay live.
+                // Do not admit writes to SP/LR, SPSR restore or writeback.
+                const rn=(instr>>>16)&15,adr=prev===p-4?w(prev):0,alu=(adr&0xfff00000)>>>0,
+                    mask=instr&0xffff,loads=[];
+                for(let r=0;r<13;r++)if(mask&(1<<r))loads.push(r);
                 let admitted=false;
-                if(rn<13&&(instr&0x0060ffff)===0x8000&&
+                if(rn<13&&(instr&0x0060e000)===0x8000&&!(mask&(1<<rn))&&
                     (alu===0xe2800000||alu===0xe2400000)&&(adr>>>16&15)===15&&(adr>>>12&15)===rn){
                     const byte=adr&255,rot=(adr>>>8&15)*2,
                         imm=((byte>>>rot)|(byte<<((32-rot)&31)))>>>0,
-                        base=p+4+(alu===0xe2800000?imm:-imm),
-                        at=base+((instr&0x01000000)?((instr&0x00800000)?4:-4):0);
-                    if(base>=start&&base<end&&at>=start&&at+4<=end&&((base|at)&3)===0&&
-                        (at+4<=prev||at>=p+4)){
+                        base=p+4+(alu===0xe2800000?imm:-imm),pre=!!(instr&0x01000000),up=!!(instr&0x00800000),
+                        first=up?base+(pre?4:0):base-4*(loads.length+(pre?1:0)),
+                        at=first+4*loads.length;
+                    if(base>=start&&base<end&&first>=start&&at+4<=end&&((base|first)&3)===0&&
+                        (at+4<=prev||first>=p+4)){
                         const target=w(at),site=start+target-bank.dest;
-                        if(!(target&3)&&site>=start&&site+4<=end&&site!==at&&
+                        if(!(target&3)&&site>=start&&site+4<=end&&(site+4<=first||site>=at+4)&&
                             (site+4<=prev||site>=p+4)){
-                            links.set(key,prev);pool(at);edge(site,false);
+                            links.set(key,prev);
+                            for(let lane=first;lane<=at;lane+=4)pool(lane);
+                            edge(site,false);
                             guardedCalls.push({offset:p-start,reg:rn,baseAddress:bank.dest+base-start,
-                                literalOffset:at-start,target,...(cond===14?{}:{condition:cond})});
+                                literalOffset:at-start,target,...(loads.length?{loadRegisters:loads}:{}),
+                                ...(cond===14?{}:{condition:cond})});
                             admitted=true;
                         }
                     }

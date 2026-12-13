@@ -3639,11 +3639,17 @@ if (javaDir) {
       lines.push(`R[15]=${address+4}u;`);
     }else if(guard?.baseAddress!==undefined){
       // Mutable installed literal: validate the live base first, read
-      // the actual bus exactly once, then allow only the owned ARM target.
+      // each actual bus word once, then allow only the owned ARM target.
       // False predication neither evaluates the guard nor reads the bus.
+      // For block loads, stage each general register's bus word in
+      // ascending lane order. A rejected PC publishes no partial registers.
+      const loads=guard.loadRegisters??[],end=bank.dest+guard.literalOffset,
+        read=loads.map((r,i)=>`int lane${r}=g.rw(${end-4*(loads.length-i)}u); `).join(""),
+        commit=loads.map(r=>`R[${r}]=lane${r}; `).join("");
       const taken=`{ if(R[${guard.reg}]!=${guard.baseAddress}u)g.unsupported("base de salto RAM no comprobada"); `+
-        `int target=g.rw(${bank.dest+guard.literalOffset}u); `+
-        `if(target!=${guard.target}u)g.unsupported("destino de llamada RAM no comprobado"); R[15]=target; return; }`;
+        read+`int target=g.rw(${end}u); `+
+        `if(target!=${guard.target}u)g.unsupported("destino de llamada RAM no comprobado"); `+
+        commit+`R[15]=target; return; }`;
       lines.push(guard.condition===undefined?taken:`if(g.cond(${guard.condition}))${taken}`);
     }else if(guard){
       const value=guard.literalOffset===undefined?`R[${guard.reg}]`:`g.rw(${bank.dest+guard.literalOffset}u)`;

@@ -95,7 +95,7 @@ try{
         const mutate=(off,word)=>{const image=Buffer.from(f.rom);image.writeUInt32LE(word>>>0,f.start+off);return image;};
         const word=f.rom.readUInt32LE(f.start+f.site);
         for(const image of [mutate(f.site-4,0x028f3020),mutate(f.site,word^0x200000),
-                            mutate(f.site,word^0x400000),mutate(f.site,word|1),mutate(f.site,word^0x10000),
+                            mutate(f.site,word^0x400000),mutate(f.site,word|(1<<3)),mutate(f.site,word^0x10000),
                             mutate(f.poolOff,f.dst+f.poolOff),mutate(f.poolOff,f.dst+f.target+1),
                             mutate(f.site-4,0xe28f3021)]){
             assert(classify(image,bank,true).findings.length);
