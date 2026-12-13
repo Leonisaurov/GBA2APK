@@ -73,6 +73,11 @@ final class DirectLinkOwner {
         running=true;
         return true;
     }
+    boolean start(long core,int role,Channel endpoint,Runnable onAdmitted) {
+        if(!start(core,role,endpoint))return false;
+        onAdmitted.run();
+        return true;
+    }
     private boolean beginEpoch() {
         if(nextNativeGeneration==Long.MAX_VALUE)return fail("Se agotó el identificador de enlace");
         nativeGeneration=++nextNativeGeneration;

@@ -67,19 +67,23 @@ public final class DirectActivity extends Activity implements InputManager.Input
             channel.close(); return;
         }
         final long attempt=cableAttempt.reserve(transport);
-        activeSpeed=FramePacer.NORMAL;
-        setSoundActive(active);
+        final boolean enableSound=active && showSound && drawn;
         queue.post(()->{
             try {
                 if(core==0 || !active || closed || coopOwner!=null || !cableAttempt.current(attempt)){channel.close();return;}
-                if(!cable.start(core,role,channel)){
-                    runOnUiThread(()->{if(active && !closed)Toast.makeText(DirectActivity.this,cable.status(),Toast.LENGTH_SHORT).show();});
-                    return;
+                if(!cable.start(core,role,channel,()->{
+                    // Rejected Link must not change the solo rate, PCM or
+                    // pacer. Enforce 1× only on an admitted core session.
+                    activeSpeed=FramePacer.NORMAL;
+                    configureAudio(enableSound,FramePacer.NORMAL);
+                    clearActiveCheats();
+                    queue.removeCallbacks(tick);
+                    pacer.reset(SystemClock.uptimeMillis(),FramePacer.NORMAL);
+                    queue.post(tick);
+                })){
+                    final String failure=cable.status();
+                    runOnUiThread(()->{if(active && !closed)Toast.makeText(DirectActivity.this,failure,Toast.LENGTH_SHORT).show();});
                 }
-                clearActiveCheats();
-                queue.removeCallbacks(tick);
-                pacer.reset(SystemClock.uptimeMillis(),FramePacer.NORMAL);
-                queue.post(tick);
             } finally {
                 cableAttempt.complete(attempt);
             }
@@ -238,8 +242,9 @@ public final class DirectActivity extends Activity implements InputManager.Input
     private boolean drawn;
     private void setSoundActive(boolean requested){
         final boolean enable=requested && showSound && drawn;
-        final int rate=activeSpeed;
-        queue.post(()->configureAudio(enable,rate));
+        // Read the rate on the owner so a sound toggle queued during Link
+        // admission cannot restore a stale solo speed to the converter.
+        queue.post(()->configureAudio(enable,activeSpeed));
     }
     // The pacer, converter, and mGBA PCM capture change together on the core owner.
     private void configureAudio(boolean enabled,int rate){

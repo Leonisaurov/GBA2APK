@@ -508,6 +508,36 @@ public final class DirectLinkLoopbackCutTest {
                     &&saves.shouldSave(90001,false),"deferred autosave must be unique and establish the next interval");
         }
     }
+    static void failedLaunchDoesNotChangeSoloPlayback()throws Exception {
+        final boolean[] cheats={true};
+        Core core=new Core(){
+            public int begin(long h,long g,int role){return cheats[0]?-1:super.begin(h,g,role);}
+        };
+        DirectLinkOwner link=new DirectLinkOwner(core);
+        final int twoX=4;
+        FramePacer pacer=new FramePacer();pacer.reset(100,twoX);
+        int[] rate={twoX}, pcm={twoX}, effects={0};
+        try(Pair rejected=new Pair();Pair accepted=new Pair()){
+            Runnable enter=()->{
+                check(link.running(),"playback transition ran before native admission");
+                rate[0]=pcm[0]=FramePacer.NORMAL;
+                pacer.reset(100,FramePacer.NORMAL);
+                effects[0]++;
+            };
+            check(!link.start(1,0,rejected.channel,enter)&&core.cancels==0
+                    &&link.status().startsWith("Desactiva los trucos")&&rejected.in.read()==-1,
+                    "real channel rejection must close only the unsuccessful wire");
+            check(rate[0]==twoX&&pcm[0]==twoX&&pacer.advance(100)==108&&effects[0]==0,
+                    "failed Link changed solo playback state");
+            cheats[0]=false;
+            check(link.start(1,0,accepted.channel,enter)&&link.running()&&!accepted.channel.isClosed(),
+                    "replacement channel failed to start after the condition was cleared");
+            check(rate[0]==FramePacer.NORMAL&&pcm[0]==FramePacer.NORMAL
+                    &&pacer.advance(100)==116&&effects[0]==1,"accepted Link must apply 1× exactly once");
+            link.stop();
+            check(core.cancels==1&&accepted.in.read()==-1,"only successful lease canceled");
+        }
+    }
     public static void main(String[] args)throws Exception{
         Core core=new Core();
         DirectLinkOwner link=new DirectLinkOwner(core);
@@ -552,6 +582,8 @@ public final class DirectLinkLoopbackCutTest {
         System.out.println("PASS stale host invitation Cancel/Copy actions cannot retire a replacement TCP wire or write the clipboard");
         deferredAutoSaveCanRunAfterActualDisconnect();
         System.out.println("PASS first eligible solo frame after TCP FIN recovers one deferred autosave");
+        failedLaunchDoesNotChangeSoloPlayback();
+        System.out.println("PASS rejected Link preserves solo rate; admitted replacement changes rate exactly once");
         System.out.println("PASS Link RX backpressure preserves 35 TCP events in order and closes while saturated");
         System.out.println("PASS Link checks the full buffered receive batch before expiring, but notices do not extend the deadline");
         System.out.println("PASS Link back-to-back host clocks have independent timeouts; refused answers cannot extend wait");

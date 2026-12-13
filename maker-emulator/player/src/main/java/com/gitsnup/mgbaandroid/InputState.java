@@ -17,6 +17,7 @@ public final class InputState {
     // Provisional HID edges can be revoked until their exact gesture is released or exposed to a frame.
     private final Map<Long,Integer> pendingHidActive=new HashMap<>(),pendingHidReleased=new HashMap<>();
     private final Map<Integer,Long> canceledMotionAt=new HashMap<>();
+    private final Map<Integer,long[]> lastMotionTimes=new HashMap<>();
     private int held,pendingTouch;
     private static int normalize(int k){
         if((k&H)==H) k&=~H;
@@ -166,16 +167,30 @@ public final class InputState {
     /** Channel mask distinguishes an axis missing from this HID source from a neutral sample. */
     synchronized boolean motionBatch(int device,int count,MotionSampleTimes times,MotionSamples samples,
                                      int channels,int leftTarget,int rightTarget){
-        if(channels==0)return false;
+        if(channels==0||count<=0)return false;
         boolean moved=false;
         Long cutoff=canceledMotionAt.get(device);
+        long[] last=times==null?null:lastMotionTimes.computeIfAbsent(device,ignored->new long[6]);
         for(int i=0;i<count;i++){
-            if(cutoff!=null&&times!=null&&times.uptimeMillis(i)<=cutoff)continue;
-            float ax=sample(samples,i,channels,0),ay=sample(samples,i,channels,1);
-            float hx=sample(samples,i,channels,2),hy=sample(samples,i,channels,3);
-            float lt=sample(samples,i,channels,4),rt=sample(samples,i,channels,5);
+            int present=channels;
+            if(last!=null){
+                long time=times.uptimeMillis(i);
+                if(cutoff!=null&&time<=cutoff)continue;
+                // Histories from different sources may overlap. Do not
+                // roll back a shared axis or drop previously unseen axes.
+                for(int ch=0;ch<last.length;ch++){
+                    int bit=1<<ch;
+                    if((present&bit)==0)continue;
+                    if(time<last[ch])present&=~bit;
+                    else last[ch]=time;
+                }
+                if(present==0)continue;
+            }
+            float ax=sample(samples,i,present,0),ay=sample(samples,i,present,1);
+            float hx=sample(samples,i,present,2),hy=sample(samples,i,present,3);
+            float lt=sample(samples,i,present,4),rt=sample(samples,i,present,5);
             if(Math.abs(ax)>=.55f||Math.abs(ay)>=.55f||Math.abs(hx)>=.55f||Math.abs(hy)>=.55f||lt>=.55f||rt>=.55f)moved=true;
-            motion(device,ax,ay,hx,hy,lt,rt,leftTarget,rightTarget,channels);
+            motion(device,ax,ay,hx,hy,lt,rt,leftTarget,rightTarget,present);
         }
         return moved;
     }
@@ -197,13 +212,13 @@ public final class InputState {
         heldHidGesture.keySet().removeIf(identity->(int)(identity>>32)==device);
         pendingHidActive.keySet().removeIf(identity->(int)(identity>>32)==device);
         pendingHidReleased.keySet().removeIf(identity->(int)(identity>>32)==device);
-        clearMotion(device);canceledMotionAt.remove(device);pendingDevices.remove(device);changed();
+        clearMotion(device);canceledMotionAt.remove(device);lastMotionTimes.remove(device);pendingDevices.remove(device);changed();
     }
     public synchronized void cancelTouch(){
         touch.clear();pendingTouch=0;changed();
     }
     public synchronized void clear(){
-        touch.clear();key.clear();heldHidGesture.clear();canceledMotionAt.clear();axis.clear();hat.clear();physicalTriggers.clear();mappedTriggers.clear();pendingDevices.clear();pendingMotion.clear();pendingHidActive.clear();pendingHidReleased.clear();held=pendingTouch=0;
+        touch.clear();key.clear();heldHidGesture.clear();canceledMotionAt.clear();lastMotionTimes.clear();axis.clear();hat.clear();physicalTriggers.clear();mappedTriggers.clear();pendingDevices.clear();pendingMotion.clear();pendingHidActive.clear();pendingHidReleased.clear();held=pendingTouch=0;
     }
     public synchronized int frame(){
         // Presses shorter than a render clock tick still affect one guest frame.

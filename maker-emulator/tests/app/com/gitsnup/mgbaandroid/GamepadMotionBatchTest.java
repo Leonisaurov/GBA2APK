@@ -16,6 +16,7 @@ public final class GamepadMotionBatchTest {
         analogShoulders();
         remappedShoulders();
         sparseReports();
+        crossSourceHistory();
         sequentialReversal();
         InputState s=new InputState();
         float[] center={0,0,0,0},right={100,0,0,0},upRight={100,-100,0,0},hatLeft={0,0,-100,0};
@@ -168,5 +169,25 @@ public final class GamepadMotionBatchTest {
         s.motion(8,1,0,0,0);
         s.cancelMotion(7);
         check(s.held()==RIGHT&&s.frame()==RIGHT,"device cancel still clears all its channels only");
+    }
+    private static void crossSourceHistory(){
+        InputState s=new InputState();
+        s.motionBatch(7,1,i->200,(sample,channel)->1,1,L,R);
+        check(s.frame()==RIGHT,"newer X source held right");
+        s.motionBatch(7,1,i->195,(sample,channel)->channel==0?-1:1,3,L,R);
+        check(s.held()==(RIGHT|DOWN)&&s.frame()==(RIGHT|DOWN),
+            "older overlapping X must not reverse stick while its first Y is accepted");
+        check(!s.motionBatch(7,1,i->194,(sample,channel)->-1,1,L,R)&&s.frame()==(RIGHT|DOWN),
+            "entirely stale batch does not mark controller used");
+        s.motionBatch(7,1,i->200,(sample,channel)->0,1,L,R);
+        check(s.frame()==DOWN,"same-millisecond sample remains usable");
+        s.motionBatch(8,1,i->100,(sample,channel)->-1,1,L,R);
+        check(s.frame()==(DOWN|LEFT),"other pad has its own chronology");
+        s.disconnect(7);
+        s.motionBatch(7,1,i->80,(sample,channel)->-1,1<<3,L,R);
+        check(s.frame()==(UP|LEFT),"disconnect allows a fresh chronology for the recycled id");
+        s.clear();
+        s.motionBatch(7,1,i->30,(sample,channel)->1,1<<3,L,R);
+        check(s.frame()==DOWN,"global reset retires chronology too");
     }
 }
