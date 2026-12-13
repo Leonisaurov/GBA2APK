@@ -1,8 +1,8 @@
 "use strict";
 // Diagnostic: stock BG enable is not a direct per-row DISPCNT bit.
 // In the pinned renderer enabling waits 3 text rows or 2 bitmap rows for
-// these steady writes. Validate the existing Java final-bit limitation;
-// set GBA_BG_ENABLE_EXPECT_FIXED=1 to require oracle pixels instead.
+// these steady writes. Require both stock/Java to match the oracle;
+// set GBA_BG_ENABLE_EXPECT_FIXED=0 only to diagnose a known old runtime.
 
 const assert=require("node:assert/strict"),fs=require("node:fs"),os=require("node:os"),
     path=require("node:path"),{execFileSync}=require("node:child_process");
@@ -33,7 +33,8 @@ public final class BgEnableProbe {
                 for(int i=0;i<16;i++)g.wh(VRAM+2*i,0x2121);
             }else{
                 g.wh(IO+0x20,0x0100);g.wh(IO+0x26,0x0100);
-                for(int i=0;i<240*160;i++)g.wh(VRAM+2*i,(i&1)!=0?0x4108:0x2010);
+                for(int y=0;y<160;y++)for(int x=0;x<240;x++)
+                    g.wh(VRAM+2*(y*240+x),(1+(x+3*y)%13)*0x421);
             }
             g.stepFrame(20000);
             final boolean[] written={false};
@@ -48,6 +49,7 @@ public final class BgEnableProbe {
             };
             g.stepFrame(20000);
             if(!written[0])throw new AssertionError("not written "+row);
+            if(cut>=160)g.stepFrame(20000); // observe the frame following a VBlank write
             StringBuilder out=new StringBuilder();
             for(int v:g.pixels()){
                 int rgb=(v>>>19&31)|((v>>>11&31)<<5)|((v>>>3&31)<<10);
@@ -59,22 +61,30 @@ public final class BgEnableProbe {
 }
 `;
 const rgb=p=>[p&31,(p>>>5)&31,p>>>10].map(n=>n.toString(32)).join("");
-const image=(rgb(0x2010)+rgb(0x4108)).repeat(120), backdrop=rgb(0x6208).repeat(240);
+const text=(rgb(0x2010)+rgb(0x4108)).repeat(120), backdrop=rgb(0x6208).repeat(240);
+const bitmap=Array.from({length:160},(_,v)=>
+    Array.from({length:240},(_,u)=>rgb((1+(u+3*v)%13)*0x421)).join(""));
+const image=(kind,y)=>kind===0?text:bitmap[y];
 function fixtures(){
     const rows=[],expected=[],immediate=[],final=[];
     for(let thumb=0;thumb<2;thumb++)for(let blank=0;blank<2;blank++)
-    for(let kind=0;kind<2;kind++)for(const initially of [false,true])for(const cut of [21,53,141]){
+    for(let kind=0;kind<2;kind++)for(const initially of [false,true])for(const cut of [21,53,141,200]){
         const base=kind===0?0:3,enable=kind===0?0x100:0x400;
         const old=base|(initially?enable:0),next=old^enable,first=cut+blank;
         // Stock mGBA's mode-specific enable delay is distinct from
         // disabling: at these steady mid-frame writes disable is immediate,
         // while enabling waits three text rows or two bitmap rows.
-        const on=first+(initially?0:kind===0?3:2);
-        const split=at=>Array.from({length:160},(_,y)=>((y<at)===initially)?image:backdrop).join("");
+        // A VBlank change seeds the next frame without a startup delay.
+        const on=cut>=160?0:first+(initially?0:kind===0?3:2);
+        // A disabled affine layer has not advanced its source cursor. The
+        // first enabled screen row therefore reads source row zero.
+        const split=at=>Array.from({length:160},(_,y)=>
+            ((y<at)===initially)?image(kind,initially?y:y-at):backdrop).join("");
         rows.push([thumb,blank,cut,kind,old,next].join(" "));
         expected.push(split(on));
-        immediate.push(split(first));
-        final.push((initially?backdrop:image).repeat(160));
+        immediate.push(split(cut>=160?0:first));
+        final.push(initially?backdrop.repeat(160):
+            Array.from({length:160},(_,y)=>image(kind,y)).join(""));
     }
     return {rows,expected,immediate,final};
 }
@@ -95,7 +105,7 @@ try{
     const file=path.join(tmp,"BgEnableProbe.java");
     fs.writeFileSync(file,probe);
     const {rows,expected,immediate,final}=fixtures();
-    const fixed=process.env.GBA_BG_ENABLE_EXPECT_FIXED==="1";
+    const fixed=process.env.GBA_BG_ENABLE_EXPECT_FIXED!=="0";
     let oldMismatch=0,immediateMismatch=0;
     const matrix=path.join(tmp,"rows");
     fs.writeFileSync(matrix,rows.join("\n")+"\n");
@@ -122,6 +132,6 @@ try{
     }
     assert.equal(immediateMismatch,48,"the immediate per-line model misses every enable transition");
     assert.equal(oldMismatch,fixed?0:96);
-    if(fixed)console.log("APKC_GBA_BG_ENABLE_CPU_SCANLINE_PHASE_OK 96 cases");
-    else console.log("APKC_GBA_BG_ENABLE_KNOWN_GAP stock/model 96 exact; Java final-bit mismatch 96; immediate model mismatch 48");
+    if(fixed)console.log("APKC_GBA_BG_ENABLE_CPU_SCANLINE_PHASE_OK 128 cases (96 visible, 32 VBlank)");
+    else console.log("APKC_GBA_BG_ENABLE_KNOWN_GAP stock/model 128 exact; Java final-bit mismatch 96; immediate model mismatch 48");
 }finally{fs.rmSync(tmp,{recursive:true,force:true});}

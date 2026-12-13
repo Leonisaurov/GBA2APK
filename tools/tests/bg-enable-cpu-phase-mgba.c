@@ -53,7 +53,8 @@ int main(int argc,char **argv) {
             for(unsigned i=0;i<1024;i++)c->busWrite16(c,0x06004000+2*i,0);
         }else{
             c->busWrite16(c,0x04000020,0x0100);c->busWrite16(c,0x04000026,0x0100);
-            for(unsigned i=0;i<240*160;i++)c->busWrite16(c,0x06000000+2*i,(i&1)?0x4108:0x2010);
+            for(unsigned y=0;y<160;y++)for(unsigned x=0;x<240;x++)
+                c->busWrite16(c,0x06000000+2*(y*240+x),(1+(x+3*y)%13)*0x421);
         }
         if(!row(c,160,0)||!row(c,0,0)||!row(c,cut,blank))return 6;
         if(!c->writeRegister(c,"cpsr",&status)||!c->writeRegister(c,"r0",&address)||

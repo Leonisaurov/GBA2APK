@@ -37,7 +37,7 @@ public final class BiosLowPowerProbe {
             for(int enabled:new int[]{0,1,-1}){
                 int top=mode<<14;
                 g.wh(IO+0x88,top|0x3c00|initial);
-                need(g.ldrh(IO+0x88)==(top|initial),"preserve precision, mask unwritable bits");
+                need(g.ldrh(IO+0x88)==(top|(initial&~1)),"preserve PWM and force reserved bias bit zero");
                 g.psr(0x1f|(thumb?32:0));
                 g.R[0]=enabled;g.R[15]=pc;
                 need(Program.run(g,pc|(thumb?1:0))>0,"SoundBias executes");

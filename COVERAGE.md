@@ -81,11 +81,11 @@ estructura y emisión, no reemplaza la comparación con mGBA.
   de estado ARM/Thumb.
 - **Gráficos:** planos y prioridades por línea, ventanas, pendientes
   afines, combinación de sprites y cambios de página en mapa de bits.
-  El diagnóstico separado `tools/tests/check-bg-enable-cpu-phase-mgba.sh`
-  documenta una diferencia todavía abierta: al activar un fondo en medio
-  del cuadro, mGBA espera varias líneas, mientras que Java usa el estado
-  final. No se cuenta como paridad gráfica; usa `GBA_BG_ENABLE_EXPECT_FIXED=1`
-  para exigir coincidencia completa en ese caso.
+  La activación de fondos a mitad de cuadro se verifica en modo 0
+  (texto) y 3 (mapa de bits): se respeta el retraso de tres y dos
+  líneas, respectivamente, y el apagado no cambia líneas ya dibujadas.
+  La comparación no certifica todos los cambios de modo ni el
+  comportamiento dentro de una línea.
 - **Entrada/salida:** puerto desconectado, audio y DMA con datos
   sintéticos. Las pruebas de Timer0 de esta matriz verifican deltas
   concretos entre accesos; no certifican el conteo absoluto de ciclos.

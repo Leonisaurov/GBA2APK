@@ -10,12 +10,15 @@ public final class Game {
     static final int LINE=1232,FRAME=228*LINE,IRQ_RETURN=0x00000138;
     private static final int IRQ_MASK=0x3fff;
     private static final int RECTANGULAR_WINDOW=0x80,OBJ_ALPHA=1<<16,OBJ_OPAQUE=1<<17,OBJ_MOSAIC=1<<18;
-    private static final int RASTER_FIELDS=17,GREEN_MAP_SAMPLE=4,AFFINE_SAMPLE=5,WINDOW_SAMPLE=11,BLEND_SAMPLE=12,MOSAIC_CHAR_SAMPLE=14,DISPLAY_SAMPLE=15,VERTICAL_WINDOW_SAMPLE=16,BITMAP_PAGE_BIT=1<<26,AFFINE_WRAP_BIT=1<<27,AFFINE_CURSOR=H*RASTER_FIELDS;
+    private static final int RASTER_FIELDS=18,GREEN_MAP_SAMPLE=4,AFFINE_SAMPLE=5,WINDOW_SAMPLE=11,BLEND_SAMPLE=12,MOSAIC_CHAR_SAMPLE=14,DISPLAY_SAMPLE=15,VERTICAL_WINDOW_SAMPLE=16,BG_ENABLE_SAMPLE=17,BITMAP_PAGE_BIT=1<<26,AFFINE_WRAP_BIT=1<<27,AFFINE_CURSOR=H*RASTER_FIELDS;
     // A work buffer of stepFrame only; checkpoints are between calls.
     private static final int VISIBLE_COMPLETE=AFFINE_CURSOR+4;
     private static final int OBJ_WINDOW_SAMPLE=1<<31;
     private static final int OBJ_MAPPING_SAMPLE=1<<29,OBJ_ENABLE_SAMPLE=1<<30;
+    private static final int BG_ACTIVE=4;
     private transient int[] activeRaster;
+    // Renderer-only latch lives for the visible portion of a frame.
+    private final byte[] bgEnablePhase=new byte[4];
     private transient byte[][] historicalLayerPalettes;
     private transient int paletteRowsSampled,paletteRowsPreserved;
     private transient int[] completedVisible, drawPixels;
@@ -232,8 +235,11 @@ public final class Game {
         if (budget<1) throw new IllegalArgumentException("Presupuesto inválido");
         revokePrivateLeaf();
         int[] raster=renderOutput?new int[VISIBLE_COMPLETE+1]:null;
-        if(raster!=null)for(int bg=0;bg<2;bg++)for(int axis=0;axis<2;axis++)
-            raster[AFFINE_CURSOR+bg*2+axis]=affineReference(0x28+bg*16+axis*4);
+        if(raster!=null){
+            seedBackgroundEnable();
+            for(int bg=0;bg<2;bg++)for(int axis=0;axis<2;axis++)
+                raster[AFFINE_CURSOR+bg*2+axis]=affineReference(0x28+bg*16+axis*4);
+        }
         activeRaster=raster;
         privateLeafFrame=true;
         try{runFrame(budget,raster);}finally{
@@ -1669,7 +1675,7 @@ public final class Game {
                 // This runtime enters the cartridge after skipping BIOS. No
                 // translated guest runs as BIOS, so the boot-completed byte
                 // stays set; do not expose stale bytes from old checkpoints.
-                if(off==0x300)return 1;
+                if(off>=0x300&&off<=0x303)return off==0x300?1:0;
                 if(off>=8&&off<=0x53)
                     return io[off]&255&(displayControlMask(off&~1)>>>((off&1)*8));
                 return off<io.length ? io[off]&255 : 0;
@@ -2439,7 +2445,10 @@ public final class Game {
         if(off==0x204){put16(io,off,val&0x5fff);return;}
         if(off==0x206)return;
         if(off==0x208){put16(io,off,val&1);return;}
-        if(off==0x300)val=(val&0xff00)|1; // POSTFLG low lane only; HALTCNT is not modeled here.
+        // POSTFLG/HALTCNT are firmware-owned in the stock boot-skip
+        // profile. Cartridge writes don't sleep or latch into readback.
+        // 0x302 is the adjacent explicitly unused halfword.
+        if(off==0x300||off==0x302)return;
         if(off>=0x102&&off<=0x10e&&(off&3)==2){
             int i=(off-0x102)/4,old=raw16(io,off);
             // The count-up selector reads back on all channels in the
@@ -2510,6 +2519,7 @@ public final class Game {
         int cancelChannel=checkTimedDmaControlEdit(off,val,old);
         if(cancelChannel>=0)timedRamDma.cancelBeforeStart(cancelChannel);
         put16(io,off,val);
+        if(activeRaster!=null&&off==0)writeBackgroundEnable(val);
         if(activeRaster!=null&&(off>=0x28&&off<=0x2e||off>=0x38&&off<=0x3e)){
             int bg=(off>>>4)-2,axis=(off>>>2)&1;
             activeRaster[AFFINE_CURSOR+bg*2+axis]=affineReference(off&~3);
@@ -3273,6 +3283,11 @@ public final class Game {
                     // 16..19: text BG color depth; 20..23: BG vertical mosaic;
                     // 24..27: OBJ vertical mosaic; 28..31: BGCNT mosaic enables.
                     raster[line+MOSAIC_CHAR_SAMPLE]=(bgMosaicEnable<<28)|((io[0x4d]&0xf0)<<20)|((io[0x4c]&0xf0)<<16)|(bgColorDepth<<16)|(charBases<<8)|(io[0x4d]&15)|((io[0x4c]&15)<<4);
+                    if(lineNo==0)seedBackgroundEnable();
+                    int backgroundMask=0;
+                    for(int bg=0;bg<4;bg++)if(bgEnablePhase[bg]==BG_ACTIVE)backgroundMask|=1<<bg;
+                    raster[line+BG_ENABLE_SAMPLE]=backgroundMask;
+                    boolean drawing=(io[0]&128)==0;
                     for(int bg=0;bg<2;bg++){
                         int off=0x20+16*bg,p=line+AFFINE_SAMPLE+bg*3,at=AFFINE_CURSOR+bg*2;
                         raster[p]=raster[at];
@@ -3280,9 +3295,13 @@ public final class Game {
                         raster[p+2]=raw16(io,off)|(raw16(io,off+4)<<16);
                         // Advance the internal reference *before* DMA.
                         // A HBlank reference write replaces the next origin.
-                        raster[at]=signedReference(raster[at]+(short)raw16(io,off+2));
-                        raster[at+1]=signedReference(raster[at+1]+(short)raw16(io,off+6));
+                        if(drawing&&(backgroundMask&(4<<bg))!=0){
+                            raster[at]=signedReference(raster[at]+(short)raw16(io,off+2));
+                            raster[at+1]=signedReference(raster[at+1]+(short)raw16(io,off+6));
+                        }
                     }
+                    if(drawing)for(int bg=0;bg<4;bg++)
+                        if(bgEnablePhase[bg]!=0&&bgEnablePhase[bg]<BG_ACTIVE)bgEnablePhase[bg]++;
                 }
                 if((io[4]&16)!=0)flag(1);
                 if(lineNo<H)timedDma(2);
@@ -3386,6 +3405,27 @@ public final class Game {
     }
     private static int layerOf(int p){return p==99?5:(p&15)==0?4:(p&15)-1;}
     private static boolean usesColorEffects(int blend){return (blend&0x3f80)!=0;}
+    private void seedBackgroundEnable(){
+        for(int bg=0;bg<4;bg++)bgEnablePhase[bg]=(byte)((io[1]&(1<<bg))!=0?BG_ACTIVE:0);
+    }
+    private void writeBackgroundEnable(int ctrl){
+        boolean beforeFirstRow=paletteRowsSampled==0;
+        if(activeRaster.length>VISIBLE_COMPLETE&&activeRaster[VISIBLE_COMPLETE]!=0)return; // next frame seeds from DISPCNT
+        for(int bg=0;bg<4;bg++){
+            int phase=bgEnablePhase[bg];
+            if((ctrl&(0x100<<bg))==0){
+                if(beforeFirstRow||phase>0&&phase<BG_ACTIVE)bgEnablePhase[bg]=0;
+                else if(phase==BG_ACTIVE)bgEnablePhase[bg]=-2;
+            }else if(phase<=0){
+                // Re-enabling during short drain resumes the active state.
+                bgEnablePhase[bg]=(byte)(beforeFirstRow||phase<0?BG_ACTIVE:(ctrl&7)>2?2:1);
+            }
+        }
+    }
+    private static int backgroundMask(int ctrl,int[] raster,int line){
+        return raster==null||(raster[line+DISPLAY_SAMPLE]&3)==0?
+            (ctrl>>>8)&15:raster[line+BG_ENABLE_SAMPLE];
+    }
     private static boolean forcedBlank(int ctrl,int[] raster,int y){
         int sample=raster==null?0:raster[y*RASTER_FIELDS+DISPLAY_SAMPLE]&3;
         return sample==0?(ctrl&128)!=0:sample==2;
@@ -3427,11 +3467,15 @@ public final class Game {
         if(raster!=null)for(int y=0;y<H&&!effects;y++)effects=usesColorEffects(raster[y*RASTER_FIELDS+BLEND_SAMPLE]);
         Arrays.fill(drawPixels,back);Arrays.fill(priority,99);
         if(effects){Arrays.fill(bottomPri,99);Arrays.fill(bottomColor,back);}
-        if(mode>=3 && mode<=5 && (ctrl&0x400)!=0)bitmap(ctrl,mode,raster);
+        int backgrounds=0;
+        for(int y=0;y<H&&backgrounds!=15;y++)
+            backgrounds|=backgroundMask(ctrl,raster,y*RASTER_FIELDS);
+        if(mode>=3 && mode<=5 && (backgrounds&4)!=0)bitmap(ctrl,mode,raster);
         else if(mode<3){
-            for(int bg=0;bg<(mode==0?4:mode==1?2:0);bg++)if((ctrl&(0x100<<bg))!=0)tiles(bg,raster);
-            if(mode!=0&&(ctrl&0x400)!=0)affine(2,raster);
-            if(mode==2&&(ctrl&0x800)!=0)affine(3,raster);
+            for(int bg=0;bg<(mode==0?4:mode==1?2:0);bg++)
+                if((backgrounds&(1<<bg))!=0)tiles(ctrl,bg,raster);
+            if(mode!=0&&(backgrounds&4)!=0)affine(ctrl,2,raster);
+            if(mode==2&&(backgrounds&8)!=0)affine(ctrl,3,raster);
         }
         if(sprites){Arrays.fill(objPri,99);Arrays.fill(objColor,0);objects(ctrl,mode,false,raster);}
         int fixedMosaic=io[0x4d]&15;
@@ -3505,6 +3549,7 @@ public final class Game {
         int dx=raw16(io,0x20)|(raw16(io,0x24)<<16),pb=(short)raw16(io,0x22),pd=(short)raw16(io,0x26);
         int cfg=raw16(io,12),ox=affineReference(0x28),oy=affineReference(0x2c);
         for(int y=0;y<H;y++){
+            if((backgroundMask(ctrl,raster,y*RASTER_FIELDS)&4)==0)continue;
             int mh=bgMosaicSize(cfg,2,raster,y,false),mv=bgMosaicSize(cfg,2,raster,y,true);
             int display=raster==null?0:raster[y*RASTER_FIELDS+DISPLAY_SAMPLE];
             boolean secondPage=(display&3)==0?(ctrl&16)!=0:(display&BITMAP_PAGE_BIT)!=0;
@@ -3546,10 +3591,11 @@ public final class Game {
             (raster[line+MOSAIC_CHAR_SAMPLE]>>>(8+2*bg))&3:(cfg>>>2)&3;
         return selector*0x4000;
     }
-    private void tiles(int bg,int[] raster) {
+    private void tiles(int ctrl,int bg,int[] raster) {
         int cfg=raw16(io,8+2*bg);
         int h=raw16(io,16+4*bg)&511,v=raw16(io,18+4*bg)&511;
         for(int y=0;y<H;y++){
+            if((backgroundMask(ctrl,raster,y*RASTER_FIELDS)&(1<<bg))==0)continue;
             int mh=bgMosaicSize(cfg,bg,raster,y,false),mv=bgMosaicSize(cfg,bg,raster,y,true);
             int line=y*RASTER_FIELDS,size=bgSizeField(cfg,bg,raster,y);
             int cols=(size&1)!=0?512:256,rows=(size&2)!=0?512:256;
@@ -3570,11 +3616,12 @@ public final class Game {
             }
         }
     }
-    private void affine(int bg,int[] raster){
+    private void affine(int ctrl,int bg,int[] raster){
         int off=0x20+(bg-2)*0x10,cfg=raw16(io,8+bg*2);
         int dx=raw16(io,off)|(raw16(io,off+4)<<16),pb=(short)raw16(io,off+2),pd=(short)raw16(io,off+6);
         int ox=affineReference(off+8),oy=affineReference(off+12),sample=AFFINE_SAMPLE+(bg-2)*3;
         for(int y=0;y<H;y++){
+            if((backgroundMask(ctrl,raster,y*RASTER_FIELDS)&(1<<bg))==0)continue;
             int display=raster==null?0:raster[y*RASTER_FIELDS+DISPLAY_SAMPLE];
             boolean wrap=(display&3)==0?(cfg&0x2000)!=0:(display&(AFFINE_WRAP_BIT<<(bg-2)))!=0;
             int size=128<<bgSizeField(cfg,bg,raster,y);

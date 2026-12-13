@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Standalone diagnostic, not an aggregate green gate; original synthetic cartridge only.
+# Standalone differential with an original synthetic cartridge.
 set -Eeuo pipefail
 if [[ $# != 2 ]]; then
     printf 'Usage: %s mGBA-0.10.5-source static-build-directory\n' "$0" >&2

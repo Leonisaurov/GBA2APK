@@ -957,6 +957,29 @@ function classify(rom,bank,details=false){
                 }
                 if(!admitted)findings.add("control ARM indirecto");
                 next=cond!==14;
+            }else if(cond<15&&(instr&0x0e1ffff0)===0x000ff060&&
+                ((instr>>>21&15)===2||(instr>>>21&15)===4)){
+                // RRX depends on the live C flag. Prove clear carry from
+                // the contiguous unconditional MOV/CMP pair and require
+                // that carry again at the consuming conditional transfer.
+                const rm=instr&15,move=prev===p-4&&p-8>=start?w(p-8):0,cmp=w(p-4);
+                let admitted=false;
+                if(rm<13&&(move&0xfffff000)>>>0===((0xe3a00000|(rm<<12))>>>0)&&
+                    (cmp&0xfffff000)>>>0===((0xe3500000|(rm<<16))>>>0)&&
+                    origins.get(prev*2)?.size===1&&origins.get(prev*2).has(p-8)){
+                    const decode=word=>{const byte=word&255,n=(word>>>8&15)*2;return ((byte>>>n)|(byte<<((32-n)&31)))>>>0;};
+                    const value=decode(move),limit=decode(cmp),delta=value>>>1,
+                        target=p+8+((instr>>>21&15)===4?delta:-delta);
+                    if(value<limit&&delta<=bank.bytes&&!(target&3)&&target>=start&&target+4<=end&&
+                        (target+4<=p-8||target>=p+4)){
+                        links.set(prev*2,p-8);links.set(key,prev);edge(target,false);
+                        guardedCalls.push({offset:p-start,reg:rm,target:value,carryClear:true,
+                            ...(cond===14?{}:{condition:cond})});
+                        admitted=true;
+                    }
+                }
+                if(!admitted)findings.add("control ARM indirecto");
+                next=cond!==14;
             }else if((instr&0x0e1ff010)===0x000ff000&&((instr>>>21&15)===2||(instr>>>21&15)===4)&&
                 (instr&15)<13&&prev===p-4&&
                 (w(prev)&0xfffff000)===((0xe3a00000|((instr&15)<<12))|0)){
