@@ -180,20 +180,26 @@ function classify(rom,bank,details=false){
             (producer!==prev&&(at<p+2&&at+4>producer||target<p+2&&target+width>producer)))return null;
         return {value,target,thumb,producer};
     }
-    function thumbHighAdrTarget(p,rm,prev){
-        if(rm<8||rm>=13||prev!==p-2||p-4<start||((start^bank.dest)&3)!==0)return null;
-        const alias=h(prev),src=(alias>>>3)&15;
-        if(src>=8||alias!==(0x4680|(src<<3)|(rm&7)))return null;
-        let adr=p-4,tag=0;
-        if(h(adr)===(0x3001|(src<<8))||h(adr)===(0x3003|(src<<8))){
-            tag=h(adr)&3;adr-=2;
-        }
+    function thumbAdrTarget(p,rm,prev,keepThumb=false){
+        if(rm>=13||(!keepThumb&&rm<8)||prev!==p-2||prev<start||
+            ((start^bank.dest)&3)!==0)return null;
         const before=(node,from)=>origins.get(node*2+1)?.size===1&&origins.get(node*2+1).has(from);
-        if(adr<start||(h(adr)&0xff00)!==(0xa000|(src<<8))||!before(prev,p-4)||
-            (tag&&!before(p-4,adr)))return null;
-        const target=((adr+4)&~3)+4*(h(adr)&255)+(tag&2),width=tag?2:4;
+        let adr=prev,src=rm,tag=0;
+        if(rm>=8){
+            const alias=h(prev);
+            src=(alias>>>3)&15;adr-=2;
+            if(adr<start||src>=8||alias!==(0x4680|(src<<3)|(rm&7))||!before(prev,adr))return null;
+        }
+        const op=h(adr),adjustment=op&3;
+        if((op&0xfffc)===(0x3000|(src<<8))&&adjustment&&(keepThumb||(adjustment&1))){
+            tag=adjustment;
+            if(adr-2<start||!before(adr,adr-2))return null;
+            adr-=2;
+        }
+        if((h(adr)&0xff00)!==(0xa000|(src<<8)))return null;
+        const target=((adr+4)&~3)+4*(h(adr)&255)+(tag&2),thumb=keepThumb||!!tag,width=thumb?2:4;
         if(target<p+2||target+width>end)return null;
-        return {adr,target,thumb:!!tag,value:bank.dest+target-start+(tag&1)};
+        return {adr,target,thumb,value:bank.dest+target-start+(tag&1)};
     }
     function thumbLocalLiteralDisplacement(p,rm,prev){
         if(rm>=13||prev!==p-2||((start^bank.dest)&3)!==0)return null;
@@ -379,7 +385,7 @@ function classify(rom,bank,details=false){
                 edge(p+4+2*signed(instr&255,8),true);
             }else if((instr&0xff87)===0x4700){
                 const rm=(instr>>>3)&15,localLiteral=thumbLiteralTarget(p,rm,prev),
-                    highAdr=thumbHighAdrTarget(p,rm,prev);
+                    highAdr=thumbAdrTarget(p,rm,prev);
                 if(rm===15){
                     edge((p+4)&~3,false);stateChanges.add(bank.dest+p-start);
                 }else if(rm<13&&prev===p-2&&h(prev)===(0x4678|(rm&7)|((rm&8)<<4))){
@@ -409,8 +415,8 @@ function classify(rom,bank,details=false){
                 }else if(highAdr){
                     // The relocated ADR and its optional tag update stay
                     // live. BX uses the real alias value and selects ISA.
-                    if(highAdr.adr<p-4)links.set((p-4)*2+1,highAdr.adr);
-                    links.set(prev*2+1,p-4);links.set(key,prev);
+                    for(let node=highAdr.adr+2;node<=prev;node+=2)links.set(node*2+1,node-2);
+                    links.set(key,prev);
                     edge(highAdr.target,highAdr.thumb);
                     if(!highAdr.thumb)stateChanges.add(bank.dest+p-start);
                     guardedCalls.push({offset:p-start,reg:rm,target:highAdr.value});
@@ -527,8 +533,17 @@ function classify(rom,bank,details=false){
                 }else findings.add("control Thumb indirecto");
                 next=false;
             }else if((instr&0xff87)===0x4687&&instr!==0x46ff){
-                const rm=(instr>>>3)&15,local=thumbLiteralTarget(p,rm,prev,true);
-                if(local){
+                const rm=(instr>>>3)&15,local=thumbLiteralTarget(p,rm,prev,true),
+                    adr=thumbAdrTarget(p,rm,prev,true);
+                if(adr){
+                    // A relocated ADR forms an absolute Thumb byte address.
+                    // MOV PC ignores bit 0 without exchanging instruction
+                    // sets, unlike BX; preserve the MOV and any adjustment.
+                    for(let node=adr.adr+2;node<=prev;node+=2)links.set(node*2+1,node-2);
+                    links.set(key,prev);edge(adr.target,true);
+                    const addr=adr.value&~1;
+                    guardedCalls.push({offset:p-start,reg:rm,targets:[addr,(addr|1)>>>0]});
+                }else if(local){
                     // Unlike BX, MOV PC ignores bit 0 and never switches ISA.
                     // Keep the live RAM load and permit only the same address.
                     const addr=local.value&~1;

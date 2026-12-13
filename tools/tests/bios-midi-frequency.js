@@ -72,7 +72,8 @@ try{
         // Ephemeral lab overlay only: the repository Game.swi remains unchanged.
         const original=path.join(runtime,"Game.java"), overlay=path.join(temp,"Game.java");
         const marker="    private static final int[] ARC_COEFFICIENTS";
-        const src=fs.readFileSync(original,"utf8");
+        const src=fs.readFileSync(original,"utf8")
+            .replace(/^            case 0x1f:biosMidiOctave\(\);return;\n/m,"");
         const fallback='            default:unsupported("BIOS SWI ';
         assert.equal(src.split(marker).length,2);
         assert.equal(src.split(fallback).length,2);
@@ -84,7 +85,8 @@ try{
     let accepted=0,rejected=0,mga=0,hostRounding=0,missing=0;
     for(const thumb of [false,true])for(const swap of [false,true]){
         const address=swap?0x03001730:0x02001730;
-        const cases=[...vectors.map(([word,key,fine])=>[address,key,fine,word]),...denied].slice(0,baseline?1:undefined);
+        const cases=[...vectors.map(([word,key,fine])=>[address,key,fine,word]),...denied]
+            .slice(baseline?1:0,baseline?2:undefined);
         for(const c of cases){
             const [wave,key,fine,word]=c, d=fs.mkdtempSync(path.join(temp,"probe-")),
                 cart=path.join(d,"wave.gba"),out=path.join(d,"java"),classes=path.join(d,"bin");
@@ -109,7 +111,7 @@ try{
                 "jdk.compiler/com.sun.tools.javac.Main","-source","8","-target","8","-d",classes,
                 ...sources(out),...files,test]);
             const actual=run(java,["-XX:-UsePerfData","-cp",classes,"com.gba2apk.game.MidiProbe",...[wave,key,fine].map(hex)]);
-            if(baseline){assert.ok(actual.includes("BIOS SWI 1f en"),actual);missing++;}
+            if(baseline){assert.ok(actual.includes("BIOS SWI 1f en")||actual.includes("tono fuera de una octava exacta"),actual);missing++;}
             else if(want===null){assert.ok(actual.includes("MidiKey2Freq"),actual);rejected++;}
             else {assert.equal(actual,want,[thumb,swap,...c].map(String).join(" "));accepted++;}
         }

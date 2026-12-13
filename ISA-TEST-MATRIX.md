@@ -54,3 +54,18 @@ repetir esto último, ejecuta el comando con un JDK completo, sin adaptador.
 La muestra ARM no es exhaustiva. Esta matriz no prueba temporización
 física, un juego entero, la compilación APK ni Android. El comparador
 externo FuzzARM no se ejecuta en esta matriz.
+
+## Contraste breve con mGBA
+
+Para reproducir juntos un salto Thumb desde RAM, el borrado selectivo de
+memoria de BIOS y los coeficientes alfa durante el dibujo, usa una copia
+sin cambios del código de mGBA 0.10.5 y la carpeta donde se compiló
+`libmgba.a` de esa misma revisión:
+
+```sh
+tools/tests/check-detached-stock-mgba-smoke.sh /ruta/mgba /ruta/build-mgba
+```
+
+La prueba fija la revisión del árbol local de mGBA y genera sus propias
+entradas. No descarga juegos ni sustituye la matriz ISA. El directorio
+de compilación debe corresponder a ese mismo árbol.

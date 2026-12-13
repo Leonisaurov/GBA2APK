@@ -6,7 +6,7 @@ const assert=require("node:assert/strict"),fs=require("node:fs"),os=require("nod
 const root=path.resolve(__dirname,"../.."),tmp=fs.mkdtempSync(path.join(os.tmpdir(),"gba-bldalpha-phase-")),
     oracle=process.argv[2]&&path.resolve(process.argv[2]),java=process.env.JAVA_HOME?
         path.join(process.env.JAVA_HOME,"bin/java"):"java";
-if(!oracle||process.argv.length!==3)throw new Error("usage: node detached-bldcnt-cpu-phase.js oracle");
+if(!oracle||process.argv.length!==3)throw new Error("usage: node detached-bldalpha-cpu-phase.js oracle");
 const run=(bin,args)=>execFileSync(bin,args,{cwd:root,timeout:80000,encoding:"utf8",maxBuffer:4*1024*1024}).trim();
 const src=d=>fs.readdirSync(d).filter(n=>n.endsWith(".java")).map(n=>path.join(d,n));
 const probe=`

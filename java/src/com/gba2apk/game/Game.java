@@ -13,6 +13,7 @@ public final class Game {
     private static final int RASTER_FIELDS=17,GREEN_MAP_SAMPLE=4,AFFINE_SAMPLE=5,WINDOW_SAMPLE=11,BLEND_SAMPLE=12,MOSAIC_CHAR_SAMPLE=14,DISPLAY_SAMPLE=15,VERTICAL_WINDOW_SAMPLE=16,BITMAP_PAGE_BIT=1<<26,AFFINE_WRAP_BIT=1<<27,AFFINE_CURSOR=H*RASTER_FIELDS;
     // A work buffer of stepFrame only; checkpoints are between calls.
     private static final int VISIBLE_COMPLETE=AFFINE_CURSOR+4;
+    private static final int OBJ_WINDOW_SAMPLE=1<<31;
     private transient int[] activeRaster;
     private transient byte[][] historicalLayerPalettes;
     private transient int paletteRowsSampled,paletteRowsPreserved;
@@ -943,8 +944,24 @@ public final class Game {
                 // resampling are outside this host PCM model.
                 put16(io,0x88,(raw16(io,0x88)&0xc000)|(R[0]==0?0:0x200));
                 return;
+            case 0x1f:biosMidiOctave();return;
             default:unsupported("BIOS SWI "+Integer.toHexString(no)+" en "+Integer.toHexString(address));
         }
+    }
+
+    private void biosMidiOctave(){
+        int wave=R[0],key=R[1],fine=R[2];
+        // A detached WAV index cannot stand for unproved ROM data. Keep this
+        // profile to aligned canonical WRAM, outside the BIOS reservation.
+        if((wave&3)!=0||!((wave>=0x02000000&&wave<=0x0203fff8)||
+                (wave>=0x03000000&&wave<=0x03007df8))||key<0||key>127||fine<0||fine>255)
+            unsupported("BIOS MidiKey2Freq: cabecera WRAM o tono fuera de rango");
+        // Stock GBA HLE computes exp2f with single precision. Limit this
+        // path to exact powers of two, where libm variation cannot alter
+        // the result; fine pitches need an independent rounding contract.
+        if(fine!=0||key%12!=0)unsupported("BIOS MidiKey2Freq: tono fuera de una octava exacta");
+        int scale=1<<((180-key)/12);
+        R[0]=(int)((float)Integer.toUnsignedLong(rw(wave+4))/scale);
     }
 
     private static final int[] ARC_COEFFICIENTS={0xa9,0x390,0x91c,0xfb6,0x16aa,0x2081,0x3651,0xa2f9};
@@ -3154,7 +3171,7 @@ public final class Game {
                     }
                     // Bits 0..1 are sample status, 2..17 the backdrop,
                     // 18..25 the BG priorities, 26 the bitmap page, 27..28 affine wrap,
-                    // and 29..30 rectangular window enable.
+                    // 29..30 rectangular windows, and 31 effective OBJ window.
                     int priorities=0,charBases=0,mapBases=0,bgSizes=0,bgColorDepth=0,bgMosaicEnable=0;
                     for(int bg=0;bg<4;bg++){
                         int config=io[8+bg*2]&255;
@@ -3170,7 +3187,8 @@ public final class Game {
                     raster[line+GREEN_MAP_SAMPLE]=(bgSizes<<21)|(mapBases<<1)|(io[2]&1);
                     int bitmapPage=(io[0]&16)!=0?BITMAP_PAGE_BIT:0;
                     int wrap=((io[0x0d]>>>5)&1)|(((io[0x0f]>>>5)&1)<<1);
-                    raster[line+DISPLAY_SAMPLE]=((io[1]&0x60)<<24)|bitmapPage|(wrap*AFFINE_WRAP_BIT)|(priorities<<18)|(raw16(palette,0)<<2)|(1+((io[0]>>>7)&1));
+                    int objWindow=(io[1]&0x90)==0x90?OBJ_WINDOW_SAMPLE:0;
+                    raster[line+DISPLAY_SAMPLE]=objWindow|((io[1]&0x60)<<24)|bitmapPage|(wrap*AFFINE_WRAP_BIT)|(priorities<<18)|(raw16(palette,0)<<2)|(1+((io[0]>>>7)&1));
                     if(raster==activeRaster)paletteRowsSampled=lineNo+1;
                     raster[line+WINDOW_SAMPLE]=raw16(io,0x40)|(raw16(io,0x42)<<16);
                     raster[line+VERTICAL_WINDOW_SAMPLE]=raw16(io,0x44)|(raw16(io,0x46)<<16);
@@ -3246,14 +3264,18 @@ public final class Game {
         int sample=raster==null?0:raster[line+DISPLAY_SAMPLE];
         return (sample&3)==0?ctrl&0x6000:(sample>>>16)&0x6000;
     }
-    private void defineWindows(int ctrl,int[] raster,boolean objectWindow){
+    private static boolean objectWindowEnable(int ctrl,int[] raster,int line){
+        int sample=raster==null?0:raster[line+DISPLAY_SAMPLE];
+        return (sample&3)==0?(ctrl&0x9000)==0x9000:(sample&OBJ_WINDOW_SAMPLE)!=0;
+    }
+    private void defineWindows(int ctrl,int[] raster){
         int horizontal=raw16(io,0x40)|(raw16(io,0x42)<<16),
             vertical=raw16(io,0x44)|(raw16(io,0x46)<<16);
         int fixedMasks=currentWindowMasks();
         for(int y=0;y<H;y++){
             int line=y*RASTER_FIELDS,masks=lineWindowMasks(raster,line,fixedMasks);
             int enable=rectangleEnable(ctrl,raster,line);
-            if(enable==0&&!objectWindow){
+            if(enable==0&&!objectWindowEnable(ctrl,raster,line)){
                 // No window active: layers and effects are unrestricted.
                 Arrays.fill(windows,y*W,(y+1)*W,(byte)63);
                 continue;
@@ -3309,12 +3331,16 @@ public final class Game {
             while(y<H&&forcedBlank(ctrl,raster,y))y++;
             if(y==H){Arrays.fill(drawPixels,-1);return;}
         }
-        boolean objectWindow=(ctrl&0x9000)==0x9000;
-        windowed=objectWindow||(raster==null&&(ctrl&0x6000)!=0);
-        if(raster!=null)for(int y=0;y<H&&!windowed;y++)
-            windowed=rectangleEnable(ctrl,raster,y*RASTER_FIELDS)!=0;
+        boolean objectWindow=raster==null&&objectWindowEnable(ctrl,null,0);
+        windowed=raster==null&&(ctrl&0x6000)!=0;
+        if(raster!=null)for(int y=0;y<H&&!(objectWindow&&windowed);y++){
+            int line=y*RASTER_FIELDS;
+            objectWindow|=objectWindowEnable(ctrl,raster,line);
+            windowed|=rectangleEnable(ctrl,raster,line)!=0;
+        }
+        windowed|=objectWindow;
         if(windowed){
-            defineWindows(ctrl,raster,objectWindow);
+            defineWindows(ctrl,raster);
             if(objectWindow)objects(ctrl,mode,true,raster);
         }
         int fixedBlend=raw16(io,0x50)|(raw16(io,0x52)<<16),fixedY=io[0x54]&31;
@@ -3370,7 +3396,7 @@ public final class Game {
         // writes during drawing are still represented by one sample per line.
         for(int y=0;y<H;y++){
             // Forced blank is white output, not a layer or a blend input.
-            // Only this bit is sampled; other DISPCNT bits still use final state.
+            // Use the scanline sample instead of the final blank state.
             if(forcedBlank(ctrl,raster,y)){Arrays.fill(drawPixels,y*W,(y+1)*W,-1);continue;}
             if(!(raster==null?(io[2]&1)!=0:(raster[y*RASTER_FIELDS+GREEN_MAP_SAMPLE]&1)!=0))continue;
             for(int i=y*W;i<(y+1)*W;i+=2){
@@ -3515,6 +3541,7 @@ public final class Game {
               // Keep the true output bounds and Y. Sample a screen-aligned
               // line, clamped to this OBJ's top, before either transform.
               int line=(oy+y)*RASTER_FIELDS;
+              if(maskOnly&&!objectWindowEnable(ctrl,raster,line))continue;
               int height=(raster==null||(raster[line+DISPLAY_SAMPLE]&3)==0)?fixedHeight:
                   1+(raster[line+MOSAIC_CHAR_SAMPLE]>>>24&15);
               int sampleY=(a0&0x1000)==0?y:Math.max(0,mosaicAnchor(oy+y,height)-oy);
