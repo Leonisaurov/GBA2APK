@@ -482,6 +482,32 @@ public final class DirectLinkLoopbackCutTest {
                     "the current invitation must still support explicit cancellation");
         }
     }
+    static void deferredAutoSaveCanRunAfterActualDisconnect()throws Exception{
+        // This tests the production schedule and cable owner. Activity calls
+        // the schedule only on a displayed frame, not a native WAIT/YIELD.
+        DirectAutoSaveSchedule saves=new DirectAutoSaveSchedule();
+        DirectLinkFrameExitTest.Core core=new DirectLinkFrameExitTest.Core();
+        DirectLinkOwner link=new DirectLinkOwner(core);
+        int[] pixels=new int[1];
+        check(!saves.shouldSave(1000,false)&&!saves.shouldSave(30999,false),
+                "startup may not save before the first interval");
+        try(Pair p=new Pair()){
+            check(link.start(1,0,p.channel),"start actual local cable wire");
+            p.send(mode(1,true));
+            check(link.render(1,0,pixels,31000)==1&&link.running(),
+                    "cable advances a display frame while the autosave is due");
+            expect(p,DirectLinkOwner.MODE,1,1);
+            check(!saves.shouldSave(31000,link.running())&&!saves.shouldSave(60000,link.running()),
+                    "a due autosave ran while the cable was live");
+            p.peer.shutdownOutput();p.awaitClosed();
+            check(link.render(1,0,pixels,60001)==DirectLinkOwner.SOLO
+                    &&!link.running()&&core.cancels==1,"remote FIN did not retire Link before solo frame");
+            check(saves.shouldSave(60001,link.running()),
+                    "Link consumed the pending autosave instead of deferring it to the first eligible frame");
+            check(!saves.shouldSave(60001,false)&&!saves.shouldSave(90000,false)
+                    &&saves.shouldSave(90001,false),"deferred autosave must be unique and establish the next interval");
+        }
+    }
     public static void main(String[] args)throws Exception{
         Core core=new Core();
         DirectLinkOwner link=new DirectLinkOwner(core);
@@ -524,6 +550,8 @@ public final class DirectLinkLoopbackCutTest {
         System.out.println("PASS Link rejects admission if the wire closes during native begin; only owned reservations retire");
         delayedHostInvitationCallbacksCannotTouchReplacement();
         System.out.println("PASS stale host invitation Cancel/Copy actions cannot retire a replacement TCP wire or write the clipboard");
+        deferredAutoSaveCanRunAfterActualDisconnect();
+        System.out.println("PASS first eligible solo frame after TCP FIN recovers one deferred autosave");
         System.out.println("PASS Link RX backpressure preserves 35 TCP events in order and closes while saturated");
         System.out.println("PASS Link checks the full buffered receive batch before expiring, but notices do not extend the deadline");
         System.out.println("PASS Link back-to-back host clocks have independent timeouts; refused answers cannot extend wait");

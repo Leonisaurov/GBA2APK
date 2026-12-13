@@ -15,6 +15,7 @@ public final class GamepadMotionBatchTest {
     public static void main(String[] args){
         analogShoulders();
         remappedShoulders();
+        sparseReports();
         sequentialReversal();
         InputState s=new InputState();
         float[] center={0,0,0,0},right={100,0,0,0},upRight={100,-100,0,0},hatLeft={0,0,-100,0};
@@ -149,5 +150,23 @@ public final class GamepadMotionBatchTest {
         check(s.frame()==0,"mapped analog direction participates in contradiction policy");
         s.disconnect(7);
         check(s.frame()==LEFT,"disconnect drops remapped analog motion only from its own controller");
+    }
+    private static void sparseReports(){
+        InputState s=new InputState();
+        s.motionBatch(7,1,null,(sample,channel)->channel==0?-1:channel==4?1:0,63,L,R);
+        check(s.frame()==(LEFT|L),"initial axes on dual-source pad");
+        check(s.motionBatch(7,1,null,(sample,channel)->{
+            if(channel!=3)throw new AssertionError("absent channels must not be sampled");
+            return 1;
+        },1<<3,L,R),"separate hat-only source is recognized");
+        check(s.held()==(LEFT|L|DOWN)&&s.frame()==(LEFT|L|DOWN),
+            "missing channels in a different report do not release held axes or triggers");
+        s.motionBatch(7,1,null,(sample,channel)->0,1<<0,L,R);
+        check(s.frame()==(L|DOWN),"an explicit neutral releases only that reported axis");
+        check(!s.motionBatch(7,1,null,(sample,channel)->1,0,L,R)&&s.frame()==(L|DOWN),
+            "source with no recognized axes does not modify a controller");
+        s.motion(8,1,0,0,0);
+        s.cancelMotion(7);
+        check(s.held()==RIGHT&&s.frame()==RIGHT,"device cancel still clears all its channels only");
     }
 }

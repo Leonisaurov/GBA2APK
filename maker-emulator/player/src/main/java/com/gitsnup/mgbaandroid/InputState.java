@@ -5,7 +5,7 @@ import java.util.Map;
 /** Merges independent sources; native consumes GBA active-high key mask once per frame. */
 public final class InputState {
     public static final int A=1,B=2,SELECT=4,START=8,RIGHT=16,LEFT=32,UP=64,DOWN=128,R=256,L=512,ALL=1023;
-    private static final int H=RIGHT|LEFT,V=UP|DOWN;
+    private static final int H=RIGHT|LEFT,V=UP|DOWN,ALL_AXES=0x3f;
     private final Map<Integer,Integer> touch=new HashMap<>();
     private final Map<Long,Integer> key=new HashMap<>();
     private final Map<Long,Long> heldHidGesture=new HashMap<>();
@@ -108,25 +108,26 @@ public final class InputState {
         if(v<=-((prev&neg)!=0?.35f:.55f))return neg;
         return 0;
     }
-    private static void axes(Map<Integer,Integer> map,int device,float x,float y){
-        int old=map.getOrDefault(device,0);
-        set(map,device,direction(x,old,LEFT,RIGHT)|direction(y,old,UP,DOWN));
+    private static int axisBits(int old,float x,float y,int channels){
+        return ((channels&1)!=0?direction(x,old,LEFT,RIGHT):old&H)
+            |((channels&2)!=0?direction(y,old,UP,DOWN):old&V);
     }
     public synchronized void motion(int device,float ax,float ay,float hx,float hy){
-        motion(device,ax,ay,hx,hy,0,0,L,R);
+        motion(device,ax,ay,hx,hy,0,0,L,R,ALL_AXES);
     }
     private static int shoulder(float value,int old,int bit){
         return Float.isFinite(value)&&value>=((old&bit)!=0?.35f:.55f)?bit:0;
     }
-    private void motion(int device,float ax,float ay,float hx,float hy,float lt,float rt,int leftTarget,int rightTarget){
+    private void motion(int device,float ax,float ay,float hx,float hy,float lt,float rt,int leftTarget,int rightTarget,int channels){
         int old=axis.getOrDefault(device,0);
         int previous=old|hat.getOrDefault(device,0);
-        set(axis,device,direction(ax,old,LEFT,RIGHT)|direction(ay,old,UP,DOWN));
+        set(axis,device,axisBits(old,ax,ay,channels));
         int oldTriggers=physicalTriggers.getOrDefault(device,0);
-        int triggers=shoulder(lt,oldTriggers,L)|shoulder(rt,oldTriggers,R);
+        int triggers=((channels&16)!=0?shoulder(lt,oldTriggers,L):oldTriggers&L)
+            |((channels&32)!=0?shoulder(rt,oldTriggers,R):oldTriggers&R);
         set(physicalTriggers,device,triggers);
         set(mappedTriggers,device,((triggers&L)!=0?leftTarget:0)|((triggers&R)!=0?rightTarget:0));
-        axes(hat,device,hx,hy);
+        set(hat,device,axisBits(hat.getOrDefault(device,0),hx,hy,channels>>2));
         // Two separate same-pad taps (with neutral in between) are not
         // simultaneous. Keep the newer one on its axis. A direct reversal,
         // truly simultaneous opposites, and other pads retain their policy.
@@ -155,14 +156,26 @@ public final class InputState {
     }
     synchronized boolean motionBatch(int device,int count,MotionSampleTimes times,MotionSamples samples,
                                      boolean shoulders,int leftTarget,int rightTarget){
+        return motionBatch(device,count,times,
+            (sample,channel)->channel<4||shoulders?samples.axis(sample,channel):0,
+            ALL_AXES,leftTarget,rightTarget);
+    }
+    private static float sample(MotionSamples samples,int i,int channels,int channel){
+        return (channels&(1<<channel))!=0?samples.axis(i,channel):0;
+    }
+    /** Channel mask distinguishes an axis missing from this HID source from a neutral sample. */
+    synchronized boolean motionBatch(int device,int count,MotionSampleTimes times,MotionSamples samples,
+                                     int channels,int leftTarget,int rightTarget){
+        if(channels==0)return false;
         boolean moved=false;
         Long cutoff=canceledMotionAt.get(device);
         for(int i=0;i<count;i++){
             if(cutoff!=null&&times!=null&&times.uptimeMillis(i)<=cutoff)continue;
-            float ax=samples.axis(i,0),ay=samples.axis(i,1),hx=samples.axis(i,2),hy=samples.axis(i,3);
-            float lt=shoulders?samples.axis(i,4):0,rt=shoulders?samples.axis(i,5):0;
+            float ax=sample(samples,i,channels,0),ay=sample(samples,i,channels,1);
+            float hx=sample(samples,i,channels,2),hy=sample(samples,i,channels,3);
+            float lt=sample(samples,i,channels,4),rt=sample(samples,i,channels,5);
             if(Math.abs(ax)>=.55f||Math.abs(ay)>=.55f||Math.abs(hx)>=.55f||Math.abs(hy)>=.55f||lt>=.55f||rt>=.55f)moved=true;
-            motion(device,ax,ay,hx,hy,lt,rt,leftTarget,rightTarget);
+            motion(device,ax,ay,hx,hy,lt,rt,leftTarget,rightTarget,channels);
         }
         return moved;
     }

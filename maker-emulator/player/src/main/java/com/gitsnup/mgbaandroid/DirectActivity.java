@@ -225,7 +225,7 @@ public final class DirectActivity extends Activity implements InputManager.Input
     private static final int DEFAULT_FAST=4;
     private volatile int activeSpeed=FramePacer.NORMAL;
     private int preferredSpeed=DEFAULT_FAST;
-    private long nextAuto;
+    private final DirectAutoSaveSchedule autoSave=new DirectAutoSaveSchedule();
     private static final String RESUME_ON_OPEN="resume-on-open";
     private boolean resumeOnOpen;
     private DirectAudio audio;
@@ -309,11 +309,7 @@ public final class DirectActivity extends Activity implements InputManager.Input
             rumble.ownerFrame(core);
             synchronized(bitmapLock){game.setPixels(pixels,0,240,0,0,240,160);fresh=true;}
             if(!reported){reported=true;Log.i(TAG,"Decoded first mGBA frame "+frame);}
-            long now=SystemClock.uptimeMillis();
-            if(now>=nextAuto){
-                if(nextAuto!=0 && !linkControlsLocked())nativeSave(core,0);
-                nextAuto=now+30_000;
-            }
+            if(autoSave.shouldSave(SystemClock.uptimeMillis(),linkControlsLocked()))nativeSave(core,0);
             display.postInvalidate();
             if(audioCapture){int n=nativeAudioTake(core,pcm);if(n>0)audio.offer(pcm,n);}
             queue.postAtTime(this,pacer.advance(SystemClock.uptimeMillis()));
@@ -513,6 +509,8 @@ public final class DirectActivity extends Activity implements InputManager.Input
                 if(ranges[i]==null&&i>=4)
                     ranges[i]=d.getMotionRange(i==4?MotionEvent.AXIS_BRAKE:MotionEvent.AXIS_GAS,e.getSource());
             }
+            int channels=0;
+            for(int i=0;i<ranges.length;i++)if(ranges[i]!=null)channels|=1<<i;
             int leftTarget=gamepad==null?L:gamepad.mapped(d,KeyEvent.KEYCODE_BUTTON_L2,L);
             int rightTarget=gamepad==null?R:gamepad.mapped(d,KeyEvent.KEYCODE_BUTTON_R2,R);
             int history=e.getHistorySize();
@@ -524,7 +522,7 @@ public final class DirectActivity extends Activity implements InputManager.Input
                 float value=sample<history?e.getHistoricalAxisValue(axis,sample):e.getAxisValue(axis);
                 return channel<4?GamepadProfile.axis(value,range.getMin(),range.getMax(),range.getFlat())
                     :GamepadProfile.trigger(value,range.getMin(),range.getMax(),range.getFlat());
-            },true,leftTarget,rightTarget);
+            },channels,leftTarget,rightTarget);
             if(moved&&gamepad!=null)gamepad.used(d);
             if(display!=null)display.invalidate();
             return true;
