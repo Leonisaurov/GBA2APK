@@ -48,8 +48,14 @@ public final class Mp2kMixerProbe {
         advance.setAccessible(true);advance.invoke(g,64*12);
         short[] got=new short[32];
         if(g.drainAudio(got)!=12)throw new AssertionError("DMA FIFO sample count");
-        for(int i=0;i<12;i++)
-            if(got[i]!=128*(aSamples[i]+bSamples[i]))throw new AssertionError("mixed FIFO sample "+i+": "+got[i]);
+        // Both FIFOs start empty. Their first timer overflow consumes
+        // silence, then requests the DMA refill for the next overflow.
+        if(got[0]!=0)throw new AssertionError("empty FIFO must not play its new refill");
+        // A is routed right and B left, both at full gain (0x210c).
+        // Each byte is multiplied by 128 on its own bus, then mono averages.
+        for(int i=1;i<12;i++)
+            if(got[i]!=64*(aSamples[i-1]+bSamples[i-1]))
+                throw new AssertionError("mixed FIFO sample "+i+": "+got[i]);
     }
     // This explicitly exposes the physical scratch as a hardware consumer
     // can observe it. The decoder is the test transcription above, not a
