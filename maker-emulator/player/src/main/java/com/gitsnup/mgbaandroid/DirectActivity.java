@@ -132,7 +132,7 @@ public final class DirectActivity extends Activity implements InputManager.Input
         long id=++chatSerial;
         runOnUiThread(()->{
             if(active&&!closed&&hasWindowFocus()&&chatEnabled&&chatOwner==expected&&coopOwner==expected&&chatOwnerLifecycle==coopLifecycle
-                    &&generation==chatGeneration)chatOverlay.onVerifiedText(generation,id,receipt.text,receipt.receivedAt);
+                    &&generation==chatGeneration&&receipt.canPresent())chatOverlay.onVerifiedText(generation,id,receipt.text,receipt.receivedAt);
         });
     }
     private void removeChatOwner(DirectCoopOwner expected){

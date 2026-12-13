@@ -83,6 +83,22 @@ final class ChatOwnerTest {
         ok(policy.put(1,3,fresh.text,fresh.receivedAt,r.now));
         System.out.println("PASS owner backlog does not refresh chat TTL, fresh text renders");
     }
+    private static void postedTextCannotCrossMapScope(){
+        Rig r=new Rig(true,true);r.grant();
+        r.a.text(1);r.ticks(2);
+        DirectCoopChat.Receipt old=r.B.pollChatNotice();
+        ok(hello(old)&&old.canPresent());
+        r.b.map=8;r.ticks(1);
+        if(old.canPresent())throw new AssertionError("posted text remained eligible after leaving its map");
+        r.b.map=7;r.ticks(24);
+        ok(!old.canPresent());
+        r.a.text(2);r.ticks(2);
+        DirectCoopChat.Receipt fresh=r.B.pollChatNotice();
+        ok(hello(fresh)&&fresh.canPresent());
+        r.y.close();r.B.pulse(++r.now);
+        ok(!fresh.canPresent());
+        System.out.println("PASS posted chat stays scoped to its field entry; a return admits only fresh text");
+    }
     private static void replacedIncomingGamePrompt(){
         Rig r=new Rig(false,false);
         r.y.incoming.add(DirectCoopConsent.frame(DirectCoopConsent.REQUEST,2,null));
@@ -133,6 +149,7 @@ final class ChatOwnerTest {
     }
     public static void main(String[] args){
         backlogDoesNotRenewPresentation();
+        postedTextCannotCrossMapScope();
         replacedIncomingGamePrompt();
         reconnectWithRetainedOfferAndWithdrawal();
         Rig r=new Rig(true,true);

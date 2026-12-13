@@ -16,9 +16,16 @@ final class DirectCoopChat {
         final String text;
         // Local owner monotonic clock at validated intake, never from the peer.
         final long receivedAt;
-        private Receipt(String text,long receivedAt){this.text=text;this.receivedAt=receivedAt;}
+        private final DirectCoopChat origin;
+        private final long version;
+        private Receipt(String text,long receivedAt,DirectCoopChat origin,long version){
+            this.text=text;this.receivedAt=receivedAt;this.origin=origin;this.version=version;
+        }
+        // The UI can check the owner-published fence without reading core state.
+        boolean canPresent(){return origin.version==version;}
     }
-    private long grant,tx,rx,ownPresence,peerPresence,firstOwn,firstPeer,version, entryAfter;
+    private long grant,tx,rx,ownPresence,peerPresence,firstOwn,firstPeer,entryAfter;
+    private volatile long version;
     private int map;
     private boolean ready,closed;
     interface Send { void send(byte[] wire)throws IOException; }
@@ -73,7 +80,7 @@ final class DirectCoopChat {
         if(wire[start]==' '||wire[wire.length-1]==' ')return false;
         rx=seq;
         if(inbox.size()==BACKLOG)inbox.removeFirst();
-        inbox.add(new Receipt(new String(wire,start,wire.length-start,StandardCharsets.US_ASCII),now));
+        inbox.add(new Receipt(new String(wire,start,wire.length-start,StandardCharsets.US_ASCII),now,this,version));
         return true;
     }
     Receipt poll(){check();return ready&&!closed?inbox.poll():null;}
