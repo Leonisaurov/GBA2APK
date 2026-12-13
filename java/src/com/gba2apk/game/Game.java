@@ -14,6 +14,7 @@ public final class Game {
     // A work buffer of stepFrame only; checkpoints are between calls.
     private static final int VISIBLE_COMPLETE=AFFINE_CURSOR+4;
     private static final int OBJ_WINDOW_SAMPLE=1<<31;
+    private static final int OBJ_MAPPING_SAMPLE=1<<29;
     private transient int[] activeRaster;
     private transient byte[][] historicalLayerPalettes;
     private transient int paletteRowsSampled,paletteRowsPreserved;
@@ -24,6 +25,7 @@ public final class Game {
     private final byte[] windows=new byte[W*H];
     private boolean windowed, effects;
     private static final int SIO_DATA0=0x120,SIO_CONTROL=0x128,SIO_SEND=0x12a,SIO_RCNT=0x134,SIO_IRQ=7;
+    private static final int SIO_RCNT_MASK=0xc1ff; // Selector bits 9–13 are hardwired zero.
     // Transport and protocol state belong to this live connection, not a cartridge checkpoint.
     private transient MultiplayerSerial sioMultiplayer;
     private transient MultiplayerSession sioSession;
@@ -202,7 +204,7 @@ public final class Game {
         java.util.Objects.requireNonNull(mailbox);
         detachMultiplayer();
         sioMultiplayer=new MultiplayerSerial(child);
-        sioMultiplayer.writeRcnt(raw16(io,SIO_RCNT));
+        sioMultiplayer.writeRcnt(raw16(io,SIO_RCNT)&SIO_RCNT_MASK);
         sioMultiplayer.writeControl(raw16(io,SIO_CONTROL));
         sioMultiplayer.writeSend(raw16(io,SIO_SEND));
         sioSession=new MultiplayerSession(sioMultiplayer,child,mailbox);
@@ -1640,6 +1642,8 @@ public final class Game {
                 if(off==0x83)return io[off]&0x77;
                 // SOUNDBIAS bit 0 is unused, even if an old checkpoint retained it.
                 if(off==0x88)return io[off]&0xfe;
+                // Keep legacy save states from exposing the reserved selector bits.
+                if(off==SIO_RCNT+1)return io[off]&(SIO_RCNT_MASK>>>8);
                 if(off==0x201||off==0x203)return io[off]&0x3f;
                 // The unused half adjacent to WAITCNT does not echo writes.
                 // This also hides bytes left by older checkpoints.
@@ -2356,6 +2360,7 @@ public final class Game {
     private void setIo(int off,int val) {
         if(off==0)val&=0xfff7; // Preserve the other DISPCNT fields for every write width.
         if(off>=8&&off<=0x52)val&=displayControlMask(off);
+        if(off==SIO_RCNT)val&=SIO_RCNT_MASK;
         if((off>=SIO_DATA0&&off<=SIO_SEND||off==SIO_RCNT)&&writeMultiplayerHalf(off,val))return;
         if(off==0x130||off==6)return;
         if(off==4){
@@ -3183,8 +3188,10 @@ public final class Game {
                         mapBases|=(configHigh&31)<<(bg*5);
                         bgSizes|=(configHigh>>>6)<<(bg*2);
                     }
-                    // Green Swap in bit 0, BG map bases in bits 1..20.
-                    raster[line+GREEN_MAP_SAMPLE]=(bgSizes<<21)|(mapBases<<1)|(io[2]&1);
+                    // Green Swap in bit 0, map bases in 1..20, BG sizes in
+                    // 21..28, and OBJ character mapping in bit 29.
+                    int objMapping=(io[0]&64)!=0?OBJ_MAPPING_SAMPLE:0;
+                    raster[line+GREEN_MAP_SAMPLE]=objMapping|(bgSizes<<21)|(mapBases<<1)|(io[2]&1);
                     int bitmapPage=(io[0]&16)!=0?BITMAP_PAGE_BIT:0;
                     int wrap=((io[0x0d]>>>5)&1)|(((io[0x0f]>>>5)&1)<<1);
                     int objWindow=(io[1]&0x90)==0x90?OBJ_WINDOW_SAMPLE:0;
@@ -3535,17 +3542,18 @@ public final class Game {
             int matrix=((a1>>>9)&31)*32+6;
             int a=(short)raw16(oam,matrix),b=(short)raw16(oam,matrix+8),
                 cMat=(short)raw16(oam,matrix+16),d=(short)raw16(oam,matrix+24);
-            int base=a2&1023,prio=((a2>>>10&3)<<4);boolean deep=(a0&8192)!=0,one=(ctrl&64)!=0;
+            int base=a2&1023,prio=((a2>>>10&3)<<4);boolean deep=(a0&8192)!=0;
             if(mode>=3&&base<512)continue;
             if(deep)base&=~1;
-            int stride=one?(w/8)*(deep?2:1):32;
             for(int y=Math.max(0,-oy),ys=Math.min(bh,H-oy);y<ys;y++){
               // Keep the true output bounds and Y. Sample a screen-aligned
               // line, clamped to this OBJ's top, before either transform.
               int line=(oy+y)*RASTER_FIELDS;
               if(maskOnly&&!objectWindowEnable(ctrl,raster,line))continue;
-              int height=(raster==null||(raster[line+DISPLAY_SAMPLE]&3)==0)?fixedHeight:
-                  1+(raster[line+MOSAIC_CHAR_SAMPLE]>>>24&15);
+              boolean sampled=raster!=null&&(raster[line+DISPLAY_SAMPLE]&3)!=0;
+              boolean one=sampled?(raster[line+GREEN_MAP_SAMPLE]&OBJ_MAPPING_SAMPLE)!=0:(ctrl&64)!=0;
+              int stride=one?(w/8)*(deep?2:1):32;
+              int height=sampled?1+(raster[line+MOSAIC_CHAR_SAMPLE]>>>24&15):fixedHeight;
               int sampleY=(a0&0x1000)==0?y:Math.max(0,mosaicAnchor(oy+y,height)-oy);
               byte[] colors=maskOnly?null:layerPalette(raster,oy+y);
               byte stencil=maskOnly?(byte)(lineWindowMasks(raster,(oy+y)*RASTER_FIELDS,fixedMasks)>>>18):0;

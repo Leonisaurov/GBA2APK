@@ -222,11 +222,11 @@ function classify(rom,bank,details=false){
             target<p+2&&target+2>producer)return null;
         return {value,target,at,producer};
     }
-    function armLocalLiteralTarget(p,rm,producer){
+    function armLocalLiteralTarget(p,rm,producer,adjust=0){
         if(rm>=13||((producer&0xff7ff000)>>>0)!==((0xe51f0000|(rm<<12))>>>0))return null;
         const at=p+4+((producer&0x800000)?1:-1)*(producer&4095);
         if(at<start||at+4>end||(at&3))return null;
-        const value=w(at),thumb=!!(value&1),width=thumb?2:4,addr=(value&~1)>>>0,
+        const value=(w(at)+adjust)>>>0,thumb=!!(value&1),width=thumb?2:4,addr=(value&~1)>>>0,
             target=start+addr-bank.dest;
         if((addr&(width-1))||target<start||target+width>end||target<at+4&&target+width>at)return null;
         return {at,target,value,thumb};
@@ -582,7 +582,21 @@ function classify(rom,bank,details=false){
                 const literalAlias=rm<13&&aliasSource<13&&aliasSource!==rm&&p-8>=start&&
                     adr===((0xe1a00000|(rm<<12)|aliasSource)>>>0)&&
                     origins.get(prev*2)?.size===1&&origins.get(prev*2).has(p-8);
-                const localLiteral=literalAlias?armLocalLiteralTarget(p-4,aliasSource,w(p-8))
+                // Linker stubs may retag or adjust a loaded pointer with
+                // an S-clear immediate ADD/SUB before exchanging modes.
+                // Both live operations remain; only the result may feed BX.
+                const adjustSource=adr>>>16&15,adjustOp=(adr&0xfff00000)>>>0,
+                    byte=adr&255,rotate=(adr>>>8&15)*2,
+                    amount=((byte>>>rotate)|(byte<<((32-rotate)&31)))>>>0,
+                    arithmetic=(adjustOp===0xe2800000||adjustOp===0xe2400000)&&
+                        rm<13&&adjustSource<13&&(adr>>>12&15)===rm&&p-8>=start&&
+                        amount>0&&amount<=bank.bytes&&
+                        origins.get(prev*2)?.size===1&&origins.get(prev*2).has(p-8);
+                const adjusted=arithmetic?armLocalLiteralTarget(p-4,adjustSource,w(p-8),
+                    (adjustOp===0xe2800000?1:-1)*amount):null;
+                const adjustedLocal=adjusted&&(adjusted.at+4<=p-8||adjusted.at>=p+4)&&
+                    (adjusted.target+(adjusted.thumb?2:4)<=p-8||adjusted.target>=p+4);
+                const localLiteral=adjustedLocal?adjusted:literalAlias?armLocalLiteralTarget(p-4,aliasSource,w(p-8))
                     :armLocalLiteralTarget(p,rm,adr);
                 if(rm===15){
                     edge(p+8,false,null,true,"branch");
@@ -598,7 +612,7 @@ function classify(rom,bank,details=false){
                 }else if(localLiteral){
                     // The slot is mutable. Validate the live register only
                     // on the predicate's taken path, before changing PC/T.
-                    if(literalAlias)links.set(prev*2,p-8);
+                    if(literalAlias||adjustedLocal)links.set(prev*2,p-8);
                     links.set(key,prev);pool(localLiteral.at);
                     edge(localLiteral.target,localLiteral.thumb);
                     guardedCalls.push({offset:p-start,reg:rm,target:localLiteral.value,

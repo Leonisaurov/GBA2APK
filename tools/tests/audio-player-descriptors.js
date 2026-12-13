@@ -60,7 +60,9 @@ for(const [id,consumer,open,table,count,region] of [
     const brokenMixer=Buffer.from(b);brokenMixer.writeUInt16LE(0x6321,mixer+72);
     assert.equal(api.prepare(brokenMixer).callbackTargets.size,1);
     const brokenToken=Buffer.from(b);brokenToken.writeUInt32LE(token+1,playerMain+24);
-    assert.equal(api.prepare(brokenToken).callbackTargets.size,0);
+    const rejected=api.prepare(brokenToken);
+    assert.equal(rejected.callbackTargets.size,0);
+    assert.deepEqual(rejected.plans,[plan],"invalid player authentication must not publish a stop token");
     const compact=0xcd0+0x80*id,note=0xe40+0xa0*id,control=note+0x50;
     lit(compact,0,compact+76,initPtr);ops(compact+2,"6005 9300");
     ops(compact+16,"2008 71a8 200f 71e8");
@@ -85,7 +87,9 @@ for(const [id,consumer,open,table,count,region] of [
         variant.writeUInt16LE(0x0c10,consumer+4);
         variant.writeUInt32LE((0xbeef0000|count)>>>0,l);
     }
-    assert.deepEqual(api.prepare(variant).plans,[plan]);
+    // An executable, authenticated PlayerMain publishes its stop token in the
+    // descriptor. Count-encoding aliases must preserve it as well as the rows.
+    assert.deepEqual(api.prepare(variant).plans,[{...plan,stopToken:token}]);
     assert.deepEqual([...api.prepare(variant).callbackTargets],[...compactTargets]);
     for(const op of [0xe000,0x6800,0x4718,0x2000]){
         const broken=Buffer.from(variant);
