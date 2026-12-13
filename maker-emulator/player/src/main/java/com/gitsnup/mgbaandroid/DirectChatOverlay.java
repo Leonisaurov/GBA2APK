@@ -15,7 +15,7 @@ import android.widget.TextView;
 final class DirectChatOverlay extends FrameLayout {
     private final TextView text;
     private final DirectChatPolicy captions=new DirectChatPolicy();
-    private final Runnable expire=this::refresh;
+    private final Runnable checkVisible=this::refresh;
     DirectChatOverlay(Context context){
         super(context);
         setSaveEnabled(false);setSaveFromParentEnabled(false);
@@ -46,21 +46,21 @@ final class DirectChatOverlay extends FrameLayout {
     void endScope(){
         requireUi();captions.close();refresh();
     }
-    boolean onVerifiedText(long generation,long deliveryId,String plain,long receivedAt){
+    boolean onVerifiedText(long generation,long deliveryId,String plain,long receivedAt,java.util.function.BooleanSupplier permitted){
         requireUi();
         long now=SystemClock.elapsedRealtime();
-        if(!isAttachedToWindow()||!captions.put(generation,deliveryId,plain,receivedAt,now))return false;
-        removeCallbacks(expire);
+        if(!isAttachedToWindow()||!captions.put(generation,deliveryId,plain,receivedAt,now,permitted))return false;
         refresh();
-        if(text.getVisibility()==View.VISIBLE)
-            postDelayed(expire,Math.max(0,DirectChatPolicy.TTL-(SystemClock.elapsedRealtime()-receivedAt)));
         return true;
     }
     private void refresh(){
         String line=captions.read(SystemClock.elapsedRealtime());
         if(!TextUtils.equals(text.getText(),line))text.setText(line);
         text.setVisibility(line==null?View.GONE:View.VISIBLE);
-        if(line==null)removeCallbacks(expire);
+        // A visible caption must follow a revoked field grant too, not
+        // merely the deadline. No frame checks when the overlay is empty.
+        removeCallbacks(checkVisible);
+        if(line!=null&&isAttachedToWindow())postOnAnimation(checkVisible);
     }
     @Override protected void onDetachedFromWindow(){endScope();super.onDetachedFromWindow();}
     @Override protected void onSizeChanged(int w,int h,int oldW,int oldH){

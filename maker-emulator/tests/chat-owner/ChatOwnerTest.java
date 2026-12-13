@@ -118,6 +118,27 @@ final class ChatOwnerTest {
         ok(hello(fresh)&&fresh.canPresent()&&!old.canPresent());
         System.out.println("PASS ordered peer exit and return in one pump retire old posted text");
     }
+    private static void alreadyRenderedCaptionExpiresWithFieldScope(){
+        Rig r=new Rig(true,true);r.grant();
+        r.a.text(1);r.ticks(1);
+        DirectCoopChat.Receipt old=r.B.pollChatNotice();
+        ok(hello(old)&&old.canPresent());
+        DirectChatPolicy screen=new DirectChatPolicy();ok(screen.open(1));
+        ok(screen.put(1,1,old.text,old.receivedAt,r.now,old::canPresent));
+        ok("Hello".equals(screen.read(r.now)));
+        r.a.map=8;r.ticks(1);
+        if(screen.read(r.now)!=null)throw new AssertionError("already visible text survived the field boundary");
+        r.a.map=7;r.ticks(18);
+        ok(screen.read(r.now)==null);
+        r.a.text(2);r.ticks(3);
+        DirectCoopChat.Receipt fresh=r.B.pollChatNotice();
+        ok(hello(fresh)&&!screen.put(1,2,old.text,old.receivedAt,r.now,old::canPresent));
+        ok(screen.put(1,3,fresh.text,fresh.receivedAt,r.now,fresh::canPresent));
+        ok("Hello".equals(screen.read(r.now)));
+        r.y.close();r.B.pulse(++r.now);
+        ok(screen.read(r.now)==null);
+        System.out.println("PASS already visible captions clear on map exit or close; next scope admits fresh text");
+    }
     private static void fastMapBoundaryIsPublished(){
         Rig r=new Rig(true,true);r.grant();
         r.a.text(1);r.ticks(1);
@@ -187,6 +208,7 @@ final class ChatOwnerTest {
         postedTextCannotCrossMapScope();
         rapidPeerReturnStillRetiresPostedText();
         fastMapBoundaryIsPublished();
+        alreadyRenderedCaptionExpiresWithFieldScope();
         replacedIncomingGamePrompt();
         reconnectWithRetainedOfferAndWithdrawal();
         Rig r=new Rig(true,true);

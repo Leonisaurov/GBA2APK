@@ -1,10 +1,13 @@
 package com.gitsnup.mgbaandroid;
 
+import java.util.function.BooleanSupplier;
+
 final class DirectChatPolicy {
     static final long TTL=4000;
     private long generation,seen,deadline;
     private boolean active;
     private String line;
+    private BooleanSupplier permitted;
     static boolean valid(String s){
         if(s==null||s.isEmpty()||s.length()>160)return false;
         int chars=0;boolean visible=false;
@@ -19,16 +22,20 @@ final class DirectChatPolicy {
     }
     boolean open(long token){
         if(token<=generation)return false;
-        generation=token;seen=0;active=true;line=null;deadline=0;return true;
+        generation=token;seen=0;active=true;clearLine();return true;
     }
-    void close(){active=false;line=null;deadline=0;}
+    private void clearLine(){line=null;deadline=0;permitted=null;}
+    void close(){active=false;clearLine();}
     boolean put(long token,long deliveryId,String text,long receivedAt,long now){
+        return put(token,deliveryId,text,receivedAt,now,()->true);
+    }
+    boolean put(long token,long deliveryId,String text,long receivedAt,long now,BooleanSupplier scope){
         if(!active||token!=generation||deliveryId<=seen||receivedAt<0||now<receivedAt
-                ||receivedAt>Long.MAX_VALUE-TTL||now-receivedAt>=TTL||!valid(text))return false;
-        seen=deliveryId;line=text;deadline=receivedAt+TTL;return true;
+                ||receivedAt>Long.MAX_VALUE-TTL||now-receivedAt>=TTL||!valid(text)||scope==null||!scope.getAsBoolean())return false;
+        seen=deliveryId;line=text;deadline=receivedAt+TTL;permitted=scope;return true;
     }
     String read(long now){
-        if(!active||now<deadline-TTL||now>=deadline){line=null;deadline=0;}
+        if(!active||now<deadline-TTL||now>=deadline||permitted==null||!permitted.getAsBoolean())clearLine();
         return line;
     }
     static int maxWidth(int safeWidth,float density){
