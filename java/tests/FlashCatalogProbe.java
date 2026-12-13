@@ -14,10 +14,16 @@ public final class FlashCatalogProbe {
         for(int region=8;region<=12;region+=2){
             int first=region<<24,last=first+Program.ROM_LENGTH-1;
             reject(()->bus.rb(last));
-            if(bus.rb(last+1)!=0||bus.ldrh(first+0x01fe20fe)!=0)
+            // No device is mapped here. Ordinary Game Pak open lanes
+            // reflect the aligned halfword address, not writable storage.
+            int boundary=last+1;
+            int expectedByte=(boundary>>>1>>>((boundary&1)*8))&255;
+            if(bus.rb(boundary)!=expectedByte||bus.ldrh(first+0x01fe20fe)!=0x107f)
                 throw new AssertionError("bus no mapeado en espejo "+region);
+            if(bus.ldrh(first+0x01fe2ffe)!=0x17ff)
+                throw new AssertionError("lectura inicial sin accesorio");
             bus.wh(first+0x01fe2ffe,32);
-            if(bus.ldrh(first+0x01fe2ffe)!=0)
+            if(bus.ldrh(first+0x01fe2ffe)!=0x17ff)
                 throw new AssertionError("escritura a bus sin accesorio");
         }
         for(int k=10;k<v.length;k+=9){
