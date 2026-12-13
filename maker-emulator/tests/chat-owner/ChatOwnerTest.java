@@ -8,7 +8,7 @@ import java.util.Arrays;
 final class ChatOwnerTest {
     static void ok(boolean b){if(!b)throw new AssertionError();}
     static final class Native implements DirectCoopOwner.Core {
-        boolean exact,frozen,fieldHidden,armResult=true; int armCalls,disarms; boolean cleared; Runnable onArm=()->{}; int menuWrites; long heartbeat,epoch; int menu,ticket,reply,action,n,commit,map=7,x=3,stage,acks,reads,publishes;
+        boolean exact,frozen,fieldHidden,armResult=true; int armCalls,disarms; boolean cleared; Runnable onArm=()->{}; int menuWrites,profileCalls,samples; Runnable onProfile=()->{}; long heartbeat,epoch; int menu,ticket,reply,action,n,commit,map=7,x=3,stage,acks,reads,publishes;
         byte[] next;
         int remoteMap=-1,remoteX=-1,remoteY=-1;
         Native(boolean exact){this.exact=exact;}
@@ -21,8 +21,8 @@ final class ChatOwnerTest {
         public int nextTicket(){return ++n;}
         public boolean menuWrite(int k,int t,int f){menuWrites++;menu=k;ticket=t;return true;}
         public byte[] localName(int t,int d){return new byte[]{65,0,0,0,0,0,0,0,0};}
-        public boolean profile(int t,int c,byte[] name,int look){return true;}
-        public long[] sample(){return new long[]{heartbeat,epoch,commit,epoch==0?1:stage==5||fieldHidden?8:9,map,x,4,1};}
+        public boolean profile(int t,int c,byte[] name,int look){profileCalls++;onProfile.run();return true;}
+        public long[] sample(){samples++;return new long[]{heartbeat,epoch,commit,epoch==0?1:stage==5||fieldHidden?8:9,map,x,4,1};}
         public boolean publish(long e,long sender,int c,int seq,int map,int x,int y,int flags){epoch=e;commit=c;publishes++;
             if(seq>0){remoteMap=map;remoteX=x;remoteY=y;}
             return true;}
@@ -59,10 +59,11 @@ final class ChatOwnerTest {
     }
     static final class Rig {
         Native a,b; Wire x,y; DirectCoopOwner A,B; long now;
+        java.util.List<String> aNotices=new java.util.ArrayList<>(), bNotices=new java.util.ArrayList<>();
         Rig(boolean exact,boolean capability){
             a=new Native(exact);b=new Native(exact);
             x=new Wire(true,capability);y=new Wire(false,capability);x.peer=y;y.peer=x;
-            A=new DirectCoopOwner(a,x,s->{});B=new DirectCoopOwner(b,y,s->{});
+            A=new DirectCoopOwner(a,x,aNotices::add);B=new DirectCoopOwner(b,y,bNotices::add);
             ok(A.bind()&&B.bind());
         }
         void ticks(int n){ticks(n,1);}
@@ -275,8 +276,42 @@ final class ChatOwnerTest {
         }
         System.out.println("PASS link close during native arm rolls back the exact owner before gameplay");
     }
+    private static void closedDuringGameGrantNeverAnnouncesSuccess(){
+        for(boolean initiator:new boolean[]{false,true}){
+            Rig r=new Rig(true,true);
+            Native guest=initiator?r.a:r.b;
+            Wire route=initiator?r.x:r.y;
+            DirectCoopOwner owner=initiator?r.A:r.B;
+            verifyProfileClose(guest,route,r,owner,initiator);
+        }
+        Rig good=new Rig(true,true);
+        good.grant();
+        ok(!good.A.retired()&&!good.B.retired()&&good.a.profileCalls==1&&good.b.profileCalls==1);
+        ok(good.aNotices.contains("Partida compartida: ambos aceptaron.")
+                &&good.bNotices.contains("Partida compartida: ambos aceptaron."));
+        System.out.println("PASS EOF during accepted game profile retires owner before announcing or sampling field");
+    }
+    private static void verifyProfileClose(Native guest,Wire route,Rig r,DirectCoopOwner owner,boolean initiator){
+        final int[] counters=new int[2];
+        guest.onProfile=()->{
+            counters[0]=guest.samples;counters[1]=guest.publishes;
+            route.close(); // EOF becomes known while native admits the accepted profile.
+        };
+        r.grant();
+        ok(guest.profileCalls==1);
+        requireNoGrantNotice(initiator?r.aNotices:r.bNotices,initiator);
+        ok(owner.retired()&&guest.disarms==1&&guest.cleared);
+        ok(guest.samples==counters[0]&&guest.publishes==counters[1]);
+        owner.retire(true);
+        ok(guest.disarms==1);
+    }
+    private static void requireNoGrantNotice(java.util.List<String> notices,boolean initiator){
+        if(notices.contains("Partida compartida: ambos aceptaron."))
+            throw new AssertionError("owner announced success after EOF during game profile, initiator="+initiator);
+    }
     public static void main(String[] args){
         bindRollsBackAnAlreadyClosedRoute();
+        closedDuringGameGrantNeverAnnouncesSuccess();
         freshOrderedSceneRefreshesChatInSamePulse();
         closeObservedInsideDrainRetiresTheField();
         backlogDoesNotRenewPresentation();

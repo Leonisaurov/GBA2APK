@@ -298,6 +298,9 @@ final class DirectCoopOwner {
         if(!profiled){
             DirectCoopConsent.Identity remote=protocol.remote();
             if(!core.profile(decisionTicket,decision,remote.nativeName(),remote.look))throw new IOException("guest identity admission refused");
+            // The transport reader can observe EOF during native admission.
+            // Retire the fresh guest profile without announcing a playable field.
+            if(link.closed()){retire(fresh);return;}
             profiled=true;lastRemoteAt=now;
             notice.event("Partida compartida: ambos aceptaron.");
         }
