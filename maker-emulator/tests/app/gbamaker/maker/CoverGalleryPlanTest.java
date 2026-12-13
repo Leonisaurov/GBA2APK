@@ -28,6 +28,18 @@ public final class CoverGalleryPlanTest {
             fetched.add(source);throw new CoverGalleryPlan.Throttled();
         },limited);
         check(fetched.equals(Collections.singletonList(10))&&limited.cards.size()==6,"429 stops network batch and resolves placeholders");
+        Recorder cached=new Recorder();fetched.clear();
+        CoverGalleryPlan.load(input,i->i!=0&&i!=4,()->true,source->{
+            fetched.add(source);
+            if(source==30)throw new CoverGalleryPlan.Throttled();
+            return new byte[]{source.byteValue()};
+        },cached);
+        check(fetched.equals(Arrays.asList(20,30)),"reopening must not download an existing thumbnail");
+        check(cached.cards.equals(Arrays.asList("1=20:20","2=30:unavailable","3=40:unavailable","5=60:unavailable")),
+            "a provider throttle cannot mark the retained previews unavailable");
+        Recorder fullyCached=new Recorder();
+        CoverGalleryPlan.load(input,i->false,()->true,source->{throw new AssertionError("cached gallery used network");},fullyCached);
+        check(fullyCached.cards.isEmpty(),"cached tiles need no updates");
         AtomicBoolean open=new AtomicBoolean(true);
         Recorder dismissed=new Recorder();fetched.clear();
         CoverGalleryPlan.load(input,open::get,source->{

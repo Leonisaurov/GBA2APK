@@ -3,6 +3,7 @@ package app.gbamaker.maker;
 import java.io.IOException;
 import java.util.List;
 import java.util.function.BooleanSupplier;
+import java.util.function.IntPredicate;
 
 /** No networking itself. Streams a bounded, ordered snapshot while its gallery remains open. */
 final class CoverGalleryPlan {
@@ -23,8 +24,13 @@ final class CoverGalleryPlan {
     }
 
     static <T> void load(List<T> items,BooleanSupplier active,Loader<T> loader,Events<T> events){
+        load(items,index->true,active,loader,events);
+    }
+
+    static <T> void load(List<T> items,IntPredicate needsPreview,BooleanSupplier active,Loader<T> loader,Events<T> events){
         for(int i=0;i<Math.min(CoverSearchPlan.MAX_RESULTS,items.size());i++){
             if(!active.getAsBoolean() || Thread.currentThread().isInterrupted())return;
+            if(!needsPreview.test(i))continue;
             T item=items.get(i);
             try {
                 byte[] png=loader.read(item);
@@ -35,7 +41,7 @@ final class CoverGalleryPlan {
                 events.unavailable(i,item);
                 if(failure instanceof Throttled){
                     for(int pending=i+1;pending<Math.min(CoverSearchPlan.MAX_RESULTS,items.size());pending++)
-                        if(active.getAsBoolean() && !Thread.currentThread().isInterrupted())
+                        if(needsPreview.test(pending) && active.getAsBoolean() && !Thread.currentThread().isInterrupted())
                             events.unavailable(pending,items.get(pending));
                     return;
                 }

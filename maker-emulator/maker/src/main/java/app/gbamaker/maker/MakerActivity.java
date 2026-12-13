@@ -940,7 +940,15 @@ public final class MakerActivity extends Activity {
             int epoch=searchEpoch;
             // One batch load per generation. Bind to the current tiles even if another provider just finished.
             if(!loadingBatches.add(batch))return;
-            tasks.add(coverWorkers.submit(()->CoverGalleryPlan.load(batch.items,
+            // Snapshot the UI-owned previews, including images retained after a failed refresh.
+            boolean[] needPreview=new boolean[tiles.length];
+            boolean anyMissing=false;
+            for(int i=0;i<tiles.length;i++){
+                needPreview[i]=batch.previews[i]==null;
+                anyMissing|=needPreview[i];
+            }
+            if(!anyMissing)return;
+            tasks.add(coverWorkers.submit(()->CoverGalleryPlan.load(batch.items,i->needPreview[i],
                 ()->!Thread.currentThread().isInterrupted(),
                 cover->GameArtwork.fromImage(new ByteArrayInputStream(CoverCatalog.thumbnail(cover))),
                 new CoverGalleryPlan.Events<CoverCatalog.Cover>(){

@@ -31,6 +31,48 @@ public final class GamepadHeldGestureTest {
         input.clear();
         require(!input.hidKey(7,97,300,false,0,false,0),"focus/pause clear retires gamepad ownership");
         require(!input.hidKey(7,97,300,true,2,false,A)&&input.frame()==0,"repeat after clear cannot resurrect a press");
+        sharedButtonAtDisconnect();
         System.out.println("PASS gamepad held gesture ownership on logically recycled IDs");
+    }
+    private static void sharedButtonAtDisconnect(){
+        InputState input=new InputState();
+        input.hidKey(4,96,10,true,0,false,A);
+        require(input.frame()==A,"first pad holds A across a previous frame");
+        input.hidKey(5,96,20,true,0,false,A);
+        input.hidKey(5,96,20,false,0,false,A);
+        input.disconnect(4);
+        require(input.held()==0&&input.frame()==A,"surviving pad's short overlapping press is owned by that pad");
+        require(input.frame()==0,"short press appears just once");
+
+        input.hidKey(4,96,30,true,0,false,A);
+        require(input.frame()==A,"first pad still works");
+        input.hidKey(5,96,40,true,0,false,A);
+        input.hidKey(5,96,40,false,0,false,A);
+        input.disconnect(5);
+        input.disconnect(4);
+        require(input.frame()==0,"retired pad must not leak its overlapping edge");
+
+        input.hidKey(4,97,50,true,0,false,LEFT);
+        require(input.frame()==LEFT,"first pad holds left");
+        input.hidKey(5,97,60,true,0,false,LEFT);
+        input.key(6,24,RIGHT);
+        input.hidKey(5,97,60,false,0,false,LEFT);
+        input.disconnect(4);
+        require(input.frame()==RIGHT,"conflict clears the pending overlapping direction");
+        input.clear();
+        input.hidKey(4,97,61,true,0,false,LEFT);
+        require(input.frame()==LEFT,"prior directional frame");
+        input.hidKey(5,97,62,true,0,false,LEFT);
+        input.hidKey(5,97,62,false,0,false,LEFT);
+        input.disconnect(4);
+        input.key(6,24,RIGHT);
+        require(input.frame()==RIGHT,"old overlapping direction cannot suppress new opposite direction");
+        input.clear();
+        input.touch(1,B);
+        require(input.frame()==B,"touch remains active");
+        input.hidKey(5,97,70,true,0,false,B);
+        input.hidKey(5,97,70,false,0,false,B);
+        input.cancelTouch();
+        require(input.frame()==B&&input.frame()==0,"touch cancel cannot discard a surviving physical press");
     }
 }

@@ -68,6 +68,12 @@ public final class InputState {
         Long live=heldHidGesture.get(identity);
         if(down&&!canceled){
             if(repeat!=0||bit==0||(live!=null&&downTime<=live))return false;
+            // The aggregate bit may already be held by another source. Keep
+            // this short button press owned by its pad in case the first
+            // source is removed before the next frame. Direction arbitration
+            // is still purely aggregate so a former direction cannot cancel
+            // a new opposite direction.
+            latch(device,bit&held&~(H|V)&~key.getOrDefault(identity,0));
             heldHidGesture.put(identity,downTime);
             set(key,identity,bit);
         }else{

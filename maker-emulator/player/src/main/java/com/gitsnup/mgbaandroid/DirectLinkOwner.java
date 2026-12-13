@@ -160,6 +160,10 @@ final class DirectLinkOwner {
                 if(++bad>=MAX_BAD)return fail("Demasiados paquetes de cable fuera de ronda");
                 continue;
             }
+            // Native may finish this clock and start the next one in the
+            // same work slice, returning WAIT without a YIELD or a frame.
+            // Only an accepted host answer ends its wait budget.
+            if(role==0)waitSince=-1;
             if(exchange++==0)status="Intercambiando datos del cable GBA";
         }
         return true;

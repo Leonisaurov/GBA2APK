@@ -143,6 +143,64 @@ public final class DirectLinkLoopbackCutTest {
             check(core.cancels==2&&p.in.read()==-1,"final stop retires only the remaining reservation");
         }
     }
+    // Native may finish a clock and start the next before the next frame or
+    // slice boundary; the combined call returns WAIT for the new clock.
+    static final class BackToBackCore implements DirectLinkOwner.Core {
+        long generation,round=1;
+        int phase=1,accepts,completions,cancels,lastWord;
+        boolean emit,held;
+        public int begin(long c,long g,int role){
+            if(held||role!=0)return 0;
+            held=true;generation=g;return 1;
+        }
+        public boolean multi(long c){return true;}
+        public boolean peer(long c,long g,boolean mode){return emit=held&&generation==g&&mode;}
+        public int transfer(long c){return phase;}
+        public boolean take(long c,long[] e){
+            if(!emit)return false;
+            emit=false;e[0]=generation;e[1]=round;e[2]=0x1122;e[3]=DirectLinkOwner.OFFER;e[4]=0;
+            return true;
+        }
+        public boolean accept(long c,long g,DirectLinkOwner.Packet p){
+            if(!held||g!=generation||phase!=1||p.round!=round||p.kind!=DirectLinkOwner.ANSWER||p.baud!=0)return false;
+            lastWord=p.word;phase=2;accepts++;return true;
+        }
+        public int work(long c,int k,int b,int[] p){
+            if(phase==2){completions++;++round;emit=true;phase=1;}
+            return DirectLinkOwner.NATIVE_WAIT;
+        }
+        public void cancel(long c){cancels++;held=false;phase=0;emit=false;}
+    }
+    static void backToBackClockGetsOwnTimeout()throws Exception{
+        BackToBackCore core=new BackToBackCore();
+        DirectLinkOwner link=new DirectLinkOwner(core);
+        int[] pixels=new int[1];
+        try(Pair p=new Pair()){
+            check(link.start(1,0,p.channel),"start back-to-back link");
+            p.send(mode(1,true));
+            check(link.render(1,0,pixels,100)==DirectLinkOwner.PENDING,"first offer waits");
+            expect(p,DirectLinkOwner.MODE,1,1);
+            DirectLanWire.Event first=DirectLanWire.readEvent(p.in);
+            check(first.kind==DirectLinkOwner.OFFER&&first.epoch==1&&first.round==1,"first round wire");
+            check(link.render(1,0,pixels,1599)==DirectLinkOwner.PENDING,"first round pending before deadline");
+            p.send(answer(1,0x3456));
+            check(link.render(1,0,pixels,1600)==DirectLinkOwner.PENDING&&link.running()
+                    &&core.cancels==0&&core.completions==1&&core.accepts==1&&core.lastWord==0x3456,
+                    "clock 2 inherited clock 1's deadline after a valid answer");
+            DirectLanWire.Event second=DirectLanWire.readEvent(p.in);
+            check(second.kind==DirectLinkOwner.OFFER&&second.epoch==1&&second.round==2,"fresh round uses same wire");
+            // A duplicate answer is properly framed but refused by native;
+            // it cannot extend the second clock's own deadline.
+            p.send(answer(1,0x789a));
+            check(link.render(1,0,pixels,3099)==DirectLinkOwner.PENDING
+                    &&core.cancels==0&&core.accepts==1,"second round waits its own full budget");
+            p.send(answer(1,0xaaaa));
+            check(link.render(1,0,pixels,3100)==DirectLinkOwner.SOLO&&core.cancels==1
+                    &&core.completions==1&&core.accepts==1&&link.status().contains("no respondió"),
+                    "refused old answer rearmed the waiting round's deadline");
+            check(p.in.read()==-1,"second-round timeout closes wire");
+        }
+    }
     public static void main(String[] args)throws Exception{
         Core core=new Core();
         DirectLinkOwner link=new DirectLinkOwner(core);
@@ -167,6 +225,8 @@ public final class DirectLinkLoopbackCutTest {
         }
         leaveOrTimeoutWithoutFin(true);leaveOrTimeoutWithoutFin(false);
         completeOldClockBeforeNewEpoch();
+        backToBackClockGetsOwnTimeout();
+        System.out.println("PASS Link back-to-back host clocks have independent timeouts; refused answers cannot extend wait");
         System.out.println("PASS Link TCP cable-menu exit preserves accepted frame and fences old words across same-wire reentry");
         System.out.println("PASS Link voluntary leave vs live unanswered offer timeout; pending reservation released once");
         System.out.println("PASS Link loopback resilience checks="+checks);
