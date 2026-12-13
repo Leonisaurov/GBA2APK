@@ -32,6 +32,18 @@ public final class InputTest {
         p.motion(105,1,0,0,0);p.motion(105,0,0,0,0);p.disconnect(101);expect(p.frame(),RIGHT);
         p.key(101,1,LEFT);p.motion(105,1,0,0,0);p.motion(105,0,0,0,0);
         expect(p.frame(),LEFT);p.clear();
+        // A quick stick reversal before the first guest frame must obey the
+        // currently held direction, not cancel it against an obsolete latch.
+        p.motion(8,-1,0,0,0); p.motion(8,1,0,0,0); expect(p.held(),RIGHT);
+        expect(p.frame(),RIGHT); expect(p.frame(),RIGHT); p.clear();
+        p.motion(8,0,0,0,-1); p.motion(8,0,0,0,0); p.motion(8,0,1,0,0);
+        p.touch(42,LEFT|A); p.touch(42,0);
+        expect(p.frame(),DOWN|LEFT|A); expect(p.frame(),DOWN); p.clear();
+        // A genuinely simultaneous opposition still resolves to neutral;
+        // two contrary taps already released do not invent a held direction.
+        p.motion(8,1,0,-1,0); expect(p.frame(),0); p.clear();
+        p.motion(8,1,0,0,0); p.motion(8,-1,0,0,0); p.motion(8,0,0,0,0);
+        expect(p.frame(),0);
         System.out.println("PASS independent sources, short press, neutral opposites, axis hysteresis, touch batch, disconnect and focus clear");
     }
 }

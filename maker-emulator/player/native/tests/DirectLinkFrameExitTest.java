@@ -7,8 +7,8 @@ final class DirectLinkFrameExitTest {
     static void check(boolean p,String why){if(!p)throw new AssertionError(why);}
     static final class Channel implements DirectLinkOwner.Channel {
         final ArrayDeque<DirectLinkOwner.Packet> in=new ArrayDeque<>(),out=new ArrayDeque<>();
-        boolean closed;
-        public boolean send(DirectLinkOwner.Packet p){return !closed && out.add(p);}
+        boolean closed, refuseOffer;
+        public boolean send(DirectLinkOwner.Packet p){return !closed && !(refuseOffer&&p.kind==OFFER) && out.add(p);}
         public DirectLinkOwner.Packet poll(){return in.poll();}
         public boolean isClosed(){return closed;}
         public void close(){closed=true;}
@@ -18,7 +18,7 @@ final class DirectLinkFrameExitTest {
     static final class Core implements DirectLinkOwner.Core {
         long generation;
         int pending,frames,accepts,cancels,peers,word;
-        boolean emit;
+        boolean emit, postFrameOffer;
         public int begin(long c,long g,int role){
             check(g>generation,"native generation must grow");generation=g;return 1;
         }
@@ -40,6 +40,7 @@ final class DirectLinkFrameExitTest {
             if(pending==2){
                 pending=0;p[0]=word;
             }
+            if(postFrameOffer){p[0]=0x7a5c;start();postFrameOffer=false;}
             return ++frames;
         }
         public void cancel(long c){++cancels;pending=0;emit=false;}
@@ -49,7 +50,31 @@ final class DirectLinkFrameExitTest {
         DirectLinkOwner.Packet p=ch.out.poll();
         check(p!=null && p.kind==kind && p.epoch==epoch && p.word==word,"bad outbound packet");
     }
+    static void completedFrameSurvivesSendFailure(){
+        checkSendFailure(true);
+        checkSendFailure(false);
+    }
+    static void checkSendFailure(boolean afterFrame){
+        int[] pixels=new int[1];
+        Channel ch=new Channel();Core core=new Core();DirectLinkOwner owner=new DirectLinkOwner(core);
+        check(owner.start(1,0,ch),"start separate failure scenario");
+        ch.mode(1,true);ch.refuseOffer=true;
+        if(afterFrame)core.postFrameOffer=true;
+        else core.start();
+        int shown=owner.render(1,0,pixels,1);
+        if(afterFrame)check(shown==1 && pixels[0]==0x7a5c && core.frames==1,
+            "completed native frame discarded by same-slice offer enqueue failure");
+        else check(shown==DirectLinkOwner.SOLO && pixels[0]==0 && core.frames==0,
+            "no committed frame may be invented on pre-slice send failure");
+        check(!owner.running() && ch.closed && core.cancels==1,
+            "failure still retires native and transport");
+        check(owner.status().equals("Se cortó el envío del enlace"),"failure status preserved");
+        check(owner.render(1,0,pixels,2)==DirectLinkOwner.SOLO && core.cancels==1,
+            "completed frame cannot be replayed on the next tick");
+    }
     public static void main(String[] args){
+        completedFrameSurvivesSendFailure();
+        System.out.println("PASS completed Link frame survives send failure without hiding teardown");
         int[] pixels=new int[1];
         Channel ch=new Channel();Core core=new Core();DirectLinkOwner owner=new DirectLinkOwner(core);
         check(owner.start(1,0,ch),"start");

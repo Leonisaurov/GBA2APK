@@ -125,10 +125,14 @@ public final class InputState {
     }
     public synchronized int frame(){
         // Presses shorter than a render clock tick still affect one guest frame.
-        int bits=held|pendingTouch;
-        for(int pending:pendingDevices.values())bits|=pending;
+        int pending=pendingTouch;
+        for(int bits:pendingDevices.values())pending|=bits;
+        // A short, finished direction may still be latched when the stick
+        // reverses. It must not mask the currently held opposite.
+        if((held&H)!=0)pending&=~H;
+        if((held&V)!=0)pending&=~V;
         pendingDevices.clear();pendingTouch=0;
-        return normalize(bits);
+        return normalize(held|pending);
     }
     public synchronized int held(){return held;}
 }

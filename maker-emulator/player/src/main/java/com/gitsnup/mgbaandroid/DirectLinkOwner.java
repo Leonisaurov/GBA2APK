@@ -213,7 +213,10 @@ final class DirectLinkOwner {
                     return PENDING;
                 }
             }
-            if(!mode() || (!peerLeftDuringClock && !flush()))return SOLO;
+            // Native has already copied a completed frame. Even if this
+            // slice's output cannot be queued, let the caller publish it
+            // once instead of falling through to another solo frame.
+            if(!mode() || (!peerLeftDuringClock && !flush()))return r>=0?r:SOLO;
             if(r>=0){waitSince=-1;return r;}
             if(r==NATIVE_WAIT){
                 if(waitSince<0)waitSince=nowMs;
