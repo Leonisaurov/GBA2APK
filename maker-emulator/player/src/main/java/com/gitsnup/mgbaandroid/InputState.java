@@ -1,5 +1,6 @@
 package com.gitsnup.mgbaandroid;
 import java.util.HashMap;
+import java.util.LinkedHashMap;
 import java.util.Map;
 
 /** Merges independent sources; native consumes GBA active-high key mask once per frame. */
@@ -9,6 +10,8 @@ public final class InputState {
     private final Map<Integer,Integer> touch=new HashMap<>();
     private final Map<Long,Integer> key=new HashMap<>();
     private final Map<Long,Long> heldHidGesture=new HashMap<>();
+    // Bounded retirement history survives UI focus clears. Android reuses device IDs.
+    private final Map<Integer,Long> retiredHidBefore=new LinkedHashMap<>();
     private final Map<Integer,Integer> axis=new HashMap<>(),hat=new HashMap<>();
     private final Map<Integer,Integer> physicalTriggers=new HashMap<>(), mappedTriggers=new HashMap<>();
     // A latched edge survives a short release, but only its source should
@@ -83,6 +86,8 @@ public final class InputState {
         long identity=keyIdentity(device,code);
         Long live=heldHidGesture.get(identity);
         if(down&&!canceled){
+            Long retired=retiredHidBefore.get(device);
+            if(retired!=null&&downTime<retired)return false;
             if(repeat!=0||bit==0||(live!=null&&downTime<=live))return false;
             // The aggregate bit may already be held by another source. Keep
             // this short button press owned by its pad in case the first
@@ -213,6 +218,12 @@ public final class InputState {
     private void clearMotion(int device) {
         axis.remove(device);hat.remove(device);physicalTriggers.remove(device);mappedTriggers.remove(device);
         pendingMotion.remove(device);
+    }
+    synchronized void disconnect(int device,long uptimeMillis){
+        Long prior=retiredHidBefore.remove(device);
+        retiredHidBefore.put(device,prior==null?uptimeMillis:Math.max(prior,uptimeMillis));
+        if(retiredHidBefore.size()>64)retiredHidBefore.remove(retiredHidBefore.keySet().iterator().next());
+        disconnect(device);
     }
     public synchronized void disconnect(int device) {
         key.entrySet().removeIf(e->(int)(e.getKey()>>32)==device);

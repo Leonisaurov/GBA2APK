@@ -33,6 +33,7 @@ public final class GamepadHeldGestureTest {
         require(!input.hidKey(7,97,300,true,2,false,A)&&input.frame()==0,"repeat after clear cannot resurrect a press");
         sharedButtonAtDisconnect();
         canceledHidEdge();
+        staleInitialDownAfterDetach();
         System.out.println("PASS gamepad held gesture ownership on logically recycled IDs");
     }
     private static void sharedButtonAtDisconnect(){
@@ -98,5 +99,31 @@ public final class GamepadHeldGestureTest {
         input.hidKey(7,96,105,false,0,true,0);
         input.hidKey(7,97,106,false,0,false,0);
         require(input.frame()==A&&input.frame()==0,"same-bit remap still respects exact gesture ownership");
+    }
+    private static void staleInitialDownAfterDetach(){
+        InputState s=new InputState();
+        s.hidKey(7,96,100,true,0,false,A);
+        require(s.frame()==A,"old controller press started normally");
+        s.disconnect(7,120);
+        require(!s.hidKey(7,97,110,true,0,false,B)&&s.frame()==0,
+            "queued initial DOWN predating retirement must not reach replacement");
+        require(s.hidKey(8,97,110,true,0,false,B)&&s.frame()==B,
+            "retirement never affects a different controller");
+        s.key(7,96,L);
+        require(s.frame()==(B|L),"ordinary keyboard path unaffected");
+        s.key(7,96,0);
+        require(s.hidKey(7,97,120,true,0,false,A)&&s.frame()==(A|B),
+            "equal-millisecond replacement press remains possible");
+        require(!s.hidKey(7,97,110,false,0,false,B)&&s.held()==(A|B),
+            "retired release still cannot end the replacement press");
+        s.disconnect(7,130);
+        require(!s.hidKey(7,97,121,true,0,false,A)&&s.frame()==B,
+            "new retirement supersedes earlier cutoff");
+        require(s.hidKey(7,97,131,true,0,false,A)&&s.frame()==(A|B),
+            "later fresh press reaches replacement");
+        s.clear();
+        require(!s.hidKey(7,97,122,true,0,false,A)&&s.frame()==0,
+            "focus reset must not erase the device retirement fence");
+        require(s.hidKey(7,97,134,true,0,false,A)&&s.frame()==A,"fresh event works after focus reset");
     }
 }

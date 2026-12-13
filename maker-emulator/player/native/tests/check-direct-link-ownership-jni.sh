@@ -12,7 +12,7 @@ if [[ -d $JNI_HEADERS/linux ]]; then extra=(-I"$JNI_HEADERS/linux"); fi
 "${CC:-cc}" -std=c11 -fPIC -shared -D_GNU_SOURCE -DMAKER_LINK -DENABLE_VFS -DENABLE_DIRECTORIES -DM_CORE_GBA -O2 \
     -Wall -Wextra -Werror -I"$MGBA_SOURCE/include" -I"$MGBA_PIC/include" -I"$JNI_HEADERS" "${extra[@]}" \
     ../direct_link.c ../direct_link_jni.c direct_link_host_jni.c "$MGBA_PIC/libmgba.a" -pthread -lm -o "$work/link.so"
-python3 - "$work/cart.gba" "$work/idle0.gba" <<'PY'
+python3 - "$work/cart.gba" "$work/idle0.gba" "$work/transfer0.gba" "$work/transfer1.gba" <<'PY'
 import struct,sys
 rom=bytearray(512)
 struct.pack_into("<I",rom,0,0xea00002e)  # A32 branch to 0xC0
@@ -29,6 +29,34 @@ open(sys.argv[1],"wb").write(rom)
 struct.pack_into("<8I",rom,0xc0,0xe59f0014,0xe3a01000,0xe1c010bc,0xe3a01a02,
                  0xe1c010b0,0xeafffffe,0xe1a00000,0x04000128)
 open(sys.argv[2],"wb").write(rom)
+
+# Authored fixture: arm standard MULTI with serial IRQ, latch a word,
+# and ask the host to start one transfer only while A is held.
+def branch(opcode,src,dst):
+    return opcode | ((dst-src-2)&0xffffff)
+for role,word in enumerate((0x1357,0x2468)):
+    code=[
+        0xe59f0000,  # ldr r0, =SIOCNT
+        0xe3a01000, 0xe1c010bc, # clear RCNT
+        0xe3a01a06, 0xe1c010b0, # set IRQ+MULTI
+        0xe59f1000, 0xe1c010b2, # set SIOMLT_SEND
+    ]
+    if role==0:
+        code += [
+            0xe1d010b0, 0xe3110008, branch(0x0a000000,9,7), # wait cable ready
+            0xe1d010b8, 0xe3110001, branch(0x1a000000,12,7), # wait for A (active low)
+            0xe3a01a06, 0xe3811080, 0xe1c010b0, # start the clock
+            0xe1d010b8, 0xe3110001, branch(0x0a000000,18,16), # wait for A release
+            branch(0xea000000,19,7)
+        ]
+    else:
+        code.append(0xeafffffe)
+    literal=len(code)
+    code[0]|=4*(literal-2)
+    code[5]|=4*(literal+1-5-2)
+    code.extend((0x04000128,word))
+    struct.pack_into("<%dI"%len(code),rom,0xc0,*code)
+    open(sys.argv[3+role],"wb").write(rom)
 PY
 compile(){
     mkdir -p "$2"
@@ -46,7 +74,7 @@ cp "$work/idle0.gba" "$work/idle1.gba"
 "${KEYTOOL:-keytool}" -genkeypair -keyalg RSA -keysize 2048 -alias test -dname CN=EphemeralMakerTlsReconnect \
     -validity 1 -storetype PKCS12 -keystore "$work/key.p12" -storepass lab-only-password >/dev/null 2>&1
 timeout 20 "${JAVA:-java}" -ea -cp "$work/fixed:$work/reconnect" com.gitsnup.mgbaandroid.DirectLinkTlsReconnectProbe \
-    "$work/link.so" "$work/key.p12" "$work/idle0.gba" "$work/idle1.gba"
+    "$work/link.so" "$work/key.p12" "$work/idle0.gba" "$work/idle1.gba" "$work/transfer0.gba" "$work/transfer1.gba"
 if [[ -n ${BASELINE_OWNER:-} ]]; then
     mkdir "$work/old-source"
     cp -- "$BASELINE_OWNER" "$work/old-source/DirectLinkOwner.java"

@@ -476,7 +476,7 @@ public final class DirectActivity extends Activity implements InputManager.Input
     @Override public void onInputDeviceChanged(int id){onInputDeviceRemoved(id);}
     @Override public void onInputDeviceRemoved(int id){
         if(!active)return;
-        rumble.deviceChanged(id);input.disconnect(id);
+        rumble.deviceChanged(id);input.disconnect(id,SystemClock.uptimeMillis());
         if(gamepad!=null)gamepad.refresh(id);
         if(display!=null)display.invalidate();
     }

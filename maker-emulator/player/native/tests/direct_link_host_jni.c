@@ -21,7 +21,7 @@ JNIEXPORT void JNICALL CLS(close)(JNIEnv *e,jclass c,jlong core) {
 JNIEXPORT jint JNICALL CLS(read)(JNIEnv *e,jclass c,jlong core,jint address,jint width) {
     (void)e;(void)c;
     struct mCore *m=PLAYER(core)->core;
-    return width==1?m->busRead8(m,address):m->busRead32(m,address);
+    return width==1?m->busRead8(m,address):width==2?m->busRead16(m,address):m->busRead32(m,address);
 }
 JNIEXPORT jint JNICALL CLS(frameSolo)(JNIEnv *e,jclass c,jlong core,jint keys,jintArray pixels) {
     (void)c;
