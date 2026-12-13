@@ -223,6 +223,12 @@ final class DirectCoopOwner {
                 // A valid ordered scene can arrive immediately before text in
                 // this drain. Refresh at acceptance, never for stale/replayed frames.
                 if(profiled&&update!=null&&update.seq>seenRemote){
+                    // A stationary heartbeat can be queued just before START.
+                    // Preserve the exact same interaction point without extending
+                    // its original age or promoting changed coordinates/flags.
+                    if(recentKeyboardContact(now,previousScene)&&previousScene.map==update.map
+                            &&previousScene.x==update.x&&previousScene.y==update.y&&previousScene.flags==update.flags)
+                        adjacentPeer=update.seq;
                     seenRemote=update.seq;lastRemoteAt=now;
                 }
                 if(previousScene!=null&&update!=null&&previousScene.map!=update.map&&profiled&&link.chatCapable()){

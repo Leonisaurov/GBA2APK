@@ -43,7 +43,36 @@ final class KeyboardOwnerTest {
         ok(ChatOwnerTest.hello(r.A.pollChatNotice())&&ChatOwnerTest.hello(r.B.pollChatNotice())
                 &&r.A.pollChatNotice()==null&&r.B.pollChatNotice()==null,"both owners receive one message");
     }
+    private static void stationaryPositionBeforeKeyboardOpen(boolean moved,boolean old) {
+        Rig r=rig();
+        ok(r.y.incoming.isEmpty(),"drained peer queue");
+        for(int i=0;i<6&&r.y.incoming.isEmpty();i++)r.A.pulse(r.now+=16);
+        ok(r.y.incoming.size()==1&&r.y.incoming.peek()[0]==3,"an earlier stationary position is queued");
+        r.a.stage=4;r.A.pulse(r.now+=16);
+        ok(r.y.incoming.size()==2&&r.x.busyCount==1,"start follows the stationary position in FIFO order");
+        r.a.stage=5;r.a.frozen=true;
+        if(moved)r.b.x=20;
+        if(old){r.b.frozen=true;r.now+=251;}
+        int prior=r.y.positions;
+        r.B.pulse(r.now+=16);
+        if(old)r.b.frozen=false;
+        r.ticks(20,16);
+        if(moved||old)ok(r.y.positions>prior,"no admission when contact has moved or expired");
+        else{
+            ok(r.y.positions==prior&&r.y.incoming.isEmpty(),
+                "same-tile presence before START wrongly interrupted quiet admission");
+            r.a.stage=6;r.a.frozen=false;
+            r.ticks(1,16);r.a.stage=0;r.ticks(36,16);
+            ok(r.x.busyCount==2&&r.y.positions>prior&&!r.A.retired()&&!r.B.retired(),
+                "paired return and fresh field resume normally");
+        }
+    }
+
     static void check(){
+        stationaryPositionBeforeKeyboardOpen(false,false);
+        stationaryPositionBeforeKeyboardOpen(true,false);
+        stationaryPositionBeforeKeyboardOpen(false,true);
+        System.out.println("PASS ordered stationary heartbeat before keyboard START preserves only fresh adjacency");
         overlappingKeyboards(false);
         overlappingKeyboards(true);
         System.out.println("PASS overlapping co-op keyboards stay quiet in either return order");
