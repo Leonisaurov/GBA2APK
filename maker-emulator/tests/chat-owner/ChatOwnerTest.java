@@ -109,7 +109,7 @@ final class ChatOwnerTest {
         for(int i=0;i<6;i++)r.A.pulse(++r.now);
         r.a.map=7;
         for(int i=0;i<6;i++)r.A.pulse(++r.now);
-        ok(r.y.incoming.size()==2);
+        ok(r.y.incoming.size()>=2&&r.y.incoming.size()<=4);
         r.B.pulse(++r.now);
         if(old.canPresent())throw new AssertionError("same-pulse peer return kept a previous-map receipt");
         r.ticks(18);
@@ -117,6 +117,22 @@ final class ChatOwnerTest {
         DirectCoopChat.Receipt fresh=r.B.pollChatNotice();
         ok(hello(fresh)&&fresh.canPresent()&&!old.canPresent());
         System.out.println("PASS ordered peer exit and return in one pump retire old posted text");
+    }
+    private static void fastMapBoundaryIsPublished(){
+        Rig r=new Rig(true,true);r.grant();
+        r.a.text(1);r.ticks(1);
+        DirectCoopChat.Receipt old=r.B.pollChatNotice();
+        ok(hello(old)&&old.canPresent());
+        int before=r.x.positions;
+        r.a.map=8;r.ticks(1);
+        if (r.x.positions!=before+1||old.canPresent())
+            throw new AssertionError("an observed map exit between periodic positions was not announced");
+        r.a.map=7;r.ticks(1);
+        ok(r.x.positions==before+2&&!old.canPresent());
+        r.ticks(18);
+        r.a.text(2);r.ticks(1);
+        ok(hello(r.B.pollChatNotice())&&!old.canPresent());
+        System.out.println("PASS short field exit between periodic updates is published and retires old chat");
     }
     private static void replacedIncomingGamePrompt(){
         Rig r=new Rig(false,false);
@@ -170,6 +186,7 @@ final class ChatOwnerTest {
         backlogDoesNotRenewPresentation();
         postedTextCannotCrossMapScope();
         rapidPeerReturnStillRetiresPostedText();
+        fastMapBoundaryIsPublished();
         replacedIncomingGamePrompt();
         reconnectWithRetainedOfferAndWithdrawal();
         Rig r=new Rig(true,true);

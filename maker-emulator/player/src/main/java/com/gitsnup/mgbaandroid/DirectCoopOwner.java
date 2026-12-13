@@ -77,7 +77,7 @@ final class DirectCoopOwner {
         }
     }
     private long claimedText,lastNow;
-    private int chatPublishedMap=-1;
+    private int publishedMap=-1;
     private boolean chatAllowed(){
         return !retired&&!link.closed()&&core.exactChatProfile()&&link.chatCapable()&&
                 protocol.allowed()&&profiled&&!keyboard.blocksVisualOrText()&&lastNow-lastRemoteAt<2500;
@@ -87,7 +87,7 @@ final class DirectCoopOwner {
         int local=sample!=null&&sample.length==8&&sample[1]==epoch&&(sample[3]&9)==9
                 ?(int)sample[4]:-1;
         chat.context(protocol.grant(),local,other==null?-1:other.map,sequence,other==null?0:other.seq,
-                chatAllowed()&&local>=0&&local==chatPublishedMap);
+                chatAllowed()&&local>=0&&local==publishedMap);
     }
     DirectCoopChat.Receipt pollChatNotice(){
         checkOwner();
@@ -285,10 +285,14 @@ final class DirectCoopOwner {
         if(s==null||s.length!=8){retire(false);return;}
         if(s[1]!=0&&s[1]!=epoch){retire(false);return;}
         boolean active=(s[3]&1)!=0;
-        if(clock%6==0&&active){
+        int currentMap=(int)s[4];
+        // Throttle ordinary movement, not an observed map boundary. If the
+        // peer exits and returns between periodic updates, both transitions
+        // must still reach the remote owner in order.
+        if(active&&(clock%6==0||publishedMap>=0&&currentMap!=publishedMap)){
             if(sequence==DirectCoopConsent.U32)throw new IOException("presence overflow");
-            link.send(protocol.publish(new DirectCoopConsent.Scene(++sequence,(int)s[4],(int)s[5],(int)s[6],((int)s[3]>>>1)&3)));
-            chatPublishedMap=(int)s[4];
+            link.send(protocol.publish(new DirectCoopConsent.Scene(++sequence,currentMap,(int)s[5],(int)s[6],((int)s[3]>>>1)&3)));
+            publishedMap=currentMap;
         }
         keyboardScenes();
         emitConfirmedChat(s);
