@@ -17,6 +17,7 @@ public final class GamepadMotionBatchTest {
         remappedShoulders();
         sparseReports();
         crossSourceHistory();
+        malformedHistory();
         sequentialReversal();
         InputState s=new InputState();
         float[] center={0,0,0,0},right={100,0,0,0},upRight={100,-100,0,0},hatLeft={0,0,-100,0};
@@ -189,5 +190,21 @@ public final class GamepadMotionBatchTest {
         s.clear();
         s.motionBatch(7,1,i->30,(sample,channel)->1,1<<3,L,R);
         check(s.frame()==DOWN,"global reset retires chronology too");
+    }
+    private static void malformedHistory(){
+        InputState s=new InputState();
+        s.motionBatch(7,1,i->10,(sample,channel)->1,17,L,R);
+        check(s.frame()==(RIGHT|L),"baseline holds valid X and left trigger");
+        check(s.motionBatch(7,1,i->30,(sample,channel)->
+            channel==0?Float.NaN:channel==4?Float.NEGATIVE_INFINITY:-1,19,L,R),
+            "valid Y deflection still counts in partially invalid report");
+        check(s.held()==(RIGHT|UP|L)&&s.frame()==(RIGHT|UP|L),
+            "nonfinite held X or trigger cannot fake a release");
+        s.motionBatch(7,1,i->23,(sample,channel)->0,17,L,R);
+        check(s.frame()==UP,"invalid report does not supersede valid overlapping neutral");
+        check(!s.motionBatch(7,1,i->35,(sample,channel)->Float.POSITIVE_INFINITY,2,L,R)&&s.frame()==UP,
+            "all-invalid motion neither releases active input nor reports usage");
+        s.cancelMotion(7,40);
+        check(s.frame()==0,"explicit cancel still clears malformed stream");
     }
 }

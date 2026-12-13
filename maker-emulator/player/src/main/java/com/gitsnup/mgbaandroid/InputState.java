@@ -173,8 +173,8 @@ public final class InputState {
         long[] last=times==null?null:lastMotionTimes.computeIfAbsent(device,ignored->new long[6]);
         for(int i=0;i<count;i++){
             int present=channels;
+            long time=last==null?0:times.uptimeMillis(i);
             if(last!=null){
-                long time=times.uptimeMillis(i);
                 if(cutoff!=null&&time<=cutoff)continue;
                 // Histories from different sources may overlap. Do not
                 // roll back a shared axis or drop previously unseen axes.
@@ -182,14 +182,21 @@ public final class InputState {
                     int bit=1<<ch;
                     if((present&bit)==0)continue;
                     if(time<last[ch])present&=~bit;
-                    else last[ch]=time;
                 }
                 if(present==0)continue;
             }
             float ax=sample(samples,i,present,0),ay=sample(samples,i,present,1);
             float hx=sample(samples,i,present,2),hy=sample(samples,i,present,3);
             float lt=sample(samples,i,present,4),rt=sample(samples,i,present,5);
-            if(Math.abs(ax)>=.55f||Math.abs(ay)>=.55f||Math.abs(hx)>=.55f||Math.abs(hy)>=.55f||lt>=.55f||rt>=.55f)moved=true;
+            // Malformed samples neither release a held axis nor supersede its timestamp.
+            present&=(Float.isFinite(ax)?1:0)|(Float.isFinite(ay)?2:0)|
+                (Float.isFinite(hx)?4:0)|(Float.isFinite(hy)?8:0)|
+                (Float.isFinite(lt)?16:0)|(Float.isFinite(rt)?32:0);
+            if(present==0)continue;
+            if(last!=null)for(int ch=0;ch<last.length;ch++)if((present&(1<<ch))!=0)last[ch]=time;
+            if(((present&1)!=0&&Math.abs(ax)>=.55f)||((present&2)!=0&&Math.abs(ay)>=.55f)
+               ||((present&4)!=0&&Math.abs(hx)>=.55f)||((present&8)!=0&&Math.abs(hy)>=.55f)
+               ||((present&16)!=0&&lt>=.55f)||((present&32)!=0&&rt>=.55f))moved=true;
             motion(device,ax,ay,hx,hy,lt,rt,leftTarget,rightTarget,present);
         }
         return moved;

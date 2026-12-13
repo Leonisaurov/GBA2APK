@@ -540,6 +540,7 @@ public final class DirectActivity extends Activity implements InputManager.Input
                 if(range==null)return 0;
                 int axis=range.getAxis();
                 float value=sample<history?e.getHistoricalAxisValue(axis,sample):e.getAxisValue(axis);
+                if(!Float.isFinite(value))return Float.NaN;
                 return channel<4?GamepadProfile.axis(value,range.getMin(),range.getMax(),range.getFlat())
                     :GamepadProfile.trigger(value,range.getMin(),range.getMax(),range.getFlat());
             },channels,leftTarget,rightTarget);
