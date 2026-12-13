@@ -126,13 +126,13 @@ public final class DirectActivity extends Activity implements InputManager.Input
     }
     private void pollChat(DirectCoopOwner expected){
         if(expected!=chatOwner||chatOwnerLifecycle!=coopLifecycle||!chatEnabled)return;
-        long generation=chatGeneration, dequeuedAt=SystemClock.elapsedRealtime();
-        String line=DirectChatEndpoints.poll(expected);
-        if(line==null)return;
+        long generation=chatGeneration;
+        DirectCoopChat.Receipt receipt=DirectChatEndpoints.poll(expected);
+        if(receipt==null)return;
         long id=++chatSerial;
         runOnUiThread(()->{
             if(active&&!closed&&hasWindowFocus()&&chatEnabled&&chatOwner==expected&&coopOwner==expected&&chatOwnerLifecycle==coopLifecycle
-                    &&generation==chatGeneration)chatOverlay.onVerifiedText(generation,id,line,dequeuedAt);
+                    &&generation==chatGeneration)chatOverlay.onVerifiedText(generation,id,receipt.text,receipt.receivedAt);
         });
     }
     private void removeChatOwner(DirectCoopOwner expected){

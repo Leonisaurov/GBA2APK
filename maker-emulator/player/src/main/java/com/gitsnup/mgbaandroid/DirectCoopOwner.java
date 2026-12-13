@@ -89,7 +89,7 @@ final class DirectCoopOwner {
         chat.context(protocol.grant(),local,other==null?-1:other.map,sequence,other==null?0:other.seq,
                 chatAllowed()&&local>=0&&local==chatPublishedMap);
     }
-    String pollChatNotice(){
+    DirectCoopChat.Receipt pollChatNotice(){
         checkOwner();
         if(!chatAllowed())return null;
         chatContext(core.sample());
@@ -205,7 +205,7 @@ final class DirectCoopOwner {
                 if(!link.chatCapable())throw new IOException("unnegotiated chat frame");
                 if(chatAllowed()){
                     chatContext(core.sample());
-                    chat.receive(data);
+                    chat.receive(data,now);
                 }
             }else if(data.length>0&&Byte.toUnsignedInt(data[0])==DirectCoopKeyboardLease.LEAD){
                 keyboard.receive(data,recentKeyboardContact(now,protocol.scene()));

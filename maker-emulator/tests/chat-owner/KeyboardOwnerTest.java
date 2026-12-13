@@ -40,7 +40,7 @@ final class KeyboardOwnerTest {
         r.a.stage=r.b.stage=0;r.ticks(36,16);
         ok(!r.A.retired()&&!r.B.retired()&&r.x.sent==1&&r.y.sent==1&&r.a.acks==1&&r.b.acks==1,
                 "each confirmed outbox sent and ACKed exactly once");
-        ok("Hello".equals(r.A.pollChatNotice())&&"Hello".equals(r.B.pollChatNotice())
+        ok(ChatOwnerTest.hello(r.A.pollChatNotice())&&ChatOwnerTest.hello(r.B.pollChatNotice())
                 &&r.A.pollChatNotice()==null&&r.B.pollChatNotice()==null,"both owners receive one message");
     }
     static void check(){
@@ -61,7 +61,7 @@ final class KeyboardOwnerTest {
         r.ticks(1,16);
         ok(r.x.busyCount==2&&r.x.sent==0,"return alone is not send");
         r.a.stage=0;r.ticks(36,16);
-        ok(r.x.sent==1&&r.a.acks==1&&"Hello".equals(r.B.pollChatNotice())&&r.B.pollChatNotice()==null,"fresh field and once");
+        ok(r.x.sent==1&&r.a.acks==1&&ChatOwnerTest.hello(r.B.pollChatNotice())&&r.B.pollChatNotice()==null,"fresh field and once");
         r.y.incoming.add(start);
         int previous=r.y.positions;
         r.ticks(18,16);

@@ -11,6 +11,6 @@ final class DirectChatEndpoints {
         return DirectCoopSession.fromLan(proof,profile,optIn);
     }
     static boolean negotiated(DirectCoopSession session){return session!=null&&session.chatCapable();}
-    static String poll(DirectCoopOwner owner){return owner==null?null:owner.pollChatNotice();}
+    static DirectCoopChat.Receipt poll(DirectCoopOwner owner){return owner==null?null:owner.pollChatNotice();}
     private DirectChatEndpoints(){}
 }

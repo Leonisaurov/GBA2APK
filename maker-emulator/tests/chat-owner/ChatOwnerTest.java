@@ -61,6 +61,28 @@ final class ChatOwnerTest {
         void ticks(int n,int ms){while(n-->0){now+=ms;A.pulse(now);B.pulse(now);}}
         void grant(){ticks(3);a.choose(2,4);ticks(3);b.choose(1,1);ticks(36);}
     }
+    static boolean hello(DirectCoopChat.Receipt receipt){
+        return receipt!=null&&"Hello".equals(receipt.text);
+    }
+    private static void backlogDoesNotRenewPresentation(){
+        Rig r=new Rig(true,true);r.grant();
+        r.a.text(1);r.ticks(1);long intake=r.now;
+        // Keep both real owners live, exchanging current presence while UI isn't draining.
+        r.ticks(80,50);
+        DirectCoopChat.Receipt expired=r.B.pollChatNotice();
+        ok(hello(expired)&&expired.receivedAt==intake);
+        DirectChatPolicy policy=new DirectChatPolicy();ok(policy.open(1));
+        ok(policy.put(1,1,expired.text,expired.receivedAt,r.now-1));
+        ok("Hello".equals(policy.read(r.now-1)));
+        ok(policy.read(r.now)==null);
+        ok(!policy.put(1,2,expired.text,expired.receivedAt,r.now));
+        ok(r.B.pollChatNotice()==null);
+        r.a.text(2);r.ticks(1);
+        DirectCoopChat.Receipt fresh=r.B.pollChatNotice();
+        ok(hello(fresh)&&fresh.receivedAt==r.now);
+        ok(policy.put(1,3,fresh.text,fresh.receivedAt,r.now));
+        System.out.println("PASS owner backlog does not refresh chat TTL, fresh text renders");
+    }
     private static void replacedIncomingGamePrompt(){
         Rig r=new Rig(false,false);
         r.y.incoming.add(DirectCoopConsent.frame(DirectCoopConsent.REQUEST,2,null));
@@ -110,6 +132,7 @@ final class ChatOwnerTest {
         System.out.println("PASS reconnect retained offer and retired withdrawal with reused wire request ID");
     }
     public static void main(String[] args){
+        backlogDoesNotRenewPresentation();
         replacedIncomingGamePrompt();
         reconnectWithRetainedOfferAndWithdrawal();
         Rig r=new Rig(true,true);
@@ -119,7 +142,7 @@ final class ChatOwnerTest {
         r.ticks(3);ok(r.B.pollChatNotice()==null&&r.b.reads==0);
         r.grant();
         r.a.text(1);r.ticks(3);
-        ok(r.x.sent==1&&r.a.acks==1&&"Hello".equals(r.B.pollChatNotice())&&r.B.pollChatNotice()==null);
+        ok(r.x.sent==1&&r.a.acks==1&&hello(r.B.pollChatNotice())&&r.B.pollChatNotice()==null);
         r.y.incoming.add(r.x.last.clone());r.ticks(2);ok(r.B.pollChatNotice()==null);
         r.a.text(2);r.ticks(2);r.b.map=8;
         ok(r.B.pollChatNotice()==null);

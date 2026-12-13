@@ -11,7 +11,13 @@ final class DirectCoopChat {
     private static final long U32=0xffffffffL;
     private static final int BACKLOG=8;
     private final Thread owner=Thread.currentThread();
-    private final ArrayDeque<String> inbox=new ArrayDeque<>();
+    private final ArrayDeque<Receipt> inbox=new ArrayDeque<>();
+    static final class Receipt {
+        final String text;
+        // Local owner monotonic clock at validated intake, never from the peer.
+        final long receivedAt;
+        private Receipt(String text,long receivedAt){this.text=text;this.receivedAt=receivedAt;}
+    }
     private long grant,tx,rx,ownPresence,peerPresence,firstOwn,firstPeer,version, entryAfter;
     private int map;
     private boolean ready,closed;
@@ -54,9 +60,9 @@ final class DirectCoopChat {
                 .putInt((int)ownPresence).putInt((int)peerPresence).put(payload).array();
         send.send(wire);return true;
     }
-    boolean receive(byte[] wire){
+    boolean receive(byte[] wire,long now){
         check();
-        if(closed||!ready||wire==null||wire.length<=HEADER||wire.length>MAX_FRAME)return false;
+        if(closed||!ready||now<0||wire==null||wire.length<=HEADER||wire.length>MAX_FRAME)return false;
         ByteBuffer b=ByteBuffer.wrap(wire);
         if(b.getInt()!=0x47424301||Integer.toUnsignedLong(b.getInt())!=grant
                 ||Short.toUnsignedInt(b.getShort())!=map)return false;
@@ -67,10 +73,10 @@ final class DirectCoopChat {
         if(wire[start]==' '||wire[wire.length-1]==' ')return false;
         rx=seq;
         if(inbox.size()==BACKLOG)inbox.removeFirst();
-        inbox.add(new String(wire,start,wire.length-start,StandardCharsets.US_ASCII));
+        inbox.add(new Receipt(new String(wire,start,wire.length-start,StandardCharsets.US_ASCII),now));
         return true;
     }
-    String poll(){check();return ready&&!closed?inbox.poll():null;}
+    Receipt poll(){check();return ready&&!closed?inbox.poll():null;}
     void close(){check();closed=true;ready=false;inbox.clear();version++;}
     private static boolean printable(int c){
         return c>='0'&&c<='9'||c>='A'&&c<='Z'||c>='a'&&c<='z'||" !?.,".indexOf(c)>=0;
