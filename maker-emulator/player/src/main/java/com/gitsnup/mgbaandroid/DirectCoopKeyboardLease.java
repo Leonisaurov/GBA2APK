@@ -50,7 +50,10 @@ final class DirectCoopKeyboardLease {
                 beginQuiet();local=++tx;entered=false;output.send(frame(START,local));
             }
         }else if(stage==5)entered=true;
-        else if(entered&&freshField&&(stage==0||stage==3||stage==6||stage==7||stage==8)){
+        // A fresh explicit return from the exact signed guest can arrive
+        // without an intervening observed typing frame (rapid open/close).
+        // Ordinary field and other exit states still require observed entry.
+        else if(freshField&&(stage==6||entered&&(stage==0||stage==3||stage==7||stage==8))){
             long ticket=local;local=0;entered=false;
             output.send(frame(RETURN,ticket));rebuild();
         }

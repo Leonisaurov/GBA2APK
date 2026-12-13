@@ -68,7 +68,30 @@ final class KeyboardOwnerTest {
         }
     }
 
+    private static void skippedKeyboardSample(){
+        Rig r=rig();
+        r.a.stage=4;r.ticks(1,16);
+        ok(r.x.busyCount==1,"accepted exact opening");
+        // No editor-stage heartbeat is observed. An ordinary field stage
+        // does not establish the paired return; nor does a stale marker.
+        r.a.stage=0;r.ticks(8,16);
+        int aPos=r.x.positions,bPos=r.y.positions;
+        ok(r.x.busyCount==1&&r.x.sent==0,"ordinary field is no return receipt");
+        r.a.stage=6;r.a.frozen=true;r.ticks(3,16);
+        ok(r.x.busyCount==1&&r.x.positions==aPos&&r.y.positions==bPos,
+                "a stale exact return does not resume the field");
+        r.a.frozen=false;r.ticks(1,16);
+        ok(r.x.busyCount==2&&r.x.sent==0&&r.a.acks==0,"fresh explicit return emits exactly one close");
+        r.a.stage=0;r.ticks(36,16);
+        ok(!r.A.retired()&&!r.B.retired()&&r.x.busyCount==2&&r.x.positions>aPos&&r.y.positions>bPos,
+                "rapid close with missed typing stage still resumes fresh presence");
+        ok(r.A.pollChatNotice()==null&&r.B.pollChatNotice()==null,
+                "resumption never invents a text receipt");
+    }
+
     static void check(){
+        skippedKeyboardSample();
+        System.out.println("PASS fresh explicit keyboard return closes a lease even if typing was not sampled");
         stationaryPositionBeforeKeyboardOpen(false,false);
         stationaryPositionBeforeKeyboardOpen(true,false);
         stationaryPositionBeforeKeyboardOpen(false,true);
