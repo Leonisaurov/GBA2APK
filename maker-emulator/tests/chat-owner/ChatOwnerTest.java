@@ -92,6 +92,34 @@ final class ChatOwnerTest {
         ok(policy.put(1,3,fresh.text,fresh.receivedAt,r.now));
         System.out.println("PASS owner backlog does not refresh chat TTL, fresh text renders");
     }
+    private static void stalePeerRevokesPostedTextWithFrozenGuest(){
+        Rig r=new Rig(true,true);r.grant();
+        r.a.text(1);r.ticks(1);
+        DirectCoopChat.Receipt old=r.B.pollChatNotice();
+        ok(hello(old)&&old.canPresent());
+        // Refresh presence without a new caption, then stop both incoming
+        // presence and guest heartbeats. An owner pulse is still running.
+        r.ticks(18,20);
+        ok(r.y.incoming.isEmpty());
+        // Hold an authentic new peer presence until after the stale interval.
+        for(int i=0;i<6&&r.y.incoming.isEmpty();i++)r.A.pulse(++r.now);
+        byte[] delayed=r.y.incoming.remove();
+        ok(delayed[0]==3);
+        r.b.frozen=true;
+        r.B.pulse(r.now+=2300);
+        ok(old.canPresent()&&!r.B.retired());
+        r.B.pulse(r.now+=250);
+        ok(!r.B.retired()&&r.B.pollChatNotice()==null);
+        if(old.canPresent())throw new AssertionError("posted receipt survived stale peer with no guest heartbeat");
+        r.b.frozen=false;
+        r.y.incoming.add(delayed);
+        for(int i=0;i<6&&r.x.incoming.isEmpty();i++)r.B.pulse(++r.now);
+        ok(!r.x.incoming.isEmpty());
+        r.ticks(30);
+        r.a.text(2);r.ticks(3);
+        ok(hello(r.B.pollChatNotice())&&!old.canPresent());
+        System.out.println("PASS peer freshness revokes posted receipts even without guest heartbeat");
+    }
     private static void postedTextCannotCrossMapScope(){
         Rig r=new Rig(true,true);r.grant();
         r.a.text(1);r.ticks(2);
@@ -315,6 +343,7 @@ final class ChatOwnerTest {
         freshOrderedSceneRefreshesChatInSamePulse();
         closeObservedInsideDrainRetiresTheField();
         backlogDoesNotRenewPresentation();
+        stalePeerRevokesPostedTextWithFrozenGuest();
         postedTextCannotCrossMapScope();
         rapidPeerReturnStillRetiresPostedText();
         fastMapBoundaryIsPublished();

@@ -251,11 +251,13 @@ final class DirectCoopOwner {
             notice.event("La invitación de partida se cerró.");
         }
         if(profiled&&!protocol.allowed()){retire(fresh);return;}
-        if(keyboard.blocksVisualOrText())chatContext(null);
         if(wasPaused&&!keyboard.paused()){
             lastRemoteAt=now;lastWrite=clock;
         }
         if(wasLocalPaused&&!keyboard.localPaused())heartbeatSeenAt=clock;
+        // A posted receipt has its own scope fence: revoke it at the same
+        // freshness cutoff as new chat, even without a fresh guest heartbeat.
+        if(!chatAllowed())chatContext(null);
         if(clock-heartbeatSeenAt>=120&&!keyboard.localPaused()){retire(false);return;}
         if(keyboard.paused())return; // No ordinary position traffic or text while typing.
         if(!fresh||freshCount<2)return;
