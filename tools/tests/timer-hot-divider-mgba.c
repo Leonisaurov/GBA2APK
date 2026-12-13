@@ -1,4 +1,4 @@
-// Stock mGBA architectural probes: Timer0 slow -> fast with residual time.
+// Stock mGBA architectural probes: independent timers slow -> fast with residual time.
 #include <mgba/flags.h>
 #include <mgba/core/core.h>
 #include <mgba/core/timing.h>
@@ -23,11 +23,14 @@ int main(int argc,char **argv){
     if(!rom||!c->loadROM(c,rom))return 4;
     FILE *f=fopen(argv[2],"r");
     if(!f)return 5;
-    unsigned store,read,elapsed,rate;
-    while(fscanf(f,"%x %x %u %u",&store,&read,&elapsed,&rate)==4){
+    char row[180];
+    while(fgets(row,sizeof row,f)){
+        unsigned store,read,elapsed,rate,channel=0;
+        int fields=sscanf(row,"%x %x %u %u %u",&store,&read,&elapsed,&rate,&channel);
+        if(fields<4||channel>3)return 9;
         c->reset(c);
         uint32_t scratch=0, before,after;
-        const uint32_t timer=0x04000100;
+        const uint32_t timer=0x04000100+4*channel;
         if(!op(c,store,0x4000,timer,&scratch)||!op(c,store,0x80|rate,timer+2,&scratch))return 6;
         mTimingTick(c->timing,elapsed);
         if(!op(c,read,0,timer,&before))return 7;

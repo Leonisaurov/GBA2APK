@@ -930,7 +930,7 @@ function classify(rom,bank,details=false){
                 }
                 if(!admitted)findings.add("control ARM indirecto");
                 next=cond!==14;
-            }else if(cond<15&&(instr&0x0e1ff0f0)===0x000ff010&&
+            }else if(cond<15&&(instr&0x0e1ff090)===0x000ff010&&
                 ((instr>>>21&15)===2||(instr>>>21&15)===4)){
                 // A register shift advances the architectural A32 PC
                 // operand by one cycle. Both operands must be independently
@@ -944,7 +944,11 @@ function classify(rom,bank,details=false){
                     const inOrder=mov(first,rm)&&mov(last,rs);
                     if(inOrder||mov(first,rs)&&mov(last,rm)){
                         const value=decode(inOrder?first:last),count=decode(inOrder?last:first),
-                            shift=count&255,delta=shift>=32?0:(value|0)*2**shift,
+                            shift=count&255,kind=instr>>>5&3,rotate=shift&31,
+                            delta=kind===0?(shift>=32?0:(value|0)*2**shift):
+                                !shift?value|0:kind===1?(shift>=32?0:value>>>shift):
+                                kind===2?(value|0)>>Math.min(31,shift):
+                                ((value>>>rotate)|(value<<((32-rotate)&31))),
                             target=p+12+((instr>>>21&15)===4?delta:-delta);
                         if(Math.abs(delta)<=bank.bytes&&!(target&3)&&target>=start&&target+4<=end&&
                             (target+4<=p-8||target>=p+4)){

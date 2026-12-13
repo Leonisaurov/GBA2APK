@@ -22,8 +22,8 @@ try{
             rom.writeUInt32LE(0xe1c100b0,p);rom.writeUInt32LE(0xeafffffe,p+4);
             rom.writeUInt32LE(0xe1d100b0,p+8);rom.writeUInt32LE(0xeafffffe,p+12);
         }
-        for(const rate of [0,1,2,3])for(const wait of [31,43,51])
-            matrix.push([store.toString(16),read.toString(16),wait,rate].join(" "));
+        for(const channel of [0,1,2,3])for(const rate of [0,1,2,3])for(const wait of [31,43,51])
+            matrix.push([store.toString(16),read.toString(16),wait,rate,channel].join(" "));
     }
     const cart=path.join(tmp,"generated.gba"),profile=path.join(tmp,"profile.json"),
         vectors=path.join(tmp,"vectors"),gen=path.join(tmp,"java"),classes=path.join(tmp,"classes"),
@@ -41,7 +41,6 @@ package com.gba2apk.game;
 import java.nio.file.*;
 import java.lang.reflect.Method;
 final class TimerHotDivider {
-    static final int TIMER=0x04000100;
     static int op(Game g,int key,int addr,int word){
         g.R[15]=key&~1;g.CPSR=0xdf|((key&1)<<5);g.R[0]=word;g.R[1]=addr;
         if(Program.run(g,key)<=0)throw new AssertionError("missing guest op");
@@ -53,7 +52,9 @@ final class TimerHotDivider {
         for(String line:Files.readAllLines(Paths.get(a[0]))){
             String[] p=line.split(" ");
             int st=Integer.parseInt(p[0],16),ld=Integer.parseInt(p[1],16),
-                wait=Integer.parseInt(p[2]),rate=Integer.parseInt(p[3]),post=Integer.parseInt(p[4]);
+                wait=Integer.parseInt(p[2]),rate=Integer.parseInt(p[3]),chan=Integer.parseInt(p[4]),
+                post=Integer.parseInt(p[5]);
+            int TIMER=0x04000100+4*chan;
             Game g=new Game(new byte[0]);
             op(g,st,TIMER,0x4000);op(g,st,TIMER+2,0x80|rate);
             apply.invoke(g,wait);
@@ -73,16 +74,19 @@ final class TimerHotDivider {
     assert.equal(guest.length,matrix.length);
     let oldViolations=0;
     for(let i=0;i<matrix.length;i++){
-        const [, ,wait,rate]=matrix[i].split(" ").map(Number);
+        const [, ,wait,rate,channel]=matrix[i].split(" ").map(Number);
         const [before,after,window]=stock[i],[j0,j1]=guest[i];
         assert(before>=0x4000&&before<0x4100);
         assert(after>=before&&after-before<=window+(rate===1?1:0),"stock retroactively counted elapsed time: "+matrix[i]+" "+stock[i]);
         const delta=j1-j0;
         if(delta>window)oldViolations++;
-        if(process.env.TIMER_BASELINE)
-            assert.equal(delta,window+(rate===0?0:wait),"baseline residual signature");
+        if(process.env.TIMER_HIGH_BASELINE)
+            assert.equal(delta,window+(channel===0||rate===0?0:wait),"baseline residual signature");
+        else if(process.env.TIMER_BASELINE)
+            assert.equal(delta,window+(rate===0?0:wait),"pre-Timer0-fix residual signature");
         else assert.equal(delta,window,"old phase retroactively reinterpreted: "+matrix[i]);
     }
-    assert.equal(oldViolations,process.env.TIMER_BASELINE?36:0);
-    console.log("Timer0 live rate change: "+matrix.length+" stock ARM/Thumb probes, two relocations, "+oldViolations+" Java retroactive-credit violations");
+    assert.equal(oldViolations,process.env.TIMER_HIGH_BASELINE?108:process.env.TIMER_BASELINE?144:0);
+    console.log("Four independent timers, live /1 switch: "+matrix.length+
+        " stock ARM/Thumb probes, two relocations, "+oldViolations+" Java retroactive-credit violations");
 }finally{fs.rmSync(tmp,{recursive:true,force:true});}

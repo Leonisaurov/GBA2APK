@@ -90,7 +90,7 @@ try{
         assert.deepEqual(p[0].guardedCalls,[{offset:f.site,reg:3,target:f.raw,shiftReg:f.shiftReg,shiftValue:f.shift,condition:0}]);
         const mutate=(off,word)=>{const image=Buffer.from(f.rom);image.writeUInt32LE(word>>>0,f.start+off);return image;};
         const producer=f.rom.readUInt32LE(f.start+f.load),consumer=f.rom.readUInt32LE(f.start+f.site);
-        for(const image of [mutate(f.site,consumer|0x100000),mutate(f.site,consumer|0x60),
+        for(const image of [mutate(f.site,consumer|0x100000),mutate(f.site,consumer|0x80),
                             mutate(f.load,producer&0x0fffffff),mutate(f.load,producer^0x1000),
                             mutate(f.site-4,0xe3a030ff),mutate(f.site,consumer^0x600)]){
             assert(classify(image,bank,true).findings.length);

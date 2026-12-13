@@ -10,7 +10,7 @@ const root=path.resolve(__dirname,"../.."),tmp=fs.mkdtempSync(path.join(os.tmpdi
     oracle=process.argv[2]&&path.resolve(process.argv[2]),java=process.env.JAVA_HOME?
         path.join(process.env.JAVA_HOME,"bin/java"):"java";
 if(!oracle||process.argv.length!==3)throw new Error("usage: node detached-bg-enable-cpu-phase.js oracle");
-const run=(bin,args)=>execFileSync(bin,args,{cwd:root,timeout:80000,encoding:"utf8",maxBuffer:8*1024*1024}).trim();
+const run=(bin,args)=>execFileSync(bin,args,{cwd:root,timeout:80000,encoding:"utf8",maxBuffer:16*1024*1024}).trim();
 const src=d=>fs.readdirSync(d).filter(n=>n.endsWith(".java")).map(n=>path.join(d,n));
 const probe=`
 package com.gba2apk.game;
@@ -24,6 +24,7 @@ public final class BgEnableProbe {
             String[] a=row.split(" ");
             int thumb=Integer.parseInt(a[0]),phase=Integer.parseInt(a[1]),cut=Integer.parseInt(a[2]);
             int kind=Integer.parseInt(a[3]),old=Integer.parseInt(a[4]),next=Integer.parseInt(a[5]);
+            int gap=Integer.parseInt(a[6]),writes=gap==0?1:2;
             Game g=new Game(new byte[0]);
             if(g.rom.length!=0)throw new AssertionError("cartridge payload");
             g.wh(addr,old);g.wh(0x05000000,0x6208);
@@ -37,18 +38,19 @@ public final class BgEnableProbe {
                     g.wh(VRAM+2*(y*240+x),(1+(x+3*y)%13)*0x421);
             }
             g.stepFrame(20000);
-            final boolean[] written={false};
+            final int[] written={0};
             g.blockObserver=key->{
-                if(written[0]||g.rh(IO+6)!=cut||((g.rh(IO+4)>>>1)&1)!=phase)return;
-                written[0]=true;
+                int current=written[0];
+                if(current>=writes||g.rh(IO+6)!=cut+current*gap||((g.rh(IO+4)>>>1)&1)!=phase)return;
+                written[0]++;
                 int saved=g.R[15],state=g.CPSR,site=p+8*thumb;
                 g.CPSR=0xa00000df|(thumb==1?32:0);g.R[15]=site;
-                g.R[0]=addr;g.R[1]=next;
+                g.R[0]=addr;g.R[1]=current==0?next:old;
                 if(Program.run(g,site|thumb)<=0)throw new AssertionError("missing emitted store");
                 g.R[15]=saved;g.CPSR=state;
             };
             g.stepFrame(20000);
-            if(!written[0])throw new AssertionError("not written "+row);
+            if(written[0]!=writes)throw new AssertionError("missed writes "+row);
             if(cut>=160)g.stepFrame(20000); // observe the frame following a VBlank write
             StringBuilder out=new StringBuilder();
             for(int v:g.pixels()){
@@ -80,11 +82,30 @@ function fixtures(){
         // first enabled screen row therefore reads source row zero.
         const split=at=>Array.from({length:160},(_,y)=>
             ((y<at)===initially)?image(kind,initially?y:y-at):backdrop).join("");
-        rows.push([thumb,blank,cut,kind,old,next].join(" "));
+        rows.push([thumb,blank,cut,kind,old,next,0].join(" "));
         expected.push(split(on));
         immediate.push(split(cut>=160?0:first));
         final.push(initially?backdrop.repeat(160):
             Array.from({length:160},(_,y)=>image(kind,y)).join(""));
+    }
+    for(let thumb=0;thumb<2;thumb++)for(let blank=0;blank<2;blank++)
+    for(let kind=0;kind<2;kind++)for(const initially of [false,true])for(const gap of [1,2,4]){
+        const base=kind===0?0:3,enable=kind===0?0x100:0x400,delay=kind===0?3:2;
+        const old=base|(initially?enable:0),next=old^enable;
+        const cut=53,first=cut+blank,second=first+gap;
+        rows.push([thumb,blank,cut,kind,old,next,gap].join(" "));
+        // Reactivation after one absent row uses the draining pipeline;
+        // after the second absent row it must pay startup cost again.
+        // Conversely, a disable cancels pending activation immediately.
+        const matrix=visible=>{
+            let sourceY=0;
+            return Array.from({length:160},(_,y)=>visible(y)?image(kind,sourceY++):backdrop).join("");
+        };
+        expected.push(matrix(y=>initially?
+            y<first||y>=second+(gap===1?0:delay):
+            y>=first+delay&&y<second));
+        immediate.push(matrix(y=>((y<first||y>=second)===initially)));
+        final.push(matrix(()=>initially));
     }
     return {rows,expected,immediate,final};
 }
@@ -130,8 +151,8 @@ try{
         actual.split("\n").forEach((row,i)=>{if(row!==expected[i])oldMismatch++;});
         immediate.forEach((row,i)=>{if(row!==expected[i])immediateMismatch++;});
     }
-    assert.equal(immediateMismatch,48,"the immediate per-line model misses every enable transition");
-    assert.equal(oldMismatch,fixed?0:96);
-    if(fixed)console.log("APKC_GBA_BG_ENABLE_CPU_SCANLINE_PHASE_OK 128 cases (96 visible, 32 VBlank)");
-    else console.log("APKC_GBA_BG_ENABLE_KNOWN_GAP stock/model 128 exact; Java final-bit mismatch 96; immediate model mismatch 48");
+    assert.equal(immediateMismatch,128,"known differences from the immediate per-line model");
+    assert.equal(oldMismatch,fixed?0:160);
+    if(fixed)console.log("APKC_GBA_BG_ENABLE_CPU_SCANLINE_PHASE_OK 224 cases (96 visible, 32 VBlank, 96 pulse/rebound)");
+    else console.log("APKC_GBA_BG_ENABLE_KNOWN_GAP stock/model 224 exact; Java final-bit mismatch 160; immediate model mismatch 128");
 }finally{fs.rmSync(tmp,{recursive:true,force:true});}

@@ -2455,10 +2455,12 @@ public final class Game {
             // reference core. Timer0 has no predecessor; timing ignores bit 2.
             val&=0xc7;
             if((old&128)==0&&(val&128)!=0){timers[i]=raw16(io,off-2);timerTicks[i]=0;}
-            // Timer0's old divided-clock remainder did not increment
-            // the counter. Selecting /1 must not turn it into past ticks.
-            // Divided-to-divided phase and cascade timing are separate.
-            else if(i==0&&(old&128)!=0&&(old&3)!=0&&(val&131)==128)timerTicks[i]=0;
+            // An independent timer's divided-clock remainder did not
+            // increment the counter. Selecting /1 must not turn it into
+            // past ticks. Divided-to-divided phase and cascade transitions
+            // are separate; Timer0 has no count-up input.
+            else if((old&128)!=0&&(old&3)!=0&&(val&131)==128
+                    &&(i==0||((old|val)&4)==0))timerTicks[i]=0;
             put16(io,off,val);return;
         }
 
