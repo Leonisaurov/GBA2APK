@@ -10,6 +10,7 @@ public final class InputState {
     private final Map<Long,Integer> key=new HashMap<>();
     private final Map<Long,Long> heldHidGesture=new HashMap<>();
     private final Map<Integer,Integer> axis=new HashMap<>(),hat=new HashMap<>();
+    private final Map<Integer,Integer> physicalTriggers=new HashMap<>(), mappedTriggers=new HashMap<>();
     // A latched edge survives a short release, but only its source should
     // be retired by a controller disconnect or an Android touch cancel.
     private final Map<Integer,Integer> pendingDevices=new HashMap<>(), pendingMotion=new HashMap<>();
@@ -29,6 +30,7 @@ public final class InputState {
         for(int k:key.values())next|=k;
         for(int k:axis.values())next|=k;
         for(int k:hat.values())next|=k;
+        for(int k:mappedTriggers.values())next|=k;
         int conflicted=((next&H)==H?H:0)|((next&V)==V?V:0);
         if(conflicted!=0){
             pendingTouch&=~conflicted;
@@ -48,6 +50,7 @@ public final class InputState {
             }
             for(Map.Entry<Integer,Integer> entry:axis.entrySet())latch(pendingMotion,entry.getKey(),edges&entry.getValue());
             for(Map.Entry<Integer,Integer> entry:hat.entrySet())latch(pendingMotion,entry.getKey(),edges&entry.getValue());
+            for(Map.Entry<Integer,Integer> entry:mappedTriggers.entrySet())latch(pendingMotion,entry.getKey(),edges&entry.getValue());
         }
         held=next;
     }
@@ -110,16 +113,19 @@ public final class InputState {
         set(map,device,direction(x,old,LEFT,RIGHT)|direction(y,old,UP,DOWN));
     }
     public synchronized void motion(int device,float ax,float ay,float hx,float hy){
-        motion(device,ax,ay,hx,hy,0,0);
+        motion(device,ax,ay,hx,hy,0,0,L,R);
     }
     private static int shoulder(float value,int old,int bit){
         return Float.isFinite(value)&&value>=((old&bit)!=0?.35f:.55f)?bit:0;
     }
-    private void motion(int device,float ax,float ay,float hx,float hy,float lt,float rt){
+    private void motion(int device,float ax,float ay,float hx,float hy,float lt,float rt,int leftTarget,int rightTarget){
         int old=axis.getOrDefault(device,0);
         int previous=old|hat.getOrDefault(device,0);
-        set(axis,device,direction(ax,old,LEFT,RIGHT)|direction(ay,old,UP,DOWN)
-            |shoulder(lt,old,L)|shoulder(rt,old,R));
+        set(axis,device,direction(ax,old,LEFT,RIGHT)|direction(ay,old,UP,DOWN));
+        int oldTriggers=physicalTriggers.getOrDefault(device,0);
+        int triggers=shoulder(lt,oldTriggers,L)|shoulder(rt,oldTriggers,R);
+        set(physicalTriggers,device,triggers);
+        set(mappedTriggers,device,((triggers&L)!=0?leftTarget:0)|((triggers&R)!=0?rightTarget:0));
         axes(hat,device,hx,hy);
         // Two separate same-pad taps (with neutral in between) are not
         // simultaneous. Keep the newer one on its axis. A direct reversal,
@@ -145,6 +151,10 @@ public final class InputState {
         return motionBatch(device,count,times,samples,false);
     }
     synchronized boolean motionBatch(int device,int count,MotionSampleTimes times,MotionSamples samples,boolean shoulders){
+        return motionBatch(device,count,times,samples,shoulders,L,R);
+    }
+    synchronized boolean motionBatch(int device,int count,MotionSampleTimes times,MotionSamples samples,
+                                     boolean shoulders,int leftTarget,int rightTarget){
         boolean moved=false;
         Long cutoff=canceledMotionAt.get(device);
         for(int i=0;i<count;i++){
@@ -152,7 +162,7 @@ public final class InputState {
             float ax=samples.axis(i,0),ay=samples.axis(i,1),hx=samples.axis(i,2),hy=samples.axis(i,3);
             float lt=shoulders?samples.axis(i,4):0,rt=shoulders?samples.axis(i,5):0;
             if(Math.abs(ax)>=.55f||Math.abs(ay)>=.55f||Math.abs(hx)>=.55f||Math.abs(hy)>=.55f||lt>=.55f||rt>=.55f)moved=true;
-            motion(device,ax,ay,hx,hy,lt,rt);
+            motion(device,ax,ay,hx,hy,lt,rt,leftTarget,rightTarget);
         }
         return moved;
     }
@@ -166,7 +176,8 @@ public final class InputState {
         cancelMotion(device);
     }
     private void clearMotion(int device) {
-        axis.remove(device);hat.remove(device);pendingMotion.remove(device);
+        axis.remove(device);hat.remove(device);physicalTriggers.remove(device);mappedTriggers.remove(device);
+        pendingMotion.remove(device);
     }
     public synchronized void disconnect(int device) {
         key.entrySet().removeIf(e->(int)(e.getKey()>>32)==device);
@@ -179,7 +190,7 @@ public final class InputState {
         touch.clear();pendingTouch=0;changed();
     }
     public synchronized void clear(){
-        touch.clear();key.clear();heldHidGesture.clear();canceledMotionAt.clear();axis.clear();hat.clear();pendingDevices.clear();pendingMotion.clear();pendingHidActive.clear();pendingHidReleased.clear();held=pendingTouch=0;
+        touch.clear();key.clear();heldHidGesture.clear();canceledMotionAt.clear();axis.clear();hat.clear();physicalTriggers.clear();mappedTriggers.clear();pendingDevices.clear();pendingMotion.clear();pendingHidActive.clear();pendingHidReleased.clear();held=pendingTouch=0;
     }
     public synchronized int frame(){
         // Presses shorter than a render clock tick still affect one guest frame.

@@ -6,6 +6,7 @@ import java.security.*;
 import java.security.cert.*;
 import java.util.Arrays;
 import java.util.Base64;
+import java.util.concurrent.TimeUnit;
 import java.util.function.BooleanSupplier;
 import java.util.function.Predicate;
 import javax.net.SocketFactory;
@@ -37,6 +38,24 @@ final class DirectLanTls {
     private static AuthorizedStream authorize(SSLSocket socket) throws IOException {
         try{return new AuthorizedStream(socket.getInputStream(),socket.getOutputStream(),socket);}
         catch(IOException e){try{socket.close();}catch(IOException suppressed){e.addSuppressed(suppressed);}throw e;}
+    }
+
+    // Give the entire fixed invitation record one deadline, regardless of
+    // how TLS/TCP split its header and token across application reads.
+    static void readInvitationWithin(Socket socket,int timeoutMs,byte[]... fields) throws IOException {
+        final long end=System.nanoTime()+TimeUnit.MILLISECONDS.toNanos(timeoutMs);
+        InputStream input=socket.getInputStream();
+        for(byte[] field:fields){
+            for(int read=0;read<field.length;){
+                long left=end-System.nanoTime();
+                if(left<=0)throw new SocketTimeoutException("Invitación incompleta");
+                socket.setSoTimeout((int)Math.max(1,TimeUnit.NANOSECONDS.toMillis(left)));
+                int count=input.read(field,read,field.length-read);
+                if(count<0)throw new EOFException("Invitación incompleta");
+                read+=count;
+            }
+        }
+        if(end-System.nanoTime()<=0)throw new SocketTimeoutException("Invitación incompleta");
     }
 
     static final class Invite {
@@ -133,13 +152,13 @@ final class DirectLanTls {
                 socket.setSoTimeout(CONNECT_MS);
                 socket.setTcpNoDelay(true);
                 socket.startHandshake();
-                DataInputStream in=new DataInputStream(socket.getInputStream());
                 DataOutputStream out=new DataOutputStream(socket.getOutputStream());
                 byte[] h=new byte[HELLO.length],t=new byte[SECRET];
-                in.readFully(h);in.readFully(t);
-                boolean valid=MessageDigest.isEqual(h,HELLO)&MessageDigest.isEqual(t,invite.token);
-                Arrays.fill(t,(byte)0);
-                if(!valid)throw new IOException("Invitación equivocada");
+                try{
+                    readInvitationWithin(socket,CONNECT_MS,h,t);
+                    if(!(MessageDigest.isEqual(h,HELLO)&MessageDigest.isEqual(t,invite.token)))
+                        throw new IOException("Invitación equivocada");
+                }finally{Arrays.fill(t,(byte)0);}
                 if(!approve.getAsBoolean()){
                     out.write(0);out.flush();
                     throw new IOException("Invitación rechazada");

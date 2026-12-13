@@ -513,10 +513,8 @@ public final class DirectActivity extends Activity implements InputManager.Input
                 if(ranges[i]==null&&i>=4)
                     ranges[i]=d.getMotionRange(i==4?MotionEvent.AXIS_BRAKE:MotionEvent.AXIS_GAS,e.getSource());
             }
-            if(gamepad!=null){
-                if(!gamepad.defaultShoulder(d,KeyEvent.KEYCODE_BUTTON_L2,L))ranges[4]=null;
-                if(!gamepad.defaultShoulder(d,KeyEvent.KEYCODE_BUTTON_R2,R))ranges[5]=null;
-            }
+            int leftTarget=gamepad==null?L:gamepad.mapped(d,KeyEvent.KEYCODE_BUTTON_L2,L);
+            int rightTarget=gamepad==null?R:gamepad.mapped(d,KeyEvent.KEYCODE_BUTTON_R2,R);
             int history=e.getHistorySize();
             boolean moved=input.motionBatch(e.getDeviceId(),history+1,
                 sample->sample<history?e.getHistoricalEventTime(sample):e.getEventTime(),(sample,channel)->{
@@ -526,7 +524,7 @@ public final class DirectActivity extends Activity implements InputManager.Input
                 float value=sample<history?e.getHistoricalAxisValue(axis,sample):e.getAxisValue(axis);
                 return channel<4?GamepadProfile.axis(value,range.getMin(),range.getMax(),range.getFlat())
                     :GamepadProfile.trigger(value,range.getMin(),range.getMax(),range.getFlat());
-            },true);
+            },true,leftTarget,rightTarget);
             if(moved&&gamepad!=null)gamepad.used(d);
             if(display!=null)display.invalidate();
             return true;

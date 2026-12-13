@@ -125,6 +125,35 @@ public final class DirectLanTest {
             }
         }finally{both.shutdownNow();}
     }
+    private static void completeInvitationHasOneDeadline(InetAddress loopback) throws Exception {
+        ExecutorService reader=Executors.newSingleThreadExecutor();
+        try(ServerSocket listener=new ServerSocket(0,1,loopback)){
+            for(boolean delayed:new boolean[]{false,true}){
+                try(Socket sender=new Socket(loopback,listener.getLocalPort());Socket receiver=listener.accept()){
+                    CountDownLatch started=new CountDownLatch(1);
+                    byte[] a=new byte[2],b=new byte[2];
+                    OutputStream out=sender.getOutputStream();
+                    out.write(new byte[]{11,22});out.flush();
+                    Future<Boolean> parsed=reader.submit(()->{
+                        started.countDown();
+                        try{DirectLanTls.readInvitationWithin(receiver,600,a,b);}
+                        catch(SocketTimeoutException expected){return false;}
+                        return true;
+                    });
+                    ok(started.await(2,TimeUnit.SECONDS));
+                    if(delayed)Thread.sleep(370);
+                    out.write(33);out.flush();
+                    if(delayed)Thread.sleep(370);
+                    out.write(44);out.flush(); // Receiver stays open so this exercises a deadline, not EOF.
+                    boolean accepted=parsed.get(2,TimeUnit.SECONDS);
+                    if(delayed&&accepted)throw new AssertionError("fragmented invitation extended the full read deadline");
+                    ok(accepted==!delayed&&Arrays.equals(a,new byte[]{11,22})
+                        &&Arrays.equals(b,delayed?new byte[]{33,0}:new byte[]{33,44}));
+                }
+            }
+        }finally{reader.shutdownNow();}
+        System.out.println("PASS split invitation preserves timely bytes and cannot extend the record deadline");
+    }
     public static void main(String[] args) throws Exception {
         KeyStore store=KeyStore.getInstance("PKCS12");char[] pass="lab-only-password".toCharArray();
         try(InputStream in=Files.newInputStream(Paths.get(args[0]))){store.load(in,pass);}
@@ -132,6 +161,7 @@ public final class DirectLanTest {
         X509Certificate cert=(X509Certificate)store.getCertificate("test");
         InetAddress localhost=InetAddress.getByAddress(new byte[]{127,0,0,1});
         optInAndSubnet();
+        completeInvitationHasOneDeadline(localhost);
         cancelAndRetry(localhost,km.getKeyManagers(),cert);
         ExecutorService e=Executors.newSingleThreadExecutor();
         try{

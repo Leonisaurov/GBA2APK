@@ -14,6 +14,7 @@ public final class GamepadMotionBatchTest {
     }
     public static void main(String[] args){
         analogShoulders();
+        remappedShoulders();
         sequentialReversal();
         InputState s=new InputState();
         float[] center={0,0,0,0},right={100,0,0,0},upRight={100,-100,0,0},hatLeft={0,0,-100,0};
@@ -131,5 +132,22 @@ public final class GamepadMotionBatchTest {
         batch(input,7,leftUp,stop);
         batch(input,8,right,stop);
         check(input.frame()==UP,"separate pads still arbitrate opposites without deleting perpendicular input");
+    }
+    private static void remappedShoulders(){
+        InputState s=new InputState();
+        float[][] samples={{0,0},{1,.7f},{.4f,.4f}};
+        check(s.motionBatch(7,3,null,(sample,channel)->channel<4?0:samples[sample][channel-4],true,B,UP),
+            "remapped analog activity is recognized");
+        check(s.held()==(B|UP)&&s.frame()==(B|UP),"remapped triggers keep separate physical hysteresis without L/R leakage");
+        s.hidKey(7,105,5,true,0,false,UP);
+        s.motionBatch(7,1,null,(sample,channel)->0,true,B,UP);
+        check(s.frame()==UP,"matching digital remains held after analog release");
+        s.hidKey(7,105,5,false,0,false,0);
+        check(s.frame()==0,"no duplicate digital/analog pulse after release");
+        s.motionBatch(7,1,null,(sample,channel)->channel==4?1:0,true,RIGHT,A);
+        s.motion(8,-1,0,0,0);
+        check(s.frame()==0,"mapped analog direction participates in contradiction policy");
+        s.disconnect(7);
+        check(s.frame()==LEFT,"disconnect drops remapped analog motion only from its own controller");
     }
 }
