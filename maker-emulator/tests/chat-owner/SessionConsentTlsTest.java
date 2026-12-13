@@ -52,14 +52,35 @@ public final class SessionConsentTlsTest {
     private static long now(){return TimeUnit.NANOSECONDS.toMillis(System.nanoTime());}
     private static void require(boolean ok,String why){if(!ok)throw new AssertionError(why);}
 
+    private static final class Trace implements DirectCoopOwner.Link {
+        final DirectCoopSession session;
+        int positions, keyboardFrames, textFrames;
+        Trace(DirectCoopSession session){this.session=session;}
+        public boolean host(){return session.host();}
+        public boolean closed(){return session.closed();}
+        public boolean chatCapable(){return session.chatCapable();}
+        public boolean busyCapable(){return session.busyCapable();}
+        public long busyEpoch(){return session.busyEpoch();}
+        public byte[] poll(){return session.poll();}
+        public void close(){session.close();}
+        public void send(byte[] data)throws java.io.IOException{
+            session.send(data);
+            if(data[0]==3)positions++;
+            if(data[0]==0x47)textFrames++;
+            if(data[0]==0x48)keyboardFrames++;
+        }
+    }
+
     private static final class Pair implements AutoCloseable {
         final DirectCoopSession x,y;
+        final Trace wireA,wireB;
         final ChatOwnerTest.Native a=new ChatOwnerTest.Native(true), b=new ChatOwnerTest.Native(true);
         final DirectCoopOwner A,B;
         Pair(DirectCoopSession host,DirectCoopSession joining)throws Exception{
             x=host;y=joining;
             a.x=2;b.x=5;
-            A=new DirectCoopOwner(a,x,s->{});B=new DirectCoopOwner(b,y,s->{});
+            wireA=new Trace(x);wireB=new Trace(y);
+            A=new DirectCoopOwner(a,wireA,s->{});B=new DirectCoopOwner(b,wireB,s->{});
             require(A.startAndBind(x::start)&&B.startAndBind(y::start),"start both owners");
         }
         void until(BooleanSupplier condition,String label)throws Exception{
@@ -105,6 +126,34 @@ public final class SessionConsentTlsTest {
             }
         }
     }
+    private void keyboardRound(Pair p,DirectCoopChat.Receipt old)throws Exception{
+        p.b.x=3;
+        p.until(()->p.a.remoteX==3,"adjacent real peer position reached the host");
+        p.steps(6);
+        p.a.stage=4;
+        p.until(()->p.wireA.keyboardFrames==1,"native-shaped opening sent to real TLS");
+        p.a.stage=5;p.a.frozen=true;
+        p.until(()->!old.canPresent(),"receiving the pause retires the old visible caption");
+        int pa=p.wireA.positions,pb=p.wireB.positions,ta=p.wireA.textFrames;
+        int ack=p.a.acks;
+        p.a.text(2);
+        p.steps(165);
+        require(!p.A.retired()&&!p.B.retired(),"quiet survives more than 120 heartbeats on a live carrier");
+        require(p.wireA.positions==pa&&p.wireB.positions==pb&&p.wireA.textFrames==ta&&p.a.acks==ack,
+                "no position, text or outbox ACK during the keyboard pause");
+        require(p.B.pollChatNotice()==null,"quiet peer has no caption");
+        p.a.stage=6;p.a.frozen=false;
+        p.until(()->p.wireA.keyboardFrames==2,"local keyboard return sent to real TLS");
+        require(p.wireA.textFrames==ta,"RETURN alone cannot send text");
+        p.a.stage=0;
+        final DirectCoopChat.Receipt[] next={null};
+        p.until(()->(next[0]=p.B.pollChatNotice())!=null,"fresh position exchange unlocks the pending text");
+        p.steps(9);
+        require(ChatOwnerTest.hello(next[0])&&p.wireA.textFrames==ta+1&&p.a.acks==ack+1
+                &&p.B.pollChatNotice()==null&&!old.canPresent(),"exactly once after both fresh field positions");
+        System.out.println("FIRERED_LOOPBACK_TLS_KEYBOARD_QUIET_AND_ONE_CONFIRMED_TEXT_OK");
+    }
+
     private void run()throws Exception{
         require(connect(false,profile)==null,"host must explicitly allow the cable");
         require(connect(true,other)==null,"different certified profile refused");
@@ -128,6 +177,7 @@ public final class SessionConsentTlsTest {
             final DirectCoopChat.Receipt[] receipt={null};
             p.until(()->(receipt[0]=p.B.pollChatNotice())!=null,"ordered text after consent over TLS");
             require(ChatOwnerTest.hello(receipt[0])&&receipt[0].canPresent(),"exact peer receipt");
+            keyboardRound(p,receipt[0]);
             p.x.close();
             p.until(()->p.A.retired()&&p.B.retired(),"real TLS EOF retires the field");
             require(!receipt[0].canPresent(),"no stale peer caption across real EOF");

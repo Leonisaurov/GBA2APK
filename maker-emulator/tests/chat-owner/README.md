@@ -46,3 +46,10 @@ separate in-game refusal, exact peer positions only after two-party
 consent, one ordered chat receipt, real TLS EOF retirement and a fresh
 connection without old consent. No external sockets, save writes, native
 gameplay, ROMs, Android UI, BPS, or signing keys for products are involved.
+
+The same real-authorized loopback run also covers one simulated in-game
+keyboard session: idle position publication on both sides, confirmed
+adjacency, quiet across more than 120 pulses, no gameplay presence or
+text while typing, and exactly one confirmed outbox message after both
+sides have published fresh positions. It does not exercise the original
+cartridge keyboard or the Android UI.
