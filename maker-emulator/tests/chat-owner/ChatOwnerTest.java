@@ -203,7 +203,32 @@ final class ChatOwnerTest {
         ok(other.incoming.isEmpty()&&replacement.pendingWithdrawalTicket()==0);
         System.out.println("PASS reconnect retained offer and retired withdrawal with reused wire request ID");
     }
+    private static void freshOrderedSceneRefreshesChatInSamePulse(){
+        for(boolean reordered:new boolean[]{false,true}){
+            Rig r=new Rig(true,true);r.grant();
+            while(r.x.positions==0 || !r.y.incoming.isEmpty())r.ticks(1);
+            int last=r.x.positions;
+            while(r.x.positions==last)r.ticks(1);
+            // Stop B at the last processed presence and queue fresh input at A.
+            long deadline=r.now+2500;
+            last=r.x.positions;
+            for(int i=0;i<5;i++)r.A.pulse(++r.now);
+            r.a.text(1);r.A.pulse(++r.now);
+            ok(r.x.positions==last+1&&r.y.incoming.size()==2);
+            byte[] presence=r.y.incoming.remove(), message=r.y.incoming.remove();
+            ok(presence[0]==3&&message[0]==0x47);
+            r.y.incoming.add(reordered?message:presence);
+            r.y.incoming.add(reordered?presence:message);
+            r.B.pulse(deadline);
+            ok(!r.B.retired());
+            DirectCoopChat.Receipt receipt=r.B.pollChatNotice();
+            if(reordered?receipt!=null:!hello(receipt))
+                throw new AssertionError("new presence must refresh only later chat in the same owner pulse");
+        }
+        System.out.println("PASS fresh ordered presence refreshes later chat within the same owner pulse");
+    }
     public static void main(String[] args){
+        freshOrderedSceneRefreshesChatInSamePulse();
         backlogDoesNotRenewPresentation();
         postedTextCannotCrossMapScope();
         rapidPeerReturnStillRetiresPostedText();

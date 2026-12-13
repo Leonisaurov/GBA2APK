@@ -213,6 +213,11 @@ final class DirectCoopOwner {
                 DirectCoopConsent.Scene previousScene=protocol.scene();
                 protocol.receive(data,now);
                 DirectCoopConsent.Scene update=protocol.scene();
+                // A valid ordered scene can arrive immediately before text in
+                // this drain. Refresh at acceptance, never for stale/replayed frames.
+                if(profiled&&update!=null&&update.seq>seenRemote){
+                    seenRemote=update.seq;lastRemoteAt=now;
+                }
                 if(previousScene!=null&&update!=null&&previousScene.map!=update.map&&profiled&&link.chatCapable()){
                     // Ordered updates may leave and re-enter the same map in this
                     // single pulse, so revoke presentation at the actual boundary.
