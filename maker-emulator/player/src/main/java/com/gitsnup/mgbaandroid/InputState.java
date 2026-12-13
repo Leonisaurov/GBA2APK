@@ -117,10 +117,21 @@ public final class InputState {
     }
     private void motion(int device,float ax,float ay,float hx,float hy,float lt,float rt){
         int old=axis.getOrDefault(device,0);
+        int previous=old|hat.getOrDefault(device,0);
         set(axis,device,direction(ax,old,LEFT,RIGHT)|direction(ay,old,UP,DOWN)
             |shoulder(lt,old,L)|shoulder(rt,old,R));
         axes(hat,device,hx,hy);
+        // Two separate same-pad taps (with neutral in between) are not
+        // simultaneous. Keep the newer one on its axis. A direct reversal,
+        // truly simultaneous opposites, and other pads retain their policy.
+        int current=axis.getOrDefault(device,0)|hat.getOrDefault(device,0);
+        int opposing=opposite(previous,current,H)|opposite(previous,current,V);
+        if(opposing!=0)set(pendingMotion,device,pendingMotion.getOrDefault(device,0)&~opposing);
         changed();
+    }
+    private static int opposite(int previous,int current,int pair){
+        int direction=current&pair;
+        return (previous&pair)!=0||direction==0||direction==pair?0:pair^direction;
     }
     // One Android MOVE can contain history and the current axis sample. Hold the
     // input lock across the batch so the core sees the completed state and latched

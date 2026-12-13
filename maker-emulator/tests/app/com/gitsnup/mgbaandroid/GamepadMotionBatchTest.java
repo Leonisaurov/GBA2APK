@@ -14,6 +14,7 @@ public final class GamepadMotionBatchTest {
     }
     public static void main(String[] args){
         analogShoulders();
+        sequentialReversal();
         InputState s=new InputState();
         float[] center={0,0,0,0},right={100,0,0,0},upRight={100,-100,0,0},hatLeft={0,0,-100,0};
         // Previous dispatch sent only the final centered sample. It lost the pulse.
@@ -116,5 +117,19 @@ public final class GamepadMotionBatchTest {
             "unsigned raw trigger range has a dead zone at minimum");
         check(GamepadProfile.trigger(0,-1,1,0)==.5f&&GamepadProfile.trigger(Float.NaN,0,1,0)==0,
             "signed trigger range and malformed samples are bounded");
+    }
+    private static void sequentialReversal(){
+        InputState input=new InputState();
+        float[] stop={0,0,0,0},leftUp={-100,-100,0,0},right={100,0,0,0};
+        batch(input,7,leftUp,stop,right,stop);
+        check(input.held()==0&&input.frame()==(RIGHT|UP)&&input.frame()==0,
+            "a sequential opposite pulse on the same stick must not erase both directions");
+        batch(input,7,right,stop,leftUp,stop);
+        check(input.frame()==(LEFT|UP),"latest pulse can win in either direction");
+        batch(input,7,right,new float[]{100,0,-100,0},stop);
+        check(input.frame()==0,"simultaneous opposed stick and hat must still cancel");
+        batch(input,7,leftUp,stop);
+        batch(input,8,right,stop);
+        check(input.frame()==UP,"separate pads still arbitrate opposites without deleting perpendicular input");
     }
 }

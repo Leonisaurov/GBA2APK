@@ -451,6 +451,37 @@ public final class DirectLinkLoopbackCutTest {
                     "replacement released its own lease exactly once");
         }
     }
+    static void delayedHostInvitationCallbacksCannotTouchReplacement()throws Exception{
+        Object oldPrompt=new Object(), replacementPrompt=new Object(), oldAttempt=new Object(), replacementAttempt=new Object();
+        Object[] shown={oldPrompt,oldAttempt};
+        boolean[] focused={true};
+        int[] copies={0};
+        try(Pair first=new Pair();Pair replacement=new Pair()){
+            // Deferred delivery evaluates current identities at invocation;
+            // the actual old actions canceled whatever was current or copied
+            // their own stale invitation regardless of visible dialog.
+            Runnable cancel=()->DirectLanInvitationActions.run(shown[0]==oldPrompt,shown[1]==oldAttempt,replacement.channel::close);
+            Runnable copy=()->DirectLanInvitationActions.run(shown[0]==oldPrompt,shown[1]==oldAttempt&&focused[0],()->copies[0]++);
+            first.channel.close();
+            shown[0]=replacementPrompt;shown[1]=replacementAttempt;
+            cancel.run();copy.run();
+            check(!replacement.channel.isClosed()&&copies[0]==0,
+                    "retired invitation callback touched a new wire or replaced the clipboard");
+            shown[1]=oldAttempt; // Same pairing attempt, but its UI has advanced.
+            cancel.run();copy.run();
+            check(!replacement.channel.isClosed()&&copies[0]==0,"superseded window could act on its former pairing");
+            shown[0]=oldPrompt;shown[1]=replacementAttempt; // Reused identity cannot authorize another pairing.
+            cancel.run();copy.run();
+            check(!replacement.channel.isClosed()&&copies[0]==0,"unmatched attempt passed invitation guard");
+            shown[1]=oldAttempt;focused[0]=false;
+            copy.run();
+            check(copies[0]==0,"unfocused invitation wrote to clipboard");
+            focused[0]=true;
+            copy.run();check(copies[0]==1,"current invitation must still support copy");
+            cancel.run();check(replacement.channel.isClosed()&&replacement.in.read()==-1,
+                    "the current invitation must still support explicit cancellation");
+        }
+    }
     public static void main(String[] args)throws Exception{
         Core core=new Core();
         DirectLinkOwner link=new DirectLinkOwner(core);
@@ -491,6 +522,8 @@ public final class DirectLinkLoopbackCutTest {
         finDuringBeginDoesNotPublishLink(true);
         finDuringBeginDoesNotPublishLink(false);
         System.out.println("PASS Link rejects admission if the wire closes during native begin; only owned reservations retire");
+        delayedHostInvitationCallbacksCannotTouchReplacement();
+        System.out.println("PASS stale host invitation Cancel/Copy actions cannot retire a replacement TCP wire or write the clipboard");
         System.out.println("PASS Link RX backpressure preserves 35 TCP events in order and closes while saturated");
         System.out.println("PASS Link checks the full buffered receive batch before expiring, but notices do not extend the deadline");
         System.out.println("PASS Link back-to-back host clocks have independent timeouts; refused answers cannot extend wait");

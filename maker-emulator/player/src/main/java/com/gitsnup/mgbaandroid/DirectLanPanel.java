@@ -193,6 +193,19 @@ final class DirectLanPanel {
             });
         }catch(RejectedExecutionException ex){stop();toast("Espera unos segundos y vuelve a intentar");}
     }
+    private void cancelHostInvitation(DialogInterface prompting,Attempt expected){
+        DirectLanInvitationActions.run(dialog==prompting,current(expected),this::stop);
+    }
+    private void copyHostInvitation(String code){
+        ClipboardManager cb=(ClipboardManager)activity.getSystemService(Context.CLIPBOARD_SERVICE);
+        if(cb==null)return;
+        ClipData data=ClipData.newPlainText("Invitación Link local",code);
+        android.os.PersistableBundle privateClip=new android.os.PersistableBundle();
+        privateClip.putBoolean("android.content.extra.IS_SENSITIVE",true);
+        data.getDescription().setExtras(privateClip);
+        cb.setPrimaryClip(data);
+        toast("Invitación copiada");
+    }
     private DirectLanTls.AuthorizedStream hostSocket(Local local,Attempt p) throws Exception {
         try(DirectLanKeys keys=DirectLanKeys.create();
             DirectLanTls.Host host=DirectLanTls.host(local.address,keys.managers,keys.certificate)){
@@ -202,18 +215,14 @@ final class DirectLanPanel {
                 if(current(p)){
                     String code=host.invite.encode();
                     AlertDialog invitation=new AlertDialog.Builder(activity).setTitle("Tu invitación de un solo uso")
-                        .setMessage(code).setNegativeButton("Cancelar",(d,w)->stop())
-                        .setPositiveButton("Copiar",null).setOnCancelListener(d->stop()).create();
+                        .setMessage(code).setNegativeButton("Cancelar",(d,w)->cancelHostInvitation(d,p))
+                        .setPositiveButton("Copiar",null).setOnCancelListener(d->cancelHostInvitation(d,p)).create();
                     show(invitation);
                     invitation.getButton(AlertDialog.BUTTON_POSITIVE).setOnClickListener(v->{
-                        ClipboardManager cb=(ClipboardManager)activity.getSystemService(Context.CLIPBOARD_SERVICE);
-                        if(cb!=null){
-                            ClipData data=ClipData.newPlainText("Invitación Link local",code);
-                            android.os.PersistableBundle privateClip=new android.os.PersistableBundle();
-                            privateClip.putBoolean("android.content.extra.IS_SENSITIVE",true);
-                            data.getDescription().setExtras(privateClip);cb.setPrimaryClip(data);
-                            toast("Invitación copiada");
-                        }
+                        android.view.Window window=invitation.getWindow();
+                        DirectLanInvitationActions.run(dialog==invitation,
+                            current(p)&&invitation.isShowing()&&window!=null&&window.getDecorView().hasWindowFocus(),
+                            ()->copyHostInvitation(code));
                     });
                 }
             });
