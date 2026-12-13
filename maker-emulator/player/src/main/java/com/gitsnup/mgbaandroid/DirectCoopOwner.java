@@ -152,7 +152,7 @@ final class DirectCoopOwner {
         ticket=next;menuKind=kind;menuLease=frames;
         menuExpire=heartbeat+frames;
     }
-    private long menuExpire;
+    private long menuExpire,menuWrittenGrant;
     int pendingWithdrawalTicket(){return withdrawableTicket;}
     private void refreshWithdrawableTicket(){
         withdrawableTicket=!retired&&!link.closed()&&protocol.status()==DirectCoopConsent.OUTGOING?decisionTicket:0;
@@ -231,12 +231,16 @@ final class DirectCoopOwner {
         if(!fresh||freshCount<2)return;
         if(menuWrittenKind!=0&&m[2]==menuWrittenTicket&&m[3]!=0){
             int was=menuWrittenKind, action=(int)m[3], used=menuWrittenTicket;
+            long grantShown=menuWrittenGrant;
+            menuWrittenGrant=0;
             menuKind=0;menuWrittenKind=0;menuWrittenTicket=0;
             if(!core.menuWrite(0,0,0))throw new IOException("could not deassert consumed UI ticket");
             if(was==2&&action==4&&protocol.status()==DirectCoopConsent.IDLE){
                 decisionTicket=used;decision=4;protocol.offer(now);
                 notice.event("Invitación enviada. Esperando al otro jugador.");
-            }else if(was==1&&protocol.status()==DirectCoopConsent.INCOMING){
+            }else if(was==1&&protocol.status()==DirectCoopConsent.INCOMING&&grantShown==protocol.grant()){
+                // CANCEL + REQUEST can leave the final status unchanged within one owner pulse.
+                // The consumed ticket must still refer to the exact invitation shown.
                 if(action<1||action>3)throw new IOException("unexpected incoming menu reply");
                 decisionTicket=action==1?used:0;decision=action==1?1:0;
                 protocol.respond(action==1,now);
@@ -247,7 +251,7 @@ final class DirectCoopOwner {
         }
         int state=protocol.status();
         if(state==DirectCoopConsent.INCOMING){
-            if(menuKind!=1){
+            if(menuKind!=1||menuWrittenGrant!=protocol.grant()){
                 int frames=(int)Math.min(1800,Math.max(1,protocol.timeLeft(now)*60/1000));
                 newMenu(1,frames,m[0],m[2]);
             }
@@ -258,6 +262,7 @@ final class DirectCoopOwner {
         if(menuWrittenKind!=menuKind||menuWrittenTicket!=want){
             if(!core.menuWrite(menuKind,want,menuKind==0?0:menuLease))throw new IOException("could not apply anonymous menu control");
             menuWrittenKind=menuKind;menuWrittenTicket=want;
+            menuWrittenGrant=menuKind==1?protocol.grant():0;
         }
         if(!protocol.allowed())return;
         if(!profiled){

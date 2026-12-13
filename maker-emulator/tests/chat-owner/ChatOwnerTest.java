@@ -61,7 +61,27 @@ final class ChatOwnerTest {
         void ticks(int n,int ms){while(n-->0){now+=ms;A.pulse(now);B.pulse(now);}}
         void grant(){ticks(3);a.choose(2,4);ticks(3);b.choose(1,1);ticks(36);}
     }
+    private static void replacedIncomingGamePrompt(){
+        Rig r=new Rig(false,false);
+        r.y.incoming.add(DirectCoopConsent.frame(DirectCoopConsent.REQUEST,2,null));
+        r.B.pulse(++r.now);r.B.pulse(++r.now);
+        ok(r.b.menu==1&&r.b.ticket>0);
+        int firstTicket=r.b.ticket;
+        r.b.choose(1,1);
+        // Both ordered frames may be drained in the same owner pulse.
+        r.y.incoming.add(DirectCoopConsent.frame(DirectCoopConsent.CANCEL,2,null));
+        r.y.incoming.add(DirectCoopConsent.frame(DirectCoopConsent.REQUEST,4,null));
+        r.B.pulse(++r.now);
+        if(!r.x.incoming.isEmpty())throw new AssertionError("retired game ticket answered replacement request");
+        r.B.pulse(++r.now);
+        ok(r.b.menu==1&&r.b.ticket>firstTicket);
+        r.b.choose(1,1);r.B.pulse(++r.now);
+        ok(Arrays.equals(r.x.incoming.poll(),DirectCoopConsent.frame(DirectCoopConsent.ACCEPT,4,null)));
+        ok(r.x.incoming.isEmpty());
+        System.out.println("PASS game menu replacement CANCEL+REQUEST and fresh explicit consent");
+    }
     public static void main(String[] args){
+        replacedIncomingGamePrompt();
         Rig r=new Rig(true,true);
         // Syntactically chat-like content from an invited transport without play grant.
         r.y.incoming.add(ByteBuffer.allocate(23).putInt(0x47424301).putInt(2)
