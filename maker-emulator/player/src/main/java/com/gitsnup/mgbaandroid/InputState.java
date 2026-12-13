@@ -175,12 +175,13 @@ public final class InputState {
         if(channels==0||count<=0)return false;
         boolean moved=false;
         Long cutoff=canceledMotionAt.get(device);
+        Long retired=retiredHidBefore.get(device);
         long[] last=times==null?null:lastMotionTimes.computeIfAbsent(device,ignored->new long[6]);
         for(int i=0;i<count;i++){
             int present=channels;
             long time=last==null?0:times.uptimeMillis(i);
             if(last!=null){
-                if(cutoff!=null&&time<=cutoff)continue;
+                if((cutoff!=null&&time<=cutoff)||(retired!=null&&time<retired))continue;
                 // Histories from different sources may overlap. Do not
                 // roll back a shared axis or drop previously unseen axes.
                 for(int ch=0;ch<last.length;ch++){
@@ -212,6 +213,8 @@ public final class InputState {
         changed();
     }
     synchronized void cancelMotion(int device,long uptimeMillis) {
+        Long retired=retiredHidBefore.get(device);
+        if(retired!=null&&uptimeMillis<retired)return;
         canceledMotionAt.merge(device,uptimeMillis,Math::max);
         cancelMotion(device);
     }

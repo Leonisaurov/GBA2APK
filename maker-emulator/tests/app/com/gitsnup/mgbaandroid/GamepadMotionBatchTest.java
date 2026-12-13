@@ -18,6 +18,7 @@ public final class GamepadMotionBatchTest {
         sparseReports();
         crossSourceHistory();
         malformedHistory();
+        retiredIdMotion();
         sequentialReversal();
         InputState s=new InputState();
         float[] center={0,0,0,0},right={100,0,0,0},upRight={100,-100,0,0},hatLeft={0,0,-100,0};
@@ -206,5 +207,27 @@ public final class GamepadMotionBatchTest {
             "all-invalid motion neither releases active input nor reports usage");
         s.cancelMotion(7,40);
         check(s.frame()==0,"explicit cancel still clears malformed stream");
+    }
+    private static void retiredIdMotion(){
+        InputState s=new InputState();
+        s.motionBatch(7,1,i->100,(sample,channel)->1,1,L,R);
+        check(s.frame()==RIGHT,"old pad can move normally");
+        s.disconnect(7,120);
+        check(!s.motionBatch(7,2,i->108+i,(sample,channel)->1,1,L,R)&&s.frame()==0,
+            "retired pad history cannot move or mark the replacement used");
+        check(s.motionBatch(7,3,i->119+i,(sample,channel)->sample==0?-1:sample==1?1:0,1,L,R)
+            &&s.held()==0&&s.frame()==RIGHT&&s.frame()==0,
+            "mixed old/fresh batch keeps only the new short pulse, including equal timestamp");
+        s.motionBatch(7,1,i->124,(sample,channel)->-1,1,L,R);
+        s.cancelMotion(7,111);
+        check(s.held()==LEFT&&s.frame()==LEFT,"retired cancel cannot erase active replacement");
+        s.motionBatch(8,1,i->88,(sample,channel)->-1,2,L,R);
+        check(s.frame()==(LEFT|UP),"other pads unaffected by retirement cutoff");
+        s.clear();
+        check(!s.motionBatch(7,1,i->119,(sample,channel)->1,16,L,R)&&s.frame()==0,
+            "UI focus clear cannot erase the motion retirement fence");
+        s.motionBatch(7,1,i->130,(sample,channel)->1,16,L,R);
+        s.cancelMotion(7,131);
+        check(s.frame()==0,"fresh cancel still clears replacement's pending trigger");
     }
 }
