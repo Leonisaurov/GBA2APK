@@ -40,8 +40,8 @@ int main(int argc,char **argv) {
     const uint32_t p=(uint32_t)strtoul(argv[2],NULL,16);
     FILE *rows=fopen(argv[3],"r");
     if(!rows)return 5;
-    unsigned thumb,blank,cut,kind,old,newV;
-    while(fscanf(rows,"%u %u %u %u %u %u",&thumb,&blank,&cut,&kind,&old,&newV)==6){
+    unsigned thumb,blank,cut,kind,old,newV,restore;
+    while(fscanf(rows,"%u %u %u %u %u %u %u",&thumb,&blank,&cut,&kind,&old,&newV,&restore)==7){
         c->reset(c);
         unsigned depth=kind&1,cat=kind>>1,bytes=depth?8:4;
         uint32_t address=cat==0?0x06000000+bytes:cat==1?0x06004146:0x06010400+bytes;
@@ -74,6 +74,13 @@ int main(int argc,char **argv) {
         if(!c->writeRegister(c,"cpsr",&status)||!c->writeRegister(c,"r0",&address)||
            !c->writeRegister(c,"r1",&newV)||!c->writeRegister(c,"pc",&pc))return 7;
         c->step(c);
+        if(restore<160){
+            pc=p+8*(thumb^1);status^=32;
+            if(!row(c,restore,blank))return 9;
+            if(!c->writeRegister(c,"cpsr",&status)||!c->writeRegister(c,"r0",&address)||
+               !c->writeRegister(c,"r1",&old)||!c->writeRegister(c,"pc",&pc))return 10;
+            c->step(c);
+        }
         if(!row(c,160,0))return 8;
         for(unsigned i=0;i<240*160;i++)emit(packed(pixels[i]));
         putchar('\n');

@@ -1701,6 +1701,7 @@ public final class Game {
                     if(lane==3)return io[off]&(off==0xdf?0xff:0xf7);
                 }
                 if(off>=0x66&&off<=0x8b&&unusedPsgHalf(off&~1))return 0;
+                if(unusedSerialHalf(off&~1))return 0;
                 // Length inputs are write-only. Square duty and the wave
                 // volume/noise envelope are readable independently of them.
                 if(off==0x62||off==0x68)return io[off]&0xc0;
@@ -2459,7 +2460,13 @@ public final class Game {
             default:return false;
         }
     }
+    private static boolean unusedSerialHalf(int off){
+        // Explicit fixed-zero lanes adjacent to RCNT, JOYCNT and JOYSTAT.
+        // Do not treat all unimplemented serial addresses as fixed zero.
+        return off==0x136||off==0x142||off==0x15a;
+    }
     private void setIo(int off,int val) {
+        if(unusedSerialHalf(off))return;
         if(off>=0x66&&off<=0x8a&&unusedPsgHalf(off))return;
         if(off==0)val&=0xfff7; // Preserve the other DISPCNT fields for every write width.
         if(off>=8&&off<=0x52)val&=displayControlMask(off);

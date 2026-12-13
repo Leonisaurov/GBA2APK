@@ -1,0 +1,97 @@
+"use strict";
+// Classifies a bounded scheduler gap. No claim of matching elapsed CPU cycles.
+const assert=require("node:assert/strict"),fs=require("node:fs"),os=require("node:os"),path=require("node:path"),
+    {execFileSync}=require("node:child_process");
+const oracle=process.argv[2]&&path.resolve(process.argv[2]);
+assert(oracle,"pass the pinned stock mGBA oracle binary");
+const root=path.resolve(__dirname,"../.."),tmp=fs.mkdtempSync(path.join(os.tmpdir(),"gba-timer-retirement-"));
+const run=(bin,args)=>execFileSync(bin,args,{encoding:"utf8",cwd:root,timeout:90000}).trim();
+const src=d=>fs.readdirSync(d).filter(x=>x.endsWith(".java")).map(x=>path.join(d,x));
+const cases=[],rom=Buffer.alloc(0x4000,255),B=0x08000000;
+rom[0xb2]=0x96;rom.writeUInt32LE(0xea00002e,0);rom.writeUInt32LE(0xeafffffe,0xc0);
+for(const site of [0x400,0x1800])for(const thumb of [0,1])
+for(const work of [2,6,10])for(const split of [0,1]){
+    let p=site+((thumb*3+[2,6,10].indexOf(work))*2+split)*0x100;
+    cases.push({key:B+p+thumb,work,thumb,split});
+    const emit=(arm,t)=>{
+        if(thumb){rom.writeUInt16LE(t,p);p+=2;}
+        else{rom.writeUInt32LE(arm,p);p+=4;}
+    };
+    const nop=()=>emit(0xe1a08008,0x46c0);
+    for(let n=0;n<6;n++)nop(); // let the cold enable edge settle before the first read
+    for(let i=0;i<3;i++){
+        emit(0xe1d120b0,0x880a); // LDRH r2, [r1]
+        emit(0xe1c020b0+2*i,0x8002+(i<<6)); // STRH r2, [r0,#2*i]
+        if(i<2){
+            for(let n=0;n<work;n++)nop();
+            if(split){emit(0xea000000,0xe000);nop();}
+        }
+    }
+    emit(0xe1c030b6,0x80c3); // completion marker
+    emit(0xeafffffe,0xe7fe);
+}
+const parse=out=>out.split("\n").map(row=>row.split(" ").map(Number));
+const delta=([a,b,c])=>[b-a,c-b];
+try{
+    const cart=path.join(tmp,"orig.gba"),profile=path.join(tmp,"profile"),vectors=path.join(tmp,"vectors");
+    const probe=path.join(tmp,"TimerCounterRetirement.java");
+    fs.writeFileSync(cart,rom);
+    fs.writeFileSync(vectors,cases.map(c=>c.key.toString(16)).join("\n")+"\n");
+    fs.writeFileSync(profile,JSON.stringify({seeds:cases.map(c=>c.key),relocations:[],observed:[]}));
+    fs.writeFileSync(probe,`
+package com.gba2apk.game;
+import java.nio.file.Files;
+import java.nio.file.Paths;
+final class TimerCounterRetirement {
+    public static void main(String[] a)throws Exception{
+        if(!Program.NO_CARTRIDGE)throw new AssertionError("not detached");
+        for(String s:Files.readAllLines(Paths.get(a[0]))){
+            int k=Integer.parseUnsignedInt(s,16),out=0x02000000,timer=0x04000100;
+            Game g=new Game(new byte[0]);
+            g.R[15]=k&~1;g.CPSR=0xdf|((k&1)<<5);
+            g.R[0]=out;g.R[1]=timer;g.R[3]=0x1234;
+            g.wh(timer,0x4000);g.wh(timer+2,0x80);
+            g.stepLogicFrame(400000);
+            if(g.rh(out+6)!=0x1234)throw new AssertionError("incomplete "+s);
+            System.out.printf("%d %d %d%n",g.rh(out),g.rh(out+2),g.rh(out+4));
+        }
+    }
+}`);
+    const stock=parse(run(oracle,[cart,vectors]));
+    assert.equal(stock.length,cases.length);
+    cases.forEach((c,i)=>{
+        assert(stock[i].every(n=>n>=0x4000&&n<0x4100),"stock sampled cold epoch "+c.key.toString(16)+" "+stock[i]);
+        assert(delta(stock[i]).every(d=>d>c.work),"stock advances through each executed sequence");
+    });
+    const builds=[["ordinary",[]],["cart-fetch",["--cart-fetch-timing"]],
+        ["timer-mmio-boundaries",["--cart-fetch-timing","--irq-timer-mmio-boundaries"]]];
+    for(let i=0;i<builds.length;i++){
+        const gen=path.join(tmp,"gen"+i);
+        run(process.execPath,["tools/recompiler.js",cart,"2048","--profile",profile,"--java-dir",gen,
+            "--audit",path.join(tmp,"audit"+i+".json"),"--no-cartridge",...builds[i][1]]);
+    }
+    fs.unlinkSync(cart);
+    const java=process.env.JAVA_HOME?path.join(process.env.JAVA_HOME,"bin/java"):"java";
+    let totalCollapsed=0;
+    for(let i=0;i<builds.length;i++){
+        const gen=path.join(tmp,"gen"+i),classes=path.join(tmp,"classes"+i);
+        fs.mkdirSync(classes);
+        run(java,["-Xmx260m","-XX:ActiveProcessorCount=2","-m","jdk.compiler/com.sun.tools.javac.Main",
+            "-source","8","-target","8","-d",classes,...src(gen),...src(path.join(root,"java/src/com/gba2apk/game")),probe]);
+        const guest=parse(run(java,["-Xmx96m","-cp",classes,"com.gba2apk.game.TimerCounterRetirement",vectors]));
+        assert.equal(guest.length,cases.length);
+        let flat=0;
+        for(let j=0;j<cases.length;j++){
+            const c=cases[j],jd=delta(guest[j]);
+            assert(guest[j].every(n=>n>=0x4000&&n<0x4100),"Java sampled cold epoch");
+            // In known-gap mode preserve a positive process exit but explicitly report the
+            // mismatch. Strict mode requires positive deltas, not exact hardware-cycle parity.
+            if(!c.split&&jd.every(d=>d===0))flat++;
+            else assert(jd.every(d=>d>0),"split control or partial change must advance");
+            console.log(JSON.stringify({build:builds[i][0],...c,stock:delta(stock[j]),java:jd}));
+        }
+        totalCollapsed+=flat;
+        console.log(`APKC_GBA_TIMER_COUNTER_RETIREMENT_DIAGNOSTIC ${builds[i][0]} ${flat}/${cases.length/2} merged paths collapsed`);
+    }
+    if(process.env.REQUIRE_TIMER_COUNTER_RETIREMENT==="1")assert.equal(totalCollapsed,0,"merged timer reads collapsed");
+}finally{fs.rmSync(tmp,{recursive:true,force:true});}
