@@ -32,7 +32,30 @@ public final class CoverComparisonTest {
         comparison.record(WIKIMEDIA,"Other",Collections.singletonList("Other art"),null);
         check(comparison.status(1,0,0,0).equals("1 portada"),"healthy result resets status");
     }
+    private static void commonsRegionRetry(){
+        CoverSearchPlan es=CoverSearchPlan.of("Pokémon Emerald (Spain)","Pokémon Emerald");
+        CoverSearchPlan esRetry=CoverSearchPlan.of("Pokémon Emerald (España)","Pokémon Emerald");
+        CoverSearchPlan us=CoverSearchPlan.of("Pokémon Emerald (USA)","Pokémon Emerald");
+        check(es.preview().equals(us.preview()),"only the score's region preference changes");
+        check(es.score("Pokémon Emerald box front Spain","")>us.score("Pokémon Emerald box front Spain",""),
+            "regional preference affects Commons order");
+        CoverComparison<String> gallery=new CoverComparison<>();
+        CoverComparison.Batch<String> spanish=gallery.record(WIKIMEDIA,es.comparisonKey(),Collections.singletonList("Spain"),null);
+        spanish.keepPreview(0,new byte[]{1});
+        CoverComparison.Batch<String> retail=gallery.record(LIBRETRO,"Other source",Collections.singletonList("Other"),null);
+        EnumMap<CoverProvider,String> requested=new EnumMap<>(CoverProvider.class);
+        requested.put(LIBRETRO,"Other source");
+        requested.put(WIKIMEDIA,esRetry.comparisonKey());
+        gallery.beginSearch(requested);
+        check(gallery.groups().contains(spanish),"equivalent regional retry keeps the loaded tile");
+        requested.put(WIKIMEDIA,us.comparisonKey());
+        gallery.beginSearch(requested);
+        check(gallery.groups().equals(Collections.singletonList(retail)),"new Commons region retires old tile immediately");
+        gallery.failure(WIKIMEDIA,us.comparisonKey(),"Offline");
+        check(gallery.groups().get(1).items.isEmpty(),"failed new Commons region cannot restore old art");
+    }
     public static void main(String[] args){
+        commonsRegionRetry();
         sourceFeedback();
         CoverComparison<String> gallery=new CoverComparison<>();
         check(!gallery.hasConsulted()&&gallery.groups().isEmpty(),"unconsented source not shown or fetched");

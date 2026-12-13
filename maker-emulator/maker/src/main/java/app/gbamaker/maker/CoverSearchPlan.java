@@ -42,6 +42,9 @@ final class CoverSearchPlan {
 
     int count(){return 2;}
     String preview(){return titles[0].equals(titles[1])?titles[0]:titles[0]+" · "+titles[1];}
+    // The visible preview omits region suffixes, but scoring honors them.
+    // Normalized titles cannot contain newlines, so this encodes all three fields.
+    String comparisonKey(){return titles[0]+"\n"+titles[1]+"\n"+region;}
     String query(int index){
         if(index<0 || index>=count())throw new IndexOutOfBoundsException();
         // CirrusSearch treats quoted phrases as text. normalizeTitle strips any quote-like operators.

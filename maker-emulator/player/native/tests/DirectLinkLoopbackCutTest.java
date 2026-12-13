@@ -4,6 +4,7 @@ import java.io.*;
 import java.lang.reflect.Constructor;
 import java.net.*;
 import java.util.concurrent.TimeUnit;
+import java.util.concurrent.BlockingQueue;
 
 /** Real TCP half-close, production wire/owner, synthetic core; no TLS authentication claim. */
 public final class DirectLinkLoopbackCutTest {
@@ -16,6 +17,7 @@ public final class DirectLinkLoopbackCutTest {
         final Socket owner,peer;
         final DataInputStream in;final DataOutputStream out;
         final DirectLanChannel channel;
+        final DirectLanWire wire;
         Pair()throws Exception{
             InetAddress loop=InetAddress.getByAddress(new byte[]{127,0,0,1});
             try(ServerSocket server=new ServerSocket(0,1,loop)){
@@ -28,9 +30,22 @@ public final class DirectLinkLoopbackCutTest {
             Constructor<DirectLanTls.AuthorizedStream> builder=DirectLanTls.AuthorizedStream.class
                     .getDeclaredConstructor(InputStream.class,OutputStream.class,Closeable.class);
             builder.setAccessible(true);
-            channel=new DirectLanChannel(new DirectLanWire(builder.newInstance(owner.getInputStream(),owner.getOutputStream(),owner)));
+            wire=new DirectLanWire(builder.newInstance(owner.getInputStream(),owner.getOutputStream(),owner));
+            channel=new DirectLanChannel(wire);
         }
         public void close()throws IOException{channel.close();peer.close();owner.close();}
+        void send(DirectLanWire.Event... events)throws Exception{
+            for(DirectLanWire.Event event:events)DirectLanWire.writeEvent(out,event);
+            out.flush();
+            // Test-only barrier: wait for production RX to frame the whole batch.
+            // Do not poll it here: only the owner consumes these packets.
+            java.lang.reflect.Field field=DirectLanWire.class.getDeclaredField("incoming");
+            field.setAccessible(true);
+            BlockingQueue<?> queue=(BlockingQueue<?>)field.get(wire);
+            long end=System.nanoTime()+TimeUnit.SECONDS.toNanos(2);
+            while(queue.size()<events.length&&!channel.isClosed()&&System.nanoTime()<end)Thread.sleep(1);
+            check(queue.size()==events.length&&!channel.isClosed(),"RX did not enqueue the exact wire batch");
+        }
         void awaitClosed()throws Exception{
             long end=System.nanoTime()+TimeUnit.SECONDS.toNanos(3);
             while(!channel.isClosed()&&System.nanoTime()<end)Thread.sleep(1);
@@ -87,6 +102,47 @@ public final class DirectLinkLoopbackCutTest {
                     &&core.cancels==1&&core.work==work,"retired pending offer rendered or canceled twice");
         }
     }
+    static DirectLanWire.Event mode(long epoch,boolean ready){
+        return new DirectLanWire.Event(DirectLinkOwner.MODE,epoch,0,ready?1:0,0);
+    }
+    static DirectLanWire.Event answer(long epoch,int word){
+        return new DirectLanWire.Event(DirectLinkOwner.ANSWER,epoch,1,word,0);
+    }
+    static void expect(Pair p,int kind,long epoch,int word)throws Exception{
+        DirectLanWire.Event event=DirectLanWire.readEvent(p.in);
+        check(event.kind==kind&&event.epoch==epoch&&event.word==word,
+                "unexpected socket event: kind="+event.kind+" epoch="+event.epoch+" word="+event.word);
+    }
+    static void completeOldClockBeforeNewEpoch()throws Exception{
+        int[] pixels=new int[1];
+        DirectLinkFrameExitTest.Core core=new DirectLinkFrameExitTest.Core();
+        DirectLinkOwner link=new DirectLinkOwner(core);
+        try(Pair p=new Pair()){
+            check(link.start(1,0,p.channel),"start for same-wire recovery");
+            p.send(mode(1,true));core.start();
+            check(link.render(1,0,pixels,0)==DirectLinkOwner.PENDING,"old offer waits");
+            expect(p,DirectLinkOwner.MODE,1,1);
+            expect(p,DirectLinkOwner.OFFER,1,0x1122);
+            p.send(answer(1,0x3456),mode(1,false));
+            check(link.render(1,0,pixels,1)==1&&pixels[0]==0x3456&&core.accepts==1,
+                    "peer leaving its cable menu must publish the already accepted word and frame once");
+            check(core.cancels==1&&core.generation==2&&link.running()&&!p.channel.isClosed(),
+                    "retire old native generation, not the open transport");
+            expect(p,DirectLinkOwner.MODE,2,1);
+            p.send(mode(1,true),answer(1,0xeeee),mode(2,true));
+            check(link.render(1,0,pixels,2)==2&&core.peers==2&&core.accepts==1,
+                    "same-wire new epoch must fence the old ready and response");
+            core.start();
+            check(link.render(1,0,pixels,3)==DirectLinkOwner.PENDING,"replacement offer waits for its own answer");
+            expect(p,DirectLinkOwner.OFFER,2,0x1122);
+            p.send(answer(2,0x789a));
+            check(link.render(1,0,pixels,4)==3&&pixels[0]==0x789a&&core.accepts==2,
+                    "new exchange publishes its own word once over retained transport");
+            check(core.cancels==1&&link.running(),"new epoch suffered a spurious native cancel");
+            link.stop();
+            check(core.cancels==2&&p.in.read()==-1,"final stop retires only the remaining reservation");
+        }
+    }
     public static void main(String[] args)throws Exception{
         Core core=new Core();
         DirectLinkOwner link=new DirectLinkOwner(core);
@@ -110,6 +166,8 @@ public final class DirectLinkLoopbackCutTest {
             check(second.in.read()==-1,"voluntary close did not deliver EOF to the second loopback peer");
         }
         leaveOrTimeoutWithoutFin(true);leaveOrTimeoutWithoutFin(false);
+        completeOldClockBeforeNewEpoch();
+        System.out.println("PASS Link TCP cable-menu exit preserves accepted frame and fences old words across same-wire reentry");
         System.out.println("PASS Link voluntary leave vs live unanswered offer timeout; pending reservation released once");
         System.out.println("PASS Link loopback resilience checks="+checks);
     }

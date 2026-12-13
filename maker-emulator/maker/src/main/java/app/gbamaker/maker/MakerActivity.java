@@ -702,7 +702,7 @@ public final class MakerActivity extends Activity {
             }
             if(enabled.get(CoverProvider.WIKIMEDIA).isChecked()){
                 CoverSearchPlan plan=coverSearchPlan(stage,name);
-                chosen.put(CoverProvider.WIKIMEDIA,new ProviderQuery(plan.preview(),()->{
+                chosen.put(CoverProvider.WIKIMEDIA,new ProviderQuery(plan.comparisonKey(),()->{
                     List<CoverCatalog.Cover> cards=CoverCatalog.search(plan);
                     return new CoverSearchResponse(cards,cards.isEmpty()?"No devolvió imágenes que el Maker pueda incorporar.":null);
                 }));
@@ -731,9 +731,9 @@ public final class MakerActivity extends Activity {
     }
     @FunctionalInterface private interface ProviderSearch { CoverSearchResponse run() throws Exception; }
     private static final class ProviderQuery {
-        final String summary;
+        final String comparisonKey;
         final ProviderSearch search;
-        ProviderQuery(String summary,ProviderSearch search){this.summary=summary;this.search=search;}
+        ProviderQuery(String comparisonKey,ProviderSearch search){this.comparisonKey=comparisonKey;this.search=search;}
     }
     private ProviderQuery retailQuery(Prepared stage,String name,String proposedTitle,int region){
         String alias=stage.coverIdentity.suggestedQuery(CoverSearchPlan.normalizeTitle(name),stage.patch!=null);
@@ -875,7 +875,7 @@ public final class MakerActivity extends Activity {
             int[] remaining={queries.size()};
             java.util.EnumMap<CoverProvider,String> requested=new java.util.EnumMap<>(CoverProvider.class);
             for(java.util.Map.Entry<CoverProvider,ProviderQuery> item:queries.entrySet())
-                requested.put(item.getKey(),item.getValue().summary);
+                requested.put(item.getKey(),item.getValue().comparisonKey);
             stage.coverComparison.beginSearch(requested);
             render(remaining[0]);
             for(java.util.Map.Entry<CoverProvider,ProviderQuery> item:queries.entrySet()){
@@ -888,8 +888,8 @@ public final class MakerActivity extends Activity {
                     final CoverSearchResponse completed=response;
                     runOnUiThread(()->{
                         if(epoch!=searchEpoch||!isOpen())return;
-                        if(completed==null)stage.coverComparison.failure(provider,query.summary,"No se pudo conectar");
-                        else stage.coverComparison.record(provider,query.summary,completed.cards,completed.note);
+                        if(completed==null)stage.coverComparison.failure(provider,query.comparisonKey,"No se pudo conectar");
+                        else stage.coverComparison.record(provider,query.comparisonKey,completed.cards,completed.note);
                         render(--remaining[0]);
                     });
                 }));
