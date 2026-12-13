@@ -18,7 +18,35 @@ final class KeyboardOwnerTest {
         ok(r.x.busyCount==1&&r.y.busyCount==0,"OPEN");
         r.a.stage=5;r.a.frozen=true;
     }
+    private static void overlappingKeyboards(boolean guestReturnsFirst){
+        Rig r=rig();
+        r.a.stage=r.b.stage=4;
+        r.ticks(1,16);
+        ok(r.x.busyCount==1&&r.y.busyCount==1,"both independent keyboard opens");
+        r.a.stage=r.b.stage=5;
+        r.a.frozen=r.b.frozen=true;
+        r.ticks(140,16);
+        ok(!r.A.retired()&&!r.B.retired(),"both local leases survive stopped heartbeats");
+        int aPos=r.x.positions,bPos=r.y.positions;
+        r.a.text(1);r.b.text(1);
+        ChatOwnerTest.Native first=guestReturnsFirst?r.b:r.a, second=guestReturnsFirst?r.a:r.b;
+        ChatOwnerTest.Wire firstWire=guestReturnsFirst?r.y:r.x, secondWire=guestReturnsFirst?r.x:r.y;
+        first.stage=6;first.frozen=false;r.ticks(18,16);
+        ok(firstWire.busyCount==2&&secondWire.busyCount==1,"only first keyboard returned");
+        ok(r.x.positions==aPos&&r.y.positions==bPos&&r.x.sent==0&&r.y.sent==0,
+                "first return cannot resume while other keyboard remains open");
+        second.stage=6;second.frozen=false;r.ticks(1,16);
+        ok(secondWire.busyCount==2&&r.x.sent==0&&r.y.sent==0,"second return still requires fresh field");
+        r.a.stage=r.b.stage=0;r.ticks(36,16);
+        ok(!r.A.retired()&&!r.B.retired()&&r.x.sent==1&&r.y.sent==1&&r.a.acks==1&&r.b.acks==1,
+                "each confirmed outbox sent and ACKed exactly once");
+        ok("Hello".equals(r.A.pollChatNotice())&&"Hello".equals(r.B.pollChatNotice())
+                &&r.A.pollChatNotice()==null&&r.B.pollChatNotice()==null,"both owners receive one message");
+    }
     static void check(){
+        overlappingKeyboards(false);
+        overlappingKeyboards(true);
+        System.out.println("PASS overlapping co-op keyboards stay quiet in either return order");
         Rig r=rig();open(r);
         byte[] start=r.x.lastBusy.clone();
         int aP=r.x.positions,bP=r.y.positions,aM=r.a.publishes,bM=r.b.publishes,reads=r.a.reads;
