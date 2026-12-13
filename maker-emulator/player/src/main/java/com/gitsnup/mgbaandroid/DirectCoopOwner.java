@@ -64,9 +64,13 @@ final class DirectCoopOwner {
             &&Math.abs(row[5]-peer.x)+Math.abs(row[6]-peer.y)==1;
         if(stage==4){
             // The native Hablar stage attests the input/facing. Its field
-            // scene may already be hidden: use only recent preceding contact.
-            boolean preceding=recentKeyboardContact(now,peer);
-            if(fresh&&contact){adjacentAt=now;adjacentMap=peer.map;adjacentPeer=peer.seq;}
+            // scene may already be hidden: only then use preceding contact.
+            // A live different tile or map invalidates that evidence.
+            boolean preceding=!field&&recentKeyboardContact(now,peer);
+            if(fresh&&field){
+                if(contact){adjacentAt=now;adjacentMap=peer.map;adjacentPeer=peer.seq;}
+                else{adjacentAt=-1;adjacentMap=-1;}
+            }
             keyboard.localStage(stage,fresh&&(contact||preceding),false,link);
         }else{
             keyboard.localStage(stage,false,fresh&&field,link);

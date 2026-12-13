@@ -8,7 +8,7 @@ import java.util.Arrays;
 final class ChatOwnerTest {
     static void ok(boolean b){if(!b)throw new AssertionError();}
     static final class Native implements DirectCoopOwner.Core {
-        boolean exact,frozen,armResult=true; int armCalls,disarms; boolean cleared; Runnable onArm=()->{}; int menuWrites; long heartbeat,epoch; int menu,ticket,reply,action,n,commit,map=7,x=3,stage,acks,reads,publishes;
+        boolean exact,frozen,fieldHidden,armResult=true; int armCalls,disarms; boolean cleared; Runnable onArm=()->{}; int menuWrites; long heartbeat,epoch; int menu,ticket,reply,action,n,commit,map=7,x=3,stage,acks,reads,publishes;
         byte[] next;
         int remoteMap=-1,remoteX=-1,remoteY=-1;
         Native(boolean exact){this.exact=exact;}
@@ -22,7 +22,7 @@ final class ChatOwnerTest {
         public boolean menuWrite(int k,int t,int f){menuWrites++;menu=k;ticket=t;return true;}
         public byte[] localName(int t,int d){return new byte[]{65,0,0,0,0,0,0,0,0};}
         public boolean profile(int t,int c,byte[] name,int look){return true;}
-        public long[] sample(){return new long[]{heartbeat,epoch,commit,epoch==0?1:stage==5?8:9,map,x,4,1};}
+        public long[] sample(){return new long[]{heartbeat,epoch,commit,epoch==0?1:stage==5||fieldHidden?8:9,map,x,4,1};}
         public boolean publish(long e,long sender,int c,int seq,int map,int x,int y,int flags){epoch=e;commit=c;publishes++;
             if(seq>0){remoteMap=map;remoteX=x;remoteY=y;}
             return true;}

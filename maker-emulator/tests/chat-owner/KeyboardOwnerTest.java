@@ -89,7 +89,26 @@ final class KeyboardOwnerTest {
                 "resumption never invents a text receipt");
     }
 
+    private static void openingUsesCurrentFieldWhenAvailable(){
+        for(int mode=0;mode<3;mode++){
+            Rig r=rig();
+            r.a.stage=4;
+            if(mode==0)r.a.x=30;
+            if(mode==1)r.a.map=8;
+            if(mode==2)r.a.fieldHidden=true;
+            r.ticks(1,16);
+            if(mode==2)ok(r.x.busyCount==1,"the exact hidden opener can use recent adjacency");
+            else{
+                ok(r.x.busyCount==0,"live nonadjacent field must override remembered adjacency: "+mode);
+                r.a.stage=0;r.ticks(12,16);
+                ok(!r.A.retired()&&!r.B.retired(),"contradicted opening must not drop play");
+            }
+        }
+    }
+
     static void check(){
+        openingUsesCurrentFieldWhenAvailable();
+        System.out.println("PASS actual field overrides remembered keyboard contact; hidden opener retains recent proof");
         skippedKeyboardSample();
         System.out.println("PASS fresh explicit keyboard return closes a lease even if typing was not sampled");
         stationaryPositionBeforeKeyboardOpen(false,false);
