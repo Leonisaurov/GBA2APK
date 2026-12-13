@@ -25,6 +25,7 @@ public final class Game {
     private final byte[] windows=new byte[W*H];
     private boolean windowed, effects;
     private static final int SIO_DATA0=0x120,SIO_CONTROL=0x128,SIO_SEND=0x12a,SIO_RCNT=0x134,SIO_IRQ=7;
+    private static final int JOYCNT=0x140, JOY_TRANS_LO=0x154, JOY_TRANS_HI=0x156, JOYSTAT=0x158;
     private static final int SIO_RCNT_MASK=0xc1ff; // Selector bits 9–13 are hardwired zero.
     // Transport and protocol state belong to this live connection, not a cartridge checkpoint.
     private transient MultiplayerSerial sioMultiplayer;
@@ -2362,6 +2363,19 @@ public final class Game {
         if(off>=8&&off<=0x52)val&=displayControlMask(off);
         if(off==SIO_RCNT)val&=SIO_RCNT_MASK;
         if((off>=SIO_DATA0&&off<=SIO_SEND||off==SIO_RCNT)&&writeMultiplayerHalf(off,val))return;
+        if((off==JOYCNT||off==JOYSTAT)&&(raw16(io,SIO_RCNT)&0xc000)==0xc000){
+            int old=raw16(io,off);
+            // Driverless JoyBus: control bits 0–2 acknowledge existing
+            // events; only bit 6 is ordinary configuration. Status bits
+            // 4–5 are guest flags; preserve anything owned by the device.
+            put16(io,off,off==JOYCNT?(old&~(0x40|(val&7)))|(val&0x40):
+                (old&~0x30)|(val&0x30));
+            return;
+        }
+        if(off==JOY_TRANS_LO||off==JOY_TRANS_HI){
+            // A guest write queues data; it does not simulate a peer reading it.
+            put16(io,JOYSTAT,raw16(io,JOYSTAT)|8);
+        }
         if(off==0x130||off==6)return;
         if(off==4){
             int old=raw16(io,off),line=row();

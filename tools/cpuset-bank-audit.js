@@ -222,11 +222,13 @@ function classify(rom,bank,details=false){
             target<p+2&&target+2>producer)return null;
         return {value,target,at,producer};
     }
-    function armLocalLiteralTarget(p,rm,producer,adjust=0){
+    function armLocalLiteralTarget(p,rm,producer,resolve=value=>value){
         if(rm>=13||((producer&0xff7ff000)>>>0)!==((0xe51f0000|(rm<<12))>>>0))return null;
         const at=p+4+((producer&0x800000)?1:-1)*(producer&4095);
         if(at<start||at+4>end||(at&3))return null;
-        const value=(w(at)+adjust)>>>0,thumb=!!(value&1),width=thumb?2:4,addr=(value&~1)>>>0,
+        const value=resolve(w(at));
+        if(value===null)return null;
+        const thumb=!!(value&1),width=thumb?2:4,addr=(value&~1)>>>0,
             target=start+addr-bank.dest;
         if((addr&(width-1))||target<start||target+width>end||target<at+4&&target+width>at)return null;
         return {at,target,value,thumb};
@@ -592,8 +594,20 @@ function classify(rom,bank,details=false){
                         rm<13&&adjustSource<13&&(adr>>>12&15)===rm&&p-8>=start&&
                         amount>0&&amount<=bank.bytes&&
                         origins.get(prev*2)?.size===1&&origins.get(prev*2).has(p-8);
+                const adjust=(adjustOp===0xe2800000?1:-1)*amount,
+                    relativeSource=adr&15,op=(adr&0xfffffff0)>>>0,
+                    relAdd=op===((0xe08f0000|(rm<<12))>>>0),
+                    relSub=op===((0xe04f0000|(rm<<12))>>>0),
+                    relative=rm<13&&relativeSource<13&&p-8>=start&&(relAdd||relSub)&&
+                        origins.get(prev*2)?.size===1&&origins.get(prev*2).has(p-8);
+                // Position-independent veneers use a signed table delta
+                // and the actual relocated ARM architectural PC (+8).
                 const adjusted=arithmetic?armLocalLiteralTarget(p-4,adjustSource,w(p-8),
-                    (adjustOp===0xe2800000?1:-1)*amount):null;
+                    value=>(value+adjust)>>>0):relative?armLocalLiteralTarget(p-4,relativeSource,w(p-8),value=>{
+                        const delta=value|0;
+                        return Math.abs(delta)<=bank.bytes?
+                            (bank.dest+prev-start+8+(relAdd?delta:-delta))>>>0:null;
+                    }):null;
                 const adjustedLocal=adjusted&&(adjusted.at+4<=p-8||adjusted.at>=p+4)&&
                     (adjusted.target+(adjusted.thumb?2:4)<=p-8||adjusted.target>=p+4);
                 const localLiteral=adjustedLocal?adjusted:literalAlias?armLocalLiteralTarget(p-4,aliasSource,w(p-8))
@@ -613,6 +627,7 @@ function classify(rom,bank,details=false){
                     // The slot is mutable. Validate the live register only
                     // on the predicate's taken path, before changing PC/T.
                     if(literalAlias||adjustedLocal)links.set(prev*2,p-8);
+                    if(relative&&adjustedLocal)displacements.add(localLiteral.at-start);
                     links.set(key,prev);pool(localLiteral.at);
                     edge(localLiteral.target,localLiteral.thumb);
                     guardedCalls.push({offset:p-start,reg:rm,target:localLiteral.value,
