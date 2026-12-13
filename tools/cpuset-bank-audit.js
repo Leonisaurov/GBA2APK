@@ -196,15 +196,25 @@ function classify(rom,bank,details=false){
         return {adr,target,thumb:!!tag,value:bank.dest+target-start+(tag&1)};
     }
     function thumbLocalLiteralDisplacement(p,rm,prev){
-        if(rm>=8||prev!==p-2||((start^bank.dest)&3)!==0||
-            (h(prev)&0xff00)!==(0x4800|(rm<<8)))return null;
-        const at=((prev+4)&~3)+4*(h(prev)&255);
-        if(at<start||at+4>end||at<p+2&&at+4>prev)return null;
+        if(rm>=13||prev!==p-2||((start^bank.dest)&3)!==0)return null;
+        let producer=prev,source=rm;
+        if(rm>=8){
+            // A high-register ADD PC can consume a live literal through
+            // the ordinary flag-neutral MOV of a low register. No link
+            // may enter the MOV without having executed that exact load.
+            const copy=h(prev);
+            source=(copy>>>3)&15;producer-=2;
+            if(source>=8||copy!==(0x4680|(source<<3)|(rm&7))||producer<start||
+                origins.get(prev*2+1)?.size!==1||!origins.get(prev*2+1).has(producer))return null;
+        }
+        if((h(producer)&0xff00)!==(0x4800|(source<<8)))return null;
+        const at=((producer+4)&~3)+4*(h(producer)&255);
+        if(at<start||at+4>end||at<p+2&&at+4>producer)return null;
         const value=w(at),pc=bank.dest+p-start+4,
             address=((pc+value)&~1)>>>0,target=start+address-bank.dest;
         if(target<start||target+2>end||target<at+4&&target+2>at||
-            target<p+2&&target+2>prev)return null;
-        return {value,target,at};
+            target<p+2&&target+2>producer)return null;
+        return {value,target,at,producer};
     }
     function armLocalLiteralTarget(p,rm,producer){
         if(rm>=13||((producer&0xff7ff000)>>>0)!==((0xe51f0000|(rm<<12))>>>0))return null;
@@ -504,13 +514,14 @@ function classify(rom,bank,details=false){
                     unresolved.add(bank.dest+p-start+1);
                 }
                 next=false;
-            }else if((instr&0xffc7)===0x4487){
-                const rm=(instr>>>3)&7,local=thumbLocalLiteralDisplacement(p,rm,prev);
+            }else if((instr&0xff87)===0x4487){
+                const rm=(instr>>>3)&15,local=thumbLocalLiteralDisplacement(p,rm,prev);
                 if(local){
                     // The RAM load stays live; only the two displacements
                     // that produce the same Thumb halfword are admissible.
                     const delta=(local.value&~1)>>>0;
                     displacements.add(local.at-start);
+                    if(local.producer!==prev)links.set(prev*2+1,local.producer);
                     links.set(key,prev);edge(local.target,true);
                     guardedCalls.push({offset:p-start,reg:rm,targets:[delta,(delta|1)>>>0]});
                 }else findings.add("control Thumb indirecto");
@@ -532,7 +543,7 @@ function classify(rom,bank,details=false){
                 edge(p+4,true);next=false;
             }else if((instr&0xff00)===0xbd00)next=false;
             else if((instr&0xf800)===0x4800)pool(((p+4)&~3)+4*(instr&255));
-            else if((instr&0xff87)===0x4687||(instr&0xff87)===0x4487||
+            else if((instr&0xff87)===0x4687||
                     (instr&0xf8ff)===0xc800||instr===0xbc00||(instr&0xf800)===0xf800){
                 findings.add("control Thumb indirecto");
                 if((instr&0xf8ff)===0xc800)unresolved.add((bank.dest+p-start)|1);
