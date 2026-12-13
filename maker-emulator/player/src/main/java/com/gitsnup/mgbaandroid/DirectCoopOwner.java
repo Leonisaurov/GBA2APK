@@ -210,7 +210,14 @@ final class DirectCoopOwner {
             }else if(data.length>0&&Byte.toUnsignedInt(data[0])==DirectCoopKeyboardLease.LEAD){
                 keyboard.receive(data,recentKeyboardContact(now,protocol.scene()));
             }else if(data.length==0||data[0]!=3||!keyboard.paused()){
+                DirectCoopConsent.Scene previousScene=protocol.scene();
                 protocol.receive(data,now);
+                DirectCoopConsent.Scene update=protocol.scene();
+                if(previousScene!=null&&update!=null&&previousScene.map!=update.map&&profiled&&link.chatCapable()){
+                    // Ordered updates may leave and re-enter the same map in this
+                    // single pulse, so revoke presentation at the actual boundary.
+                    chatContext(core.sample());
+                }
                 // A resumed scene and following chat can arrive in the same
                 // pump; advance the field barrier before handling that chat.
                 keyboardScenes();

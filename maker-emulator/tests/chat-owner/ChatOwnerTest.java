@@ -99,6 +99,25 @@ final class ChatOwnerTest {
         ok(!fresh.canPresent());
         System.out.println("PASS posted chat stays scoped to its field entry; a return admits only fresh text");
     }
+    private static void rapidPeerReturnStillRetiresPostedText(){
+        Rig r=new Rig(true,true);r.grant();
+        r.a.text(1);r.ticks(3);
+        DirectCoopChat.Receipt old=r.B.pollChatNotice();
+        ok(hello(old)&&old.canPresent()&&r.y.incoming.isEmpty());
+        // An authenticated ordered stream can batch both map updates in one pulse.
+        r.a.map=8;
+        for(int i=0;i<6;i++)r.A.pulse(++r.now);
+        r.a.map=7;
+        for(int i=0;i<6;i++)r.A.pulse(++r.now);
+        ok(r.y.incoming.size()==2);
+        r.B.pulse(++r.now);
+        if(old.canPresent())throw new AssertionError("same-pulse peer return kept a previous-map receipt");
+        r.ticks(18);
+        r.a.text(2);r.ticks(3);
+        DirectCoopChat.Receipt fresh=r.B.pollChatNotice();
+        ok(hello(fresh)&&fresh.canPresent()&&!old.canPresent());
+        System.out.println("PASS ordered peer exit and return in one pump retire old posted text");
+    }
     private static void replacedIncomingGamePrompt(){
         Rig r=new Rig(false,false);
         r.y.incoming.add(DirectCoopConsent.frame(DirectCoopConsent.REQUEST,2,null));
@@ -150,6 +169,7 @@ final class ChatOwnerTest {
     public static void main(String[] args){
         backlogDoesNotRenewPresentation();
         postedTextCannotCrossMapScope();
+        rapidPeerReturnStillRetiresPostedText();
         replacedIncomingGamePrompt();
         reconnectWithRetainedOfferAndWithdrawal();
         Rig r=new Rig(true,true);
