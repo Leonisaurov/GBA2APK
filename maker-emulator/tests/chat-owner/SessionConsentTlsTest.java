@@ -54,7 +54,7 @@ public final class SessionConsentTlsTest {
 
     private static final class Trace implements DirectCoopOwner.Link {
         final DirectCoopSession session;
-        int positions, keyboardFrames, textFrames, offers, accepts, identities;
+        int positions, keyboardFrames, textFrames, offers, accepts, identities, cancellations;
         boolean holdInbound,suppressPresence;
         Trace(DirectCoopSession session){this.session=session;}
         public boolean host(){return session.host();}
@@ -72,6 +72,7 @@ public final class SessionConsentTlsTest {
                 if(data[2]==DirectCoopConsent.REQUEST)offers++;
                 if(data[2]==DirectCoopConsent.ACCEPT)accepts++;
                 if(data[2]==DirectCoopConsent.IDENTITY)identities++;
+                if(data[2]==DirectCoopConsent.CANCEL)cancellations++;
             }
             if(data[0]==0x47)textFrames++;
             if(data[0]==0x48)keyboardFrames++;
@@ -188,6 +189,51 @@ public final class SessionConsentTlsTest {
         System.out.println("FIRERED_LOOPBACK_TLS_CROSSED_OFFERS_DO_NOT_SHARE_AND_FRESH_CONSENT_OK");
     }
 
+    private void withdrawalWhileAcceptInFlight(boolean hostInvites)throws Exception{
+        try(Pair p=connect(true,profile)){
+            DirectCoopOwner request=hostInvites?p.A:p.B;
+            ChatOwnerTest.Native requester=hostInvites?p.a:p.b, responder=hostInvites?p.b:p.a;
+            Trace requestTrace=hostInvites?p.wireA:p.wireB, responseTrace=hostInvites?p.wireB:p.wireA;
+            p.until(()->requester.menu==2&&responder.menu==2,"idle for explicit withdrawal");
+            requester.choose(2,4);
+            p.until(()->responder.menu==1,"original invitation displayed");
+            int retired=request.pendingWithdrawalTicket();
+            int originalResponderTicket=responder.ticket;
+            require(retired>0,"requester has an exact withdrawal ticket");
+            // Hold delivery to the owner, not the real TLS writer or reader.
+            // The responder has acted, but the requester hasn't processed ACCEPT.
+            requestTrace.holdInbound=true;
+            responder.choose(1,1);
+            p.until(()->responseTrace.accepts==1,"anonymous ACCEPT emitted on real TLS");
+            require(request.withdraw(retired,now())&&requestTrace.cancellations==1
+                        &&request.pendingWithdrawalTicket()==0,"explicit cancellation wins before commitment");
+            requestTrace.holdInbound=false;
+            p.until(()->requester.menu==2&&responder.menu==2,"both sides retire the original game prompt");
+            p.steps(12);
+            require(requestTrace.identities==0&&responseTrace.identities==0
+                        &&requestTrace.positions==0&&responseTrace.positions==0
+                        &&requester.profileCalls==0&&responder.profileCalls==0,
+                    "an anonymous ACCEPT in flight never shares identities, locations or native profiles");
+
+            requester.choose(2,4);
+            p.until(()->responder.menu==1&&responder.ticket>originalResponderTicket,"replacement has its own prompt");
+            int replacement=request.pendingWithdrawalTicket();
+            require(replacement>retired&&!request.withdraw(retired,now())
+                        &&request.pendingWithdrawalTicket()==replacement&&requestTrace.cancellations==1,
+                    "an obsolete UI withdrawal cannot cancel the replacement offer");
+            responder.choose(1,1);
+            p.until(()->requester.publishes>=2&&responder.publishes>=2,"fresh explicit acceptance admits both");
+            require(requestTrace.offers==2&&responseTrace.accepts==2
+                        &&requestTrace.identities==1&&responseTrace.identities==1
+                        &&requester.profileCalls==1&&responder.profileCalls==1
+                        &&requester.remoteX==responder.x&&responder.remoteX==requester.x,
+                    "only the replacement grant shares peers, exactly once");
+            require(!request.withdraw(replacement,now())&&requestTrace.cancellations==1,
+                    "a committed game grant cannot be withdrawn as if it were a pending invite");
+        }
+        System.out.println("FIRERED_LOOPBACK_TLS_WITHDRAWAL_WINS_BEFORE_REQUESTER_COMMIT hostInvites="+hostInvites);
+    }
+
     private void delayedPresenceOnSameCarrier()throws Exception{
         try(Pair p=connect(true,profile)){
             p.until(()->p.a.menu==2&&p.b.menu==2,"cable ready for delay control");
@@ -272,6 +318,8 @@ public final class SessionConsentTlsTest {
         require(connect(false,profile)==null,"host must explicitly allow the cable");
         require(connect(true,other)==null,"different certified profile refused");
         crossedOffers();
+        withdrawalWhileAcceptInFlight(true);
+        withdrawalWhileAcceptInFlight(false);
         delayedPresenceOnSameCarrier();
         overlappingKeyboardTraffic(true);
         overlappingKeyboardTraffic(false);
