@@ -12,7 +12,7 @@ if [[ -d $JNI_HEADERS/linux ]]; then extra=(-I"$JNI_HEADERS/linux"); fi
 "${CC:-cc}" -std=c11 -fPIC -shared -D_GNU_SOURCE -DMAKER_LINK -DENABLE_VFS -DENABLE_DIRECTORIES -DM_CORE_GBA -O2 \
     -Wall -Wextra -Werror -I"$MGBA_SOURCE/include" -I"$MGBA_PIC/include" -I"$JNI_HEADERS" "${extra[@]}" \
     ../direct_link.c ../direct_link_jni.c direct_link_host_jni.c "$MGBA_PIC/libmgba.a" -pthread -lm -o "$work/link.so"
-python3 - "$work/cart.gba" "$work/idle0.gba" "$work/transfer0.gba" "$work/transfer1.gba" <<'PY'
+python3 - "$work/cart.gba" "$work/idle0.gba" "$work/transfer0.gba" "$work/transfer1.gba" "$work/menu0.gba" <<'PY'
 import struct,sys
 rom=bytearray(512)
 struct.pack_into("<I",rom,0,0xea00002e)  # A32 branch to 0xC0
@@ -57,6 +57,25 @@ for role,word in enumerate((0x1357,0x2468)):
     code.extend((0x04000128,word))
     struct.pack_into("<%dI"%len(code),rom,0xc0,*code)
     open(sys.argv[3+role],"wb").write(rom)
+
+# Menu host: B exits GBA MULTI, clears the old serial IRQ and waits
+# for release. Reentering increments the send word, making stale data visible.
+code=[
+    0xe59f0078, 0xe3a01000, 0xe1c010bc, 0xe59f3070, # SIOCNT base, RCNT, word literal
+    0xe3a01a06, 0xe1c010b0, 0xe1c030b2, # select IRQ+MULTI, latch R3
+    0xe1d010b8, 0xe3110002, branch(0x0a000000,9,23), # B down: leave menu
+    0xe1d010b0, 0xe3110008, branch(0x0a000000,12,7), # wait ready
+    0xe1d010b8, 0xe3110001, branch(0x1a000000,15,7), # wait A
+    0xe3a01a06, 0xe3811080, 0xe1c010b0, # start clock
+    0xe1d010b8, 0xe3110001, branch(0x0a000000,21,19), branch(0xea000000,22,7), # wait A up
+    0xe3a01000, 0xe1c010b0, # leave MULTI
+    0xe3a01080, 0xe1c01dba, # acknowledge old serial interrupt at IF
+    0xe1d010b8, 0xe3110002, branch(0x0a000000,29,27), # wait B up
+    0xe2833001, branch(0xea000000,31,4), # distinct second word
+    0x04000128, 0x1357,
+]
+struct.pack_into("<%dI"%len(code),rom,0xc0,*code)
+open(sys.argv[5],"wb").write(rom)
 PY
 compile(){
     mkdir -p "$2"
@@ -73,13 +92,14 @@ cp "$work/transfer0.gba" "$work/late0.gba"
 cp "$work/transfer1.gba" "$work/late1.gba"
 cp "$work/transfer0.gba" "$work/host-first0.gba"
 cp "$work/transfer1.gba" "$work/host-first1.gba"
+cp "$work/transfer1.gba" "$work/menu1.gba"
 "${JAVA:-java}" -m jdk.compiler/com.sun.tools.javac.Main -source 8 -target 8 -cp "$work/fixed" -d "$work/reconnect" \
     "$src"/DirectLan{Tls,Wire,Channel}.java DirectLinkTlsReconnectProbe.java
 "${KEYTOOL:-keytool}" -genkeypair -keyalg RSA -keysize 2048 -alias test -dname CN=EphemeralMakerTlsReconnect \
     -validity 1 -storetype PKCS12 -keystore "$work/key.p12" -storepass lab-only-password >/dev/null 2>&1
 timeout 20 "${JAVA:-java}" -ea -cp "$work/fixed:$work/reconnect" com.gitsnup.mgbaandroid.DirectLinkTlsReconnectProbe \
     "$work/link.so" "$work/key.p12" "$work/idle0.gba" "$work/idle1.gba" "$work/transfer0.gba" "$work/transfer1.gba" "$work/late0.gba" "$work/late1.gba" \
-    "$work/host-first0.gba" "$work/host-first1.gba"
+    "$work/host-first0.gba" "$work/host-first1.gba" "$work/menu0.gba" "$work/menu1.gba"
 if [[ -n ${BASELINE_OWNER:-} ]]; then
     mkdir "$work/old-source"
     cp -- "$BASELINE_OWNER" "$work/old-source/DirectLinkOwner.java"

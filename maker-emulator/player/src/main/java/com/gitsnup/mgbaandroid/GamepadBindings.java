@@ -69,7 +69,14 @@ final class GamepadBindings {
         }else if(list!=null&&list.isShowing())drawList();
     }
     void used(InputDevice d){
-        if(foreground&&visible(d)&&registry.note(d.getId(),d.getDescriptor())&&list!=null&&list.isShowing())drawList();
+        if(!foreground||!visible(d))return;
+        boolean changed=registry.note(d.getId(),d.getDescriptor(),()->{
+            // First input can beat a listener callback. Trust the manager's
+            // current snapshot, never add solely from the input event.
+            InputDevice live=manager==null?null:manager.getInputDevice(d.getId());
+            if(visible(live)&&d.getDescriptor().equals(live.getDescriptor()))refresh(-1);
+        });
+        if(changed&&list!=null&&list.isShowing())drawList();
     }
     String summary(){
         int size=registry.snapshot().size();

@@ -471,7 +471,8 @@ public final class DirectActivity extends Activity implements InputManager.Input
         if(!focused){input.clear();if(display!=null){display.cancelSpeed();display.clearStick();display.invalidate();}}
     }
     @Override public void onInputDeviceAdded(int id){
-        if(active&&gamepad!=null)gamepad.refresh(id);
+        // An input event may have already recognized this exact pad.
+        if(active&&gamepad!=null)gamepad.refresh(-1);
     }
     @Override public void onInputDeviceChanged(int id){onInputDeviceRemoved(id);}
     @Override public void onInputDeviceRemoved(int id){

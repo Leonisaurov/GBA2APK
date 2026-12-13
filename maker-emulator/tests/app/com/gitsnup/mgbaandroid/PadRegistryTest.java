@@ -23,6 +23,7 @@ public final class PadRegistryTest {
         check(!r.note(9,"beta")&&r.note(9,"other")&&r.used(replacement));
         check(r.refresh(Collections.emptyList(),-1)&&!r.owns(replacement)&&!r.note(9,"other"));
         profileReconnect();
+        inputBeforeAddCallback();
         System.out.println("PASS HID registry labels, activity, duplicates, device change, removal, ID reuse and foreground rebuild; profile reuse, twin edit lock, released held and pending input");
     }
 
@@ -65,5 +66,18 @@ public final class PadRegistryTest {
 
     private static int mapped(java.util.Map<String,Integer> prefs,PadRegistry.Pad pad,int button){
         return GamepadProfile.mapped(prefs.getOrDefault(GamepadProfile.bindingKey(pad.descriptor,button),0),InputState.A);
+    }
+    private static void inputBeforeAddCallback(){
+        PadRegistry r=new PadRegistry();
+        PadRegistry.Pad fresh=new PadRegistry.Pad(3,"controller","Pad");
+        PadRegistry.Pad retired=new PadRegistry.Pad(3,"old","Pad");
+        int[] scans={0};
+        Runnable reconcile=()->{scans[0]++;r.refresh(Collections.singletonList(fresh),-1);};
+        check(r.note(fresh.id,fresh.descriptor,reconcile)&&r.used(fresh));
+        check(scans[0]==1);
+        check(!r.note(fresh.id,fresh.descriptor,reconcile)&&scans[0]==1);
+        check(!r.refresh(Collections.singletonList(new PadRegistry.Pad(3,"controller","Pad")),-1));
+        check(r.used(fresh)); // Late add callback sees the same snapshot, not a new lease.
+        check(!r.note(retired.id,retired.descriptor,reconcile)&&r.used(fresh));
     }
 }

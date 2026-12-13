@@ -284,6 +284,88 @@ public final class DirectLinkTlsReconnectProbe {
     private static boolean finished(long core,int word,int expected){
         return read(core,word,2)==expected&&(read(core,IF,2)&IRQ)!=0;
     }
+    private static final class SeenEpochs implements DirectLinkOwner.Channel {
+        final DirectLinkOwner.Channel wire;
+        final int kind;
+        boolean leftOldMode,readyAgain;
+        int firstWords,secondWords;
+        SeenEpochs(DirectLanWire wire,int kind){this.wire=new DirectLanChannel(wire);this.kind=kind;}
+        @Override public boolean send(DirectLinkOwner.Packet p){
+            if(!wire.send(p))return false;
+            if(p.kind==DirectLinkOwner.MODE){
+                if(p.epoch==1&&p.word==0)leftOldMode=true;
+                if(p.epoch==2&&p.word==1)readyAgain=true;
+            }else if(p.kind==kind){
+                check(p.round==1&&p.baud==0,"one fresh first clock per menu visit");
+                if(p.epoch==1)firstWords++;
+                else if(p.epoch==2)secondWords++;
+                else throw new AssertionError("unexpected menu epoch "+p.epoch);
+            }
+            return true;
+        }
+        @Override public DirectLinkOwner.Packet poll(){return wire.poll();}
+        @Override public boolean isClosed(){return wire.isClosed();}
+        @Override public void close(){wire.close();}
+    }
+    private static void stepMenuPair(DirectLinkOwner[] owners,long[] cores,int[][] pixels,int hostKeys){
+        check(owners[0].render(cores[0],hostKeys,pixels[0],now())!=DirectLinkOwner.SOLO,
+                "host left retained menu wire: "+owners[0].status());
+        check(owners[1].render(cores[1],0,pixels[1],now())!=DirectLinkOwner.SOLO,
+                "guest left retained menu wire: "+owners[1].status());
+    }
+    private static void expectActualTransfer(DirectLinkOwner[] owners,long[] cores,int[][] pixels,int expected)
+            throws Exception{
+        long end=System.nanoTime()+TimeUnit.SECONDS.toNanos(3);
+        while(System.nanoTime()<end){
+            stepMenuPair(owners,cores,pixels,1);
+            if(finished(cores[0],SIOMULTI1,0x2468)&&finished(cores[1],SIOMULTI0,expected))return;
+            Thread.sleep(1);
+        }
+        throw new AssertionError("menu clock missing host word "+Integer.toHexString(expected)
+            +", guest register "+Integer.toHexString(read(cores[1],SIOMULTI0,2)));
+    }
+    private static void voluntaryMenuReentry(KeyManagerFactory keys,X509Certificate cert,
+                                             ExecutorService workers,AtomicInteger approvals,
+                                             String left,String right)throws Exception{
+        int initialApprovals=approvals.get();
+        long[] cores={open(left),open(right)};
+        DirectLinkOwner[] owners={new DirectLinkOwner(),new DirectLinkOwner()};
+        int[][] pixels={new int[LEN],new int[LEN]};
+        try{
+            check(cores[0]!=0&&cores[1]!=0,"open menu fixtures");
+            int[] solo={frameSolo(cores[0],0,pixels[0]),frameSolo(cores[1],0,pixels[1])};
+            DirectLanWire[] pair=pair(keys,cert,workers,approvals);
+            try(DirectLanWire host=pair[0];DirectLanWire guest=pair[1]){
+                SeenEpochs sent=new SeenEpochs(host,DirectLinkOwner.OFFER), answered=new SeenEpochs(guest,DirectLinkOwner.ANSWER);
+                check(owners[0].start(cores[0],0,sent)&&owners[1].start(cores[1],1,answered),"admit menu cores");
+                readyFrames(owners,cores,pixels,solo);
+                expectActualTransfer(owners,cores,pixels,0x1357);
+                check(sent.firstWords==1&&answered.firstWords==1,"first real transfer exactly once");
+                long end=System.nanoTime()+TimeUnit.SECONDS.toNanos(3);
+                while(System.nanoTime()<end){
+                    stepMenuPair(owners,cores,pixels,2);
+                    if(sent.leftOldMode&&answered.readyAgain&&(read(cores[0],IF,2)&IRQ)==0)break;
+                    Thread.sleep(1);
+                }
+                check(sent.leftOldMode&&answered.readyAgain&&!sent.readyAgain&&(read(cores[0],SIOCNT,2)&0x3000)==0
+                        &&(read(cores[0],IF,2)&IRQ)==0,"voluntary menu exit enters new epoch without native serial completion");
+                check(!host.isClosed()&&!guest.isClosed()&&approvals.get()==initialApprovals+1
+                        &&stateSave(cores[0])==5,"the approved wire and native save lock still hold in the menu");
+                readyFrames(owners,cores,pixels,solo); // Release B and return to MULTI.
+                expectActualTransfer(owners,cores,pixels,0x1358);
+                check(sent.readyAgain&&sent.secondWords==1&&answered.secondWords==1
+                        &&!host.isClosed()&&!guest.isClosed()&&approvals.get()==initialApprovals+1,
+                        "new epoch must carry its distinct word over the same once-approved TLS transport");
+                owners[0].stopByUser();owners[1].stopByUser();
+            }
+            check(stateSave(cores[0])==0&&stateSave(cores[1])==0,"explicit unlink restores local save access");
+            System.out.println("PASS real TLS+JNI voluntary menu exit/reentry: two exact transfers with distinct words over one approved wire");
+        }finally{
+            for(int side=0;side<2;side++){
+                owners[side].stop();if(cores[side]!=0)close(cores[side]);
+            }
+        }
+    }
     public static void main(String[] args)throws Exception{
         System.load(args[0]);
         KeyStore store=KeyStore.getInstance("PKCS12");
@@ -333,6 +415,7 @@ public final class DirectLinkTlsReconnectProbe {
             interruptedTransferThenFreshClock(keys,cert,workers,approvals,args[4],args[5],false);
             interruptedTransferThenFreshClock(keys,cert,workers,approvals,args[6],args[7],true);
             hostCommitsBeforeGuest(keys,cert,workers,approvals,args[8],args[9]);
+            voluntaryMenuReentry(keys,cert,workers,approvals,args[10],args[11]);
         }finally{
             for(int side=0;side<2;side++){
                 owners[side].stop();if(cores[side]!=0)close(cores[side]);
