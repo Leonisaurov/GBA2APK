@@ -638,6 +638,14 @@ function classify(rom,bank,details=false){
                         edge(local,false);
                         guardedCalls.push({offset:p-start,literalOffset:at-start,target,
                             ...(cond===14?{}:{condition:cond})});
+                    }else if(cond<14&&target>=ROM+0xc0&&!(target&3)&&target-ROM+4<=rom.length&&
+                        !(target>=bank.source&&target<bank.source+bank.bytes)&&
+                        w(target-ROM)>>>28!==15&&translateARM(w(target-ROM),target)!==null){
+                        // Predicated direct ARM LDR PC always stays ARM.
+                        // Keep both the rooted fall-through and guarded
+                        // taken edge. The exact live RAM word is authoritative.
+                        externalTargets.add(target);
+                        guardedCalls.push({offset:p-start,literalOffset:at-start,target,condition:cond,directRomPc:true});
                     }else if(cond===14&&bank.entryPoints&&target>=ROM+0xc0&&!(target&3)&&target-ROM+4<=rom.length&&
                         !(target>=bank.source&&target<bank.source+bank.bytes)){
                         externalTargets.add(target);

@@ -3631,7 +3631,13 @@ if (javaDir) {
     const lines=[`g.requireStartupCode(${address},${ins.width});`,
         `/* 0x${address.toString(16)}: instrucción trasladada */`];
     const guard=bank.guardedCalls?.find(c=>c.offset===ins.offset);
-    if(guard?.baseAddress!==undefined){
+    if(guard?.directRomPc){
+      // A failed condition does not read the literal, and a bad live
+      // word cannot change PC or CPSR. The validated taken path reads once.
+      lines.push(`if(g.cond(${guard.condition})){ int target=g.rw(${bank.dest+guard.literalOffset}u); `+
+        `if(target!=${guard.target}u)g.unsupported("destino de llamada RAM no comprobado"); R[15]=target; return; }`);
+      lines.push(`R[15]=${address+4}u;`);
+    }else if(guard?.baseAddress!==undefined){
       // Mutable installed literal: validate the live base first, read
       // the actual bus exactly once, then allow only the owned ARM target.
       // False predication neither evaluates the guard nor reads the bus.
@@ -3652,7 +3658,7 @@ if (javaDir) {
       const failure=guard.condition===undefined?denied:`g.cond(${guard.condition})&&(${denied})`;
       lines.push(`if(${failure})g.unsupported("destino de llamada RAM no comprobado");`);
     }
-    if(guard?.baseAddress===undefined){
+    if(guard?.baseAddress===undefined&&!guard?.directRomPc){
       if(!ins.thumb)lines.push(`R[15]=${address+8}u;`);
       lines.push(emitted.replace(/goto gba_dispatch;/g,"return;"));
     }
