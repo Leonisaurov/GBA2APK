@@ -3662,7 +3662,8 @@ if (javaDir) {
         const known=extra?.length?`&&!(${extra.map(x=>`(${x})`).join("||")})`:"";
         return `(R[14]!=${o.link}u||(${notTarget(o.targets)}${known}))`;
       }).join("&&"):notTarget(guard.targets||[guard.target]);
-      const failure=guard.condition===undefined?denied:`g.cond(${guard.condition})&&(${denied})`;
+      const fullGuard=guard.shiftReg===undefined?denied:`(${denied})||R[${guard.shiftReg}]!=${guard.shiftValue}u`;
+      const failure=guard.condition===undefined?fullGuard:`g.cond(${guard.condition})&&(${fullGuard})`;
       lines.push(`if(${failure})g.unsupported("destino de llamada RAM no comprobado");`);
     }
     if(guard?.baseAddress===undefined&&!guard?.directRomPc){

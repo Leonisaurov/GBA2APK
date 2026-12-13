@@ -25,7 +25,8 @@ public final class Game {
     private final byte[] windows=new byte[W*H];
     private boolean windowed, effects;
     private static final int SIO_DATA0=0x120,SIO_CONTROL=0x128,SIO_SEND=0x12a,SIO_RCNT=0x134,SIO_IRQ=7;
-    private static final int JOYCNT=0x140, JOY_TRANS_LO=0x154, JOY_TRANS_HI=0x156, JOYSTAT=0x158;
+    private static final int JOYCNT=0x140, JOY_RECV_LO=0x150, JOY_RECV_HI=0x152;
+    private static final int JOY_TRANS_LO=0x154, JOY_TRANS_HI=0x156, JOYSTAT=0x158;
     private static final int SIO_RCNT_MASK=0xc1ff; // Selector bits 9–13 are hardwired zero.
     // Transport and protocol state belong to this live connection, not a cartridge checkpoint.
     private transient MultiplayerSerial sioMultiplayer;
@@ -1001,13 +1002,19 @@ public final class Game {
         if(activeRaster!=null)Arrays.fill(activeRaster,AFFINE_CURSOR,AFFINE_CURSOR+4,0);
     }
     private void resetSerialRegisters(){
-        // Common modeled SIO reset: leave multiplayer mode through the MMIO
-        // write path so an outstanding round cannot complete after the reset.
-        // JoyBus and additional raw serial data writes vary across BIOS/HLE
-        // references and are not part of this modeled reset.
+        // Leave multiplayer through MMIO so an outstanding round cannot
+        // complete after reset. Match the stock HLE order: select GPIO
+        // before clearing JoyBus control and both data registers.
         setIo(SIO_CONTROL,0);
         setIo(SIO_RCNT,0x8000);
         setIo(SIO_SEND,0);
+        setIo(JOYCNT,0);
+        setIo(JOY_RECV_LO,0);
+        setIo(JOY_RECV_HI,0);
+        // The transmit write still marks pending, but the reset neither
+        // synthesizes a transfer nor clears the unrelated status flags.
+        setIo(JOY_TRANS_LO,0);
+        setIo(JOY_TRANS_HI,0);
     }
     private void resetSoundRegisters(){
         // RegisterRamReset bit 6 resets sound control state and both physical

@@ -47,7 +47,7 @@ case $mode in
         if [[ $mode != default ]]; then
             cpu+=(detached-copied-arm-tag-literal-bx.js detached-copied-thumb-pic-literal-bx.js
                   detached-copied-thumb-adr-load-bx.js detached-copied-arm-literal-offset-add-pc.js
-                  detached-copied-arm-adr-load-bx.js)
+                  detached-copied-arm-adr-load-bx.js detached-copied-arm-register-shift-pc.js)
         fi
         oracle copied-thumb-shifted-add-pc-mgba.c "${cpu[@]}"
         oracle bios-timer-reset-mgba.c detached-bios-ram-mask-reset.js
@@ -69,6 +69,7 @@ case $mode in
     extended|io)
         node "$here/detached-normal-sio.js" "$core"
         node "$here/detached-multiplayer-no-peer.js" "$core"
+        node "$here/detached-bios-joybus-reset.js" "$core"
         node "$here/detached-unused-psg-lanes.js" "$core"
         node "$here/detached-mixer-power-gains.js" "$core"
         node "$here/detached-dma-gamepak-source-step.js" "$core"

@@ -58,6 +58,38 @@ Los pares de transición se leen en los dos sentidos solo cuando el
 recorrido original acota el número de filas y los dos identificadores
 de mapa de cada par existen en el catálogo comprobado.
 
+## Comprobaciones sin cartucho por familia
+
+La matriz de mGBA usa entradas sintéticas construidas por el arnés. Compara
+la ejecución de Java sin ROM con mGBA de escritorio y, donde existe, con
+un modelo independiente. Para repetirla con una compilación limpia de
+mGBA 0.10.5 en la revisión `26b7884bc25a5933960f3cdcd98bac1ae14d42e2`:
+
+```sh
+bash tools/tests/check-detached-stock-mgba-smoke.sh --cpu /ruta/mgba /ruta/build
+bash tools/tests/check-detached-stock-mgba-smoke.sh --ppu /ruta/mgba /ruta/build
+bash tools/tests/check-detached-stock-mgba-smoke.sh --io /ruta/mgba /ruta/build /ruta/mgba_libretro.so
+```
+
+Usa una biblioteca libretro local de la misma revisión y sin BIOS
+externa. `--extended` acepta los tres argumentos y corre las tres familias.
+`bash factory/check-compiler-contract.sh` es una suite adicional de
+estructura y emisión, no reemplaza la comparación con mGBA.
+
+- **CPU:** saltos indirectos de código copiado a RAM con destinos o
+  desplazamientos acotados, incluidas cargas vivas de tabla y cambios
+  de estado ARM/Thumb.
+- **Gráficos:** planos y prioridades por línea, ventanas, pendientes
+  afines, combinación de sprites y cambios de página en mapa de bits.
+  El diagnóstico separado `tools/tests/check-bg-enable-cpu-phase-mgba.sh`
+  documenta una diferencia todavía abierta: al activar un fondo en medio
+  del cuadro, mGBA espera varias líneas, mientras que Java usa el estado
+  final. No se cuenta como paridad gráfica; usa `GBA_BG_ENABLE_EXPECT_FIXED=1`
+  para exigir coincidencia completa en ese caso.
+- **Entrada/salida:** puerto desconectado, audio y DMA con datos
+  sintéticos. Las pruebas de Timer0 de esta matriz verifican deltas
+  concretos entre accesos; no certifican el conteo absoluto de ciclos.
+
 ## Comprobación gráfica externa
 
 Con la ROM pública y el `expected.png` de cada caso de

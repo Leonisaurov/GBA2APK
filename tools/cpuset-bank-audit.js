@@ -930,12 +930,38 @@ function classify(rom,bank,details=false){
                 }
                 if(!admitted)findings.add("control ARM indirecto");
                 next=cond!==14;
+            }else if(cond<15&&(instr&0x0e1ff0f0)===0x000ff010&&
+                ((instr>>>21&15)===2||(instr>>>21&15)===4)){
+                // A register shift advances the architectural A32 PC
+                // operand by one cycle. Both operands must be independently
+                // proved MOV-immediate producers, with no interior entry.
+                const rm=instr&15,rs=instr>>>8&15;
+                let admitted=false;
+                if(rm<13&&rs<13&&rm!==rs&&prev===p-4&&p-8>=start&&
+                    origins.get(prev*2)?.size===1&&origins.get(prev*2).has(p-8)){
+                    const first=w(p-8),last=w(prev),mov=(word,reg)=>(word&0xfffff000)>>>0===((0xe3a00000|(reg<<12))>>>0),
+                        decode=word=>{const byte=word&255,n=(word>>>8&15)*2;return ((byte>>>n)|(byte<<((32-n)&31)))>>>0;};
+                    const inOrder=mov(first,rm)&&mov(last,rs);
+                    if(inOrder||mov(first,rs)&&mov(last,rm)){
+                        const value=decode(inOrder?first:last),count=decode(inOrder?last:first),
+                            shift=count&255,delta=shift>=32?0:(value|0)*2**shift,
+                            target=p+12+((instr>>>21&15)===4?delta:-delta);
+                        if(Math.abs(delta)<=bank.bytes&&!(target&3)&&target>=start&&target+4<=end&&
+                            (target+4<=p-8||target>=p+4)){
+                            links.set(prev*2,p-8);links.set(key,prev);edge(target,false);
+                            guardedCalls.push({offset:p-start,reg:rm,target:value,shiftReg:rs,shiftValue:count,
+                                ...(cond===14?{}:{condition:cond})});
+                            admitted=true;
+                        }
+                    }
+                }
+                if(!admitted)findings.add("control ARM indirecto");
+                next=cond!==14;
             }else if((instr&0x0e1ff010)===0x000ff000&&((instr>>>21&15)===2||(instr>>>21&15)===4)&&
                 (instr&15)<13&&prev===p-4&&
                 (w(prev)&0xfffff000)===((0xe3a00000|((instr&15)<<12))|0)){
                 // Only immediate shifts on the copied MOV constant.
-                // RRX consumes live carry; register shifts read another
-                // architectural PC phase. Neither is locally proved.
+                // RRX consumes live carry, so it is not proved here.
                 const producer=w(prev),byte=producer&255,rotate=(producer>>>8&15)*2,
                     literal=((byte>>>rotate)|(byte<<((32-rotate)&31)))>>>0,
                     shift=instr>>>7&31,kind=instr>>>5&3;
