@@ -55,7 +55,7 @@ public final class SessionConsentTlsTest {
     private static final class Trace implements DirectCoopOwner.Link {
         final DirectCoopSession session;
         int positions, keyboardFrames, textFrames, offers, accepts, identities;
-        boolean holdInbound;
+        boolean holdInbound,suppressPresence;
         Trace(DirectCoopSession session){this.session=session;}
         public boolean host(){return session.host();}
         public boolean closed(){return session.closed();}
@@ -65,6 +65,7 @@ public final class SessionConsentTlsTest {
         public byte[] poll(){return holdInbound?null:session.poll();}
         public void close(){session.close();}
         public void send(byte[] data)throws java.io.IOException{
+            if(suppressPresence&&data[0]==3)return;
             session.send(data);
             if(data[0]==3)positions++;
             if(data[0]==4){
@@ -187,10 +188,39 @@ public final class SessionConsentTlsTest {
         System.out.println("FIRERED_LOOPBACK_TLS_CROSSED_OFFERS_DO_NOT_SHARE_AND_FRESH_CONSENT_OK");
     }
 
+    private void delayedPresenceOnSameCarrier()throws Exception{
+        try(Pair p=connect(true,profile)){
+            p.until(()->p.a.menu==2&&p.b.menu==2,"cable ready for delay control");
+            p.a.choose(2,4);
+            p.until(()->p.b.menu==1,"delay control incoming invite");
+            p.b.choose(1,1);
+            p.until(()->p.a.publishes>=2&&p.b.publishes>=2,"live field before receive delay");
+            p.wireA.holdInbound=true;
+            int oldWrites=p.a.publishes;
+            p.b.x=6;
+            long started=now();
+            while(now()-started<1500)p.step();
+            require(!p.A.retired()&&!p.B.retired()&&p.a.remoteX==5&&p.a.publishes==oldWrites,
+                    "short one-way read stall neither accepts hidden movement nor ends the session");
+            p.wireA.holdInbound=false;
+            p.until(()->p.a.remoteX==6,"queued ordered movement recovers on same authenticated stream");
+            require(p.wireA.offers==1&&p.wireB.accepts==1&&p.wireA.identities==1
+                    &&p.wireB.identities==1&&p.a.x==2&&p.b.x==6,"same independent positions and consent grants");
+            // A prolonged complete loss has no valid recovery grant. Stop
+            // movement reports at the trace boundary (the real TLS stays up),
+            // so the owner deadline, not transport queue capacity, is tested.
+            p.wireB.suppressPresence=true;
+            p.until(()->p.A.retired()&&p.B.retired(),"long one-way outage expires and closes the peer");
+            require(p.a.disarms==1&&p.b.disarms==1,"expired field was dropped once at both ends");
+        }
+        System.out.println("FIRERED_LOOPBACK_TLS_SHORT_DELAY_RECOVERS_LONG_OUTAGE_RETIRES_OK");
+    }
+
     private void run()throws Exception{
         require(connect(false,profile)==null,"host must explicitly allow the cable");
         require(connect(true,other)==null,"different certified profile refused");
         crossedOffers();
+        delayedPresenceOnSameCarrier();
         try(Pair p=connect(true,profile)){
             p.until(()->p.a.menu==2&&p.b.menu==2,"both show invite, not a shared field");
             p.steps(8);
