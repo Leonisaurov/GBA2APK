@@ -50,8 +50,8 @@ public final class MultiplayerGameProbe {
     private static void raw(){
         Game g=new Game(new byte[0]);
         g.ww(DATA,0x85a1ebea);g.wh(CTRL,MODE|BUSY);g.wb(SEND+1,0x7d);
-        expect(g.rw(DATA)==0x85a1ebea&&g.rh(CTRL)==(MODE|BUSY)&&g.rh(SEND)==0x7d00&&g.rh(IF)==0,
-            "legacy unconnected bus unchanged");
+        expect(g.rw(DATA)==0x85a1ebea&&g.rh(CTRL)==(MODE|BUSY|0x000c)&&g.rh(SEND)==0x7d00&&g.rh(IF)==0,
+            "unconnected status without completing a bus transfer");
         Queue here=new Queue(),there=new Queue();here.peer=there;there.peer=here;
         g.attachMultiplayer(false,here);g.wh(RCNT,0x8000);
         g.ww(DATA,0x7567c3ff);g.wh(CTRL,0x1000|BUSY);g.wh(SEND,0x98a2);

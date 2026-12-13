@@ -66,7 +66,7 @@ public final class BiosSerialResetProbe {
             // Driverless reset writes normal SIOCNT (disconnected input
             // high) before switching RCNT to GPIO. An attached multiplayer
             // transport still takes the modeled mode-exit path.
-            need(get(g,CTL)==(reset?(linked?0:4):linked?child?0x608d:0x6089:0x6001),"SIOCNT selected",mask);
+            need(get(g,CTL)==(reset?(linked?0:4):linked?child?0x608d:0x6089:0x600d),"SIOCNT selected",mask);
             need(get(g,RCNT)==(reset?0x8000:1),"RCNT selected",mask);
             need(get(g,SEND)==(reset?0:0x1ace),"SIODATA8/SEND selected",mask);
             need(wire.queued==queued,"BIOS itself sends no wire messages",mask);

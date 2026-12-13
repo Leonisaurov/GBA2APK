@@ -266,6 +266,9 @@ function classify(rom,bank,details=false){
     function armLocalLiteralTarget(p,rm,producer,resolve=value=>value){
         if(rm>=13||((producer&0xff7ff000)>>>0)!==((0xe51f0000|(rm<<12))>>>0))return null;
         const at=p+4+((producer&0x800000)?1:-1)*(producer&4095);
+        return armLocalWordTarget(at,resolve);
+    }
+    function armLocalWordTarget(at,resolve=value=>value){
         if(at<start||at+4>end||(at&3))return null;
         const value=resolve(w(at));
         if(value===null)return null;
@@ -661,8 +664,26 @@ function classify(rom,bank,details=false){
                     }):null;
                 const adjustedLocal=adjusted&&(adjusted.at+4<=p-8||adjusted.at>=p+4)&&
                     (adjusted.target+(adjusted.thumb?2:4)<=p-8||adjusted.target>=p+4);
-                const localLiteral=adjustedLocal?adjusted:literalAlias?armLocalLiteralTarget(p-4,aliasSource,w(p-8))
-                    :armLocalLiteralTarget(p,rm,adr);
+                // An ordinary LDR can select a word of an ADR-backed
+                // local table. Its address and tag must not be mistaken for
+                // an immediate displacement or a direct literal LDR.
+                const rn=(adr>>>16)&15;
+                let table=null;
+                if(rm<13&&rn<13&&rn!==rm&&prev===p-4&&p-8>=start&&
+                    ((adr&0xff7ff000)>>>0)===((0xe5100000|(rn<<16)|(rm<<12))>>>0)&&
+                    origins.get(prev*2)?.size===1&&origins.get(prev*2).has(p-8)){
+                    const def=w(p-8),op=(def&0xfffff000)>>>0,
+                        add=op===((0xe28f0000|(rn<<12))>>>0),sub=op===((0xe24f0000|(rn<<12))>>>0);
+                    if(add||sub){
+                        const n=(def>>>8&15)*2,b=def&255,imm=((b>>>n)|(b<<((32-n)&31)))>>>0,
+                            base=p+(add?imm:-imm),at=base+((adr&0x00800000)?1:-1)*(adr&4095);
+                        const word=base>=start&&base<end&&!(base&3)&&(at+4<=p-8||at>=p+4)
+                            ?armLocalWordTarget(at):null;
+                        if(word&&(word.target+(word.thumb?2:4)<=p-8||word.target>=p+4))table=word;
+                    }
+                }
+                const localLiteral=table||(adjustedLocal?adjusted:literalAlias?armLocalLiteralTarget(p-4,aliasSource,w(p-8))
+                    :armLocalLiteralTarget(p,rm,adr));
                 if(rm===15){
                     edge(p+8,false,null,true,"branch");
                 }else if((cond===14||rm<13)&&((adr>>>16)&15)===15&&((adr>>>12)&15)===rm&&
@@ -677,7 +698,7 @@ function classify(rom,bank,details=false){
                 }else if(localLiteral){
                     // The slot is mutable. Validate the live register only
                     // on the predicate's taken path, before changing PC/T.
-                    if(literalAlias||adjustedLocal)links.set(prev*2,p-8);
+                    if(literalAlias||adjustedLocal||table)links.set(prev*2,p-8);
                     if(relative&&adjustedLocal)displacements.add(localLiteral.at-start);
                     links.set(key,prev);pool(localLiteral.at);
                     edge(localLiteral.target,localLiteral.thumb);

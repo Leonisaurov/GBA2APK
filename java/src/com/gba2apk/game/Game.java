@@ -14,7 +14,7 @@ public final class Game {
     // A work buffer of stepFrame only; checkpoints are between calls.
     private static final int VISIBLE_COMPLETE=AFFINE_CURSOR+4;
     private static final int OBJ_WINDOW_SAMPLE=1<<31;
-    private static final int OBJ_MAPPING_SAMPLE=1<<29;
+    private static final int OBJ_MAPPING_SAMPLE=1<<29,OBJ_ENABLE_SAMPLE=1<<30;
     private transient int[] activeRaster;
     private transient byte[][] historicalLayerPalettes;
     private transient int paletteRowsSampled,paletteRowsPreserved;
@@ -2380,6 +2380,13 @@ public final class Game {
         if(off>=8&&off<=0x52)val&=displayControlMask(off);
         if(off==SIO_RCNT)val&=SIO_RCNT_MASK;
         if((off>=SIO_DATA0&&off<=SIO_SEND||off==SIO_RCNT)&&writeMultiplayerHalf(off,val))return;
+        if(off==SIO_CONTROL&&sioMultiplayer==null&&(raw16(io,SIO_RCNT)&0x8000)==0&&(val&0x3000)==0x2000){
+            // mGBA's disconnected multiplayer register fallback. These
+            // pin/status bits are not evidence of a ready peer or completed
+            // transfer. No exchange or serial interrupt is synthesized.
+            put16(io,off,(val&0xff83)|0x000c);
+            return;
+        }
         if(off==SIO_CONTROL&&sioMultiplayer==null&&(raw16(io,SIO_RCNT)&0x8000)==0&&(val&0x2000)==0){
             // Normal 8-/32-bit SIO without an attached peer. Match the
             // stock mGBA fallback, not cable timing or a received packet.
@@ -3240,9 +3247,10 @@ public final class Game {
                         bgSizes|=(configHigh>>>6)<<(bg*2);
                     }
                     // Green Swap in bit 0, map bases in 1..20, BG sizes in
-                    // 21..28, and OBJ character mapping in bit 29.
+                    // 21..28, OBJ mapping in 29, and OBJ enable in 30.
                     int objMapping=(io[0]&64)!=0?OBJ_MAPPING_SAMPLE:0;
-                    raster[line+GREEN_MAP_SAMPLE]=objMapping|(bgSizes<<21)|(mapBases<<1)|(io[2]&1);
+                    int objEnable=(io[1]&0x10)!=0?OBJ_ENABLE_SAMPLE:0;
+                    raster[line+GREEN_MAP_SAMPLE]=objEnable|objMapping|(bgSizes<<21)|(mapBases<<1)|(io[2]&1);
                     int bitmapPage=(io[0]&16)!=0?BITMAP_PAGE_BIT:0;
                     int wrap=((io[0x0d]>>>5)&1)|(((io[0x0f]>>>5)&1)<<1);
                     int objWindow=(io[1]&0x90)==0x90?OBJ_WINDOW_SAMPLE:0;
@@ -3326,6 +3334,10 @@ public final class Game {
         int sample=raster==null?0:raster[line+DISPLAY_SAMPLE];
         return (sample&3)==0?(ctrl&0x9000)==0x9000:(sample&OBJ_WINDOW_SAMPLE)!=0;
     }
+    private static boolean objectPlaneEnable(int ctrl,int[] raster,int line){
+        int sample=raster==null?0:raster[line+DISPLAY_SAMPLE];
+        return (sample&3)==0?(ctrl&0x1000)!=0:(raster[line+GREEN_MAP_SAMPLE]&OBJ_ENABLE_SAMPLE)!=0;
+    }
     private void defineWindows(int ctrl,int[] raster){
         int horizontal=raw16(io,0x40)|(raw16(io,0x42)<<16),
             vertical=raw16(io,0x44)|(raw16(io,0x46)<<16);
@@ -3390,10 +3402,12 @@ public final class Game {
             if(y==H){Arrays.fill(drawPixels,-1);return;}
         }
         boolean objectWindow=raster==null&&objectWindowEnable(ctrl,null,0);
+        boolean sprites=raster==null&&objectPlaneEnable(ctrl,null,0);
         windowed=raster==null&&(ctrl&0x6000)!=0;
-        if(raster!=null)for(int y=0;y<H&&!(objectWindow&&windowed);y++){
+        if(raster!=null)for(int y=0;y<H&&!(objectWindow&&windowed&&sprites);y++){
             int line=y*RASTER_FIELDS;
             objectWindow|=objectWindowEnable(ctrl,raster,line);
+            sprites|=objectPlaneEnable(ctrl,raster,line);
             windowed|=rectangleEnable(ctrl,raster,line)!=0;
         }
         windowed|=objectWindow;
@@ -3412,7 +3426,6 @@ public final class Game {
             if(mode!=0&&(ctrl&0x400)!=0)affine(2,raster);
             if(mode==2&&(ctrl&0x800)!=0)affine(3,raster);
         }
-        boolean sprites=(ctrl&0x1000)!=0;
         if(sprites){Arrays.fill(objPri,99);Arrays.fill(objColor,0);objects(ctrl,mode,false,raster);}
         int fixedMosaic=io[0x4d]&15;
         for(int y=0;y<H;y++){
@@ -3600,7 +3613,8 @@ public final class Game {
               // Keep the true output bounds and Y. Sample a screen-aligned
               // line, clamped to this OBJ's top, before either transform.
               int line=(oy+y)*RASTER_FIELDS;
-              if(maskOnly&&!objectWindowEnable(ctrl,raster,line))continue;
+              if(maskOnly?!objectWindowEnable(ctrl,raster,line):
+                  !objectPlaneEnable(ctrl,raster,line))continue;
               boolean sampled=raster!=null&&(raster[line+DISPLAY_SAMPLE]&3)!=0;
               boolean one=sampled?(raster[line+GREEN_MAP_SAMPLE]&OBJ_MAPPING_SAMPLE)!=0:(ctrl&64)!=0;
               int stride=one?(w/8)*(deep?2:1):32;
