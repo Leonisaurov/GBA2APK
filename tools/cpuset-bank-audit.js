@@ -148,9 +148,18 @@ function classify(rom,bank,details=false){
     }
     function thumbLiteralTarget(p,rm,prev,keepThumb=false){
         if(rm>=13||prev!==p-2||((start^bank.dest)&3)!==0)return null;
-        let producer=prev,source=rm;
-        const copy=h(prev),lowCopy=rm<8&&(copy&0xffc7)===rm;
-        if(rm>=8||lowCopy){
+        let producer=prev,source=rm,adjust=0;
+        const copy=h(prev),lowCopy=rm<8&&(copy&0xffc7)===rm,
+            adjusted=keepThumb&&rm<8&&(copy&0xf700)===(0x3000|(rm<<8))&&(copy&255)!==0;
+        if(adjusted){
+            // A Thumb MOV PC can consume an owned pointer adjusted in
+            // place. Retain the flag-setting ADDS/SUBS and the live load;
+            // a second entry into the arithmetic invalidates the proof.
+            producer-=2;
+            if(producer<start||origins.get(prev*2+1)?.size!==1||
+                !origins.get(prev*2+1).has(producer))return null;
+            adjust=(copy&0x0800)?-(copy&255):copy&255;
+        }else if(rm>=8||lowCopy){
             // Thumb LSLS #0 copies all 32 bits into a low register while
             // updating the real NZ flags. Leave the instruction in Java.
             const dst=(copy&7)|(copy>>>4&8);
@@ -161,7 +170,7 @@ function classify(rom,bank,details=false){
         if((h(producer)&0xff00)!==(0x4800|(source<<8)))return null;
         const at=((producer+4)&~3)+4*(h(producer)&255);
         if(at<start||at+4>end)return null;
-        const value=w(at),thumb=keepThumb||!!(value&1),width=thumb?2:4,address=(value&~1)>>>0,
+        const value=(w(at)+adjust)>>>0,thumb=keepThumb||!!(value&1),width=thumb?2:4,address=(value&~1)>>>0,
             target=start+address-bank.dest;
         if((address&(width-1))!==0)return null;
         if(target<start||target+width>end){

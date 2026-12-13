@@ -1542,7 +1542,12 @@ public final class Game {
         int x=a&0xffff;val&=255;
         if(!flash){save[x]=(byte)val;return;}
         if(flashNext==0xa0){save[flashBank*65536+x]&=(byte)val;flashNext=0;return;}
-        if(flashNext==0xb0){if(x==0&&save.length>65536)flashBank=val&1;flashNext=0;return;}
+        if(flashNext==0xb0){
+            // The payload is a whole bank number, not an address bit.
+            // Even an invalid payload consumes the pending command.
+            if(x==0&&save.length>65536&&val<2)flashBank=val;
+            flashNext=0;return;
+        }
         if(val==0xf0){flashId=false;flashErase=false;flashUnlock=0;return;}
         if(flashUnlock==0){if(x==0x5555&&val==0xaa)flashUnlock=1;return;}
         if(flashUnlock==1){flashUnlock=(x==0x2aaa&&val==0x55)?2:0;return;}
@@ -3578,7 +3583,10 @@ public final class Game {
                     u=((a*dx+b*dy)>>8)+w/2;v=((cMat*dx+d*dy)>>8)+h/2;
                     if(u<0||u>=w||v<0||v>=h)continue;
                 }else{u=(a1&0x1000)!=0?w-1-x:x;v=(a1&0x2000)!=0?h-1-sampleY:sampleY;}
-                int t=base+(v>>>3)*stride+(u>>>3)*(deep?2:1);
+                int column=base+(u>>>3)*(deep?2:1);
+                // In a 2D tile sheet, crossing column 31 wraps in the
+                // same row; only the vertical component advances rows.
+                int t=(v>>>3)*stride+(one?column:(base&~31)|(column&31));
                 int address=0x10000+(((t&1023)*32+(v&7)*(deep?8:4)+(deep?(u&7):(u&7)/2))&0x7fff);
                 int c=vram[address]&255;if(!deep)c=(c>>((u&1)*4))&15;
                 int dst=(oy+y)*W+ox+x;
