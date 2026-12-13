@@ -12,7 +12,7 @@ public final class InputState {
     private final Map<Integer,Integer> axis=new HashMap<>(),hat=new HashMap<>();
     // A latched edge survives a short release, but only its source should
     // be retired by a controller disconnect or an Android touch cancel.
-    private final Map<Integer,Integer> pendingDevices=new HashMap<>();
+    private final Map<Integer,Integer> pendingDevices=new HashMap<>(), pendingMotion=new HashMap<>();
     private int held,pendingTouch;
     private static int normalize(int k){
         if((k&H)==H) k&=~H;
@@ -29,22 +29,26 @@ public final class InputState {
         int conflicted=((next&H)==H?H:0)|((next&V)==V?V:0);
         if(conflicted!=0){
             pendingTouch&=~conflicted;
-            pendingDevices.replaceAll((device,bits)->bits&~conflicted);
-            pendingDevices.values().removeIf(bits->bits==0);
+            clearPendingDirections(pendingDevices,conflicted);
+            clearPendingDirections(pendingMotion,conflicted);
         }
         next=normalize(next);
         int edges=next&~held;
         if(edges!=0){
             pendingTouch|=edges&touchBits;
             for(Map.Entry<Long,Integer> entry:key.entrySet())
-                latch((int)(entry.getKey()>>32),edges&entry.getValue());
-            for(Map.Entry<Integer,Integer> entry:axis.entrySet())latch(entry.getKey(),edges&entry.getValue());
-            for(Map.Entry<Integer,Integer> entry:hat.entrySet())latch(entry.getKey(),edges&entry.getValue());
+                latch(pendingDevices,(int)(entry.getKey()>>32),edges&entry.getValue());
+            for(Map.Entry<Integer,Integer> entry:axis.entrySet())latch(pendingMotion,entry.getKey(),edges&entry.getValue());
+            for(Map.Entry<Integer,Integer> entry:hat.entrySet())latch(pendingMotion,entry.getKey(),edges&entry.getValue());
         }
         held=next;
     }
-    private void latch(int device,int bits){
-        if(bits!=0)pendingDevices.merge(device,bits,(a,b)->a|b);
+    private static void clearPendingDirections(Map<Integer,Integer> pending,int directions){
+        pending.replaceAll((device,bits)->bits&~directions);
+        pending.values().removeIf(bits->bits==0);
+    }
+    private static void latch(Map<Integer,Integer> pending,int device,int bits){
+        if(bits!=0)pending.merge(device,bits,(a,b)->a|b);
     }
     private static <K> void set(Map<K,Integer> m,K id,int k){
         k&=ALL;
@@ -73,7 +77,7 @@ public final class InputState {
             // source is removed before the next frame. Direction arbitration
             // is still purely aggregate so a former direction cannot cancel
             // a new opposite direction.
-            latch(device,bit&held&~(H|V)&~key.getOrDefault(identity,0));
+            latch(pendingDevices,device,bit&held&~(H|V)&~key.getOrDefault(identity,0));
             heldHidGesture.put(identity,downTime);
             set(key,identity,bit);
         }else{
@@ -112,26 +116,35 @@ public final class InputState {
         }
         return moved;
     }
+    /** Cancel only the joystick stream; a paired controller can still hold buttons. */
+    synchronized void cancelMotion(int device) {
+        clearMotion(device);
+        changed();
+    }
+    private void clearMotion(int device) {
+        axis.remove(device);hat.remove(device);pendingMotion.remove(device);
+    }
     public synchronized void disconnect(int device) {
         key.entrySet().removeIf(e->(int)(e.getKey()>>32)==device);
         heldHidGesture.keySet().removeIf(identity->(int)(identity>>32)==device);
-        axis.remove(device);hat.remove(device);pendingDevices.remove(device);changed();
+        clearMotion(device);pendingDevices.remove(device);changed();
     }
     public synchronized void cancelTouch(){
         touch.clear();pendingTouch=0;changed();
     }
     public synchronized void clear(){
-        touch.clear();key.clear();heldHidGesture.clear();axis.clear();hat.clear();pendingDevices.clear();held=pendingTouch=0;
+        touch.clear();key.clear();heldHidGesture.clear();axis.clear();hat.clear();pendingDevices.clear();pendingMotion.clear();held=pendingTouch=0;
     }
     public synchronized int frame(){
         // Presses shorter than a render clock tick still affect one guest frame.
         int pending=pendingTouch;
         for(int bits:pendingDevices.values())pending|=bits;
+        for(int bits:pendingMotion.values())pending|=bits;
         // A short, finished direction may still be latched when the stick
         // reverses. It must not mask the currently held opposite.
         if((held&H)!=0)pending&=~H;
         if((held&V)!=0)pending&=~V;
-        pendingDevices.clear();pendingTouch=0;
+        pendingDevices.clear();pendingMotion.clear();pendingTouch=0;
         return normalize(held|pending);
     }
     public synchronized int held(){return held;}

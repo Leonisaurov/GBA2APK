@@ -938,7 +938,7 @@ public final class MakerActivity extends Activity {
                 if(batch.previews[i]!=null)showComparedTile(stage,owner,use,batch,tile,cover,batch.previews[i]);
             }
             if(tiles.length%2!=0)gallerySpacer(row);
-            if(tiles.length==0||!permitDownload)return;
+            if(tiles.length==0||!stage.coverComparison.canLoadPreviews(batch))return;
             int epoch=searchEpoch;
             // One batch load per generation. Bind to the current tiles even if another provider just finished.
             if(!loadingBatches.add(batch))return;
@@ -956,16 +956,22 @@ public final class MakerActivity extends Activity {
                 new CoverGalleryPlan.Events<CoverCatalog.Cover>(){
                     @Override public void ready(int i,CoverCatalog.Cover cover,byte[] png){
                         runOnUiThread(()->{
-                            if(epoch!=searchEpoch||!isOpen())return;
+                            if(epoch!=searchEpoch||!isOpen()||!stage.coverComparison.isCurrent(batch))return;
                             batch.keepPreview(i,png);
                             CoverTile[] current=boundTiles.get(batch);
                             if(current!=null)showComparedTile(stage,owner,use,batch,current[i],cover,png);
                             refreshStatus();
                         });
                     }
-                    @Override public void unavailable(int i,CoverCatalog.Cover cover){
+                    @Override public void throttled(){
                         runOnUiThread(()->{
                             if(epoch!=searchEpoch||!isOpen())return;
+                            if(stage.coverComparison.thumbnailThrottled(batch))render(pendingSources);
+                        });
+                    }
+                    @Override public void unavailable(int i,CoverCatalog.Cover cover){
+                        runOnUiThread(()->{
+                            if(epoch!=searchEpoch||!isOpen()||!stage.coverComparison.isCurrent(batch))return;
                             missing[i]=true;
                             CoverTile[] current=boundTiles.get(batch);
                             if(current!=null)current[i].label.setText(cover.name()+"\nNo disponible");

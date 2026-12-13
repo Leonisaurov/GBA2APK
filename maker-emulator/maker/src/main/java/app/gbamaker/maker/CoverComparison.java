@@ -43,7 +43,19 @@ final class CoverComparison<T> {
     }
 
     private final EnumMap<CoverProvider,Batch<T>> bySource=new EnumMap<>(CoverProvider.class);
+    private final EnumSet<CoverProvider> awaiting=EnumSet.noneOf(CoverProvider.class);
+    boolean isCurrent(Batch<T> batch){return bySource.get(batch.source)==batch;}
+    boolean canLoadPreviews(Batch<T> batch){
+        return isCurrent(batch)&&!awaiting.contains(batch.source)&&batch.canFetchPreviews();
+    }
+    boolean thumbnailThrottled(Batch<T> batch){
+        if(!canLoadPreviews(batch))return false;
+        failure(batch.source,batch.query,Failure.RATE_LIMITED);
+        return true;
+    }
     void beginSearch(Map<CoverProvider,String> selected){
+        awaiting.clear();
+        awaiting.addAll(selected.keySet());
         // A filter submission is the whole current search, not an addition.
         // Inactive provider cards must disappear before any new callback.
         bySource.keySet().retainAll(selected.keySet());
@@ -59,6 +71,7 @@ final class CoverComparison<T> {
     Batch<T> record(CoverProvider source,String query,List<T> items,String note){
         Batch<T> batch=new Batch<>(source,query,items,note);
         bySource.put(source,batch);
+        awaiting.remove(source);
         return batch;
     }
     void failure(CoverProvider source,String query,Failure reason){
@@ -70,6 +83,7 @@ final class CoverComparison<T> {
         if(existing==null||!existing.query.equals(query))
             existing=record(source,query,Collections.emptyList(),note);
         else existing.note=existing.items.isEmpty()?note:note+" Se conservan los resultados anteriores.";
+        awaiting.remove(source);
         existing.state=State.FAILED;
         existing.failure=null;
     }

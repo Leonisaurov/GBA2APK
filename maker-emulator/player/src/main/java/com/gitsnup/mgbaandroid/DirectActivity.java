@@ -498,6 +498,11 @@ public final class DirectActivity extends Activity implements InputManager.Input
         MotionEvent.AXIS_X,MotionEvent.AXIS_Y,MotionEvent.AXIS_HAT_X,MotionEvent.AXIS_HAT_Y
     };
     @Override public boolean dispatchGenericMotionEvent(MotionEvent e){
+        if(e.isFromSource(InputDevice.SOURCE_JOYSTICK)&&e.getActionMasked()==MotionEvent.ACTION_CANCEL){
+            input.cancelMotion(e.getDeviceId());
+            if(display!=null)display.invalidate();
+            return true;
+        }
         if(e.isFromSource(InputDevice.SOURCE_JOYSTICK)&& e.getActionMasked()==MotionEvent.ACTION_MOVE){
             InputDevice d=e.getDevice();
             InputDevice.MotionRange[] ranges=new InputDevice.MotionRange[PAD_AXES.length];

@@ -46,6 +46,22 @@ public final class GamepadMotionBatchTest {
         check(s.frame()==DOWN&&s.held()==0,"opposing stick and hat in history cancel only the contested axis");
         batch(s,7,new float[]{Float.POSITIVE_INFINITY,0,0,0},center);
         check(s.frame()==0,"infinite axis does not latch");
+        s.clear();
+        s.key(7,96,A); s.key(7,96,0);
+        s.touch(42,B);
+        batch(s,8,new float[]{0,-100,0,0});
+        batch(s,7,right,center,hatLeft);
+        s.cancelMotion(7);
+        check(s.held()==(UP|B)&&s.frame()==(UP|B|A)&&s.frame()==(UP|B),
+            "joystick cancel retires both analog edges but keeps same-device button tap and other sources");
+        batch(s,7,right);
+        check(s.frame()==(UP|RIGHT|B),"fresh motion after cancel works");
+        s.cancelMotion(7);
+        check(s.frame()==(UP|B),"cancel retires held motion even after frame consumed its edge");
+        s.clear();
+        batch(s,7,new float[]{0,0,0,100},center);
+        s.cancelMotion(7);
+        check(s.frame()==0,"cancel retires released but still pending hat edge without disconnect");
         System.out.println("PASS joystick batch historical nonzero, final state, normalization, conflict and disconnect checks="+checks);
     }
 }

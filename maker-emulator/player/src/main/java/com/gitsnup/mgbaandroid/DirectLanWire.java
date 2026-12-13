@@ -46,9 +46,13 @@ final class DirectLanWire implements Closeable {
             DataInputStream in=new DataInputStream(new BufferedInputStream(stream.input()));
             while(!closed.get()){
                 Event p=readEvent(in);
-                if(!incoming.offer(p))break;
+                // Only the I/O worker can wait. Keep a bounded FIFO and let
+                // TCP apply backpressure rather than treating a brief owner
+                // scheduling gap like a broken link.
+                incoming.put(p);
+                if(closed.get()){incoming.clear();break;}
             }
-        }catch(IOException|IllegalArgumentException ignored){}finally{close();}
+        }catch(IOException|IllegalArgumentException|InterruptedException ignored){}finally{close();}
     }
     private void writeLoop(){
         try{

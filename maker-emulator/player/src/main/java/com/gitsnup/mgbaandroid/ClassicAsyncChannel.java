@@ -40,9 +40,10 @@ final class ClassicAsyncChannel implements DirectLinkOwner.Channel {
     public void close(){
         if(!closed.compareAndSet(false,true))return;
         rx.clear();tx.clear();
+        // Wake a queue wait even if the carrier takes time to close.
+        reader.interrupt();writer.interrupt();
         thread("ClassicLinkClose",()->{
             try{tls.close();}catch(IOException ignored){}
-            finally{reader.interrupt();writer.interrupt();}
         }).start();
     }
     private void read(){
@@ -50,10 +51,12 @@ final class ClassicAsyncChannel implements DirectLinkOwner.Channel {
             while(!isClosed()){
                 DirectLanWire.Event e=DirectLanWire.readEvent(new DataInputStream(
                     new ByteArrayInputStream(tls.readAsync(16))));
-                if(!rx.offer(new DirectLinkOwner.Packet(e.kind,e.epoch,e.round,e.word,e.baud)))break;
+                // Match LAN: stop reading while the bounded FIFO is full.
+                // This worker is interruptible; the emulation owner never waits.
+                rx.put(new DirectLinkOwner.Packet(e.kind,e.epoch,e.round,e.word,e.baud));
                 if(isClosed()){rx.clear();break;}
             }
-        }catch(IOException | IllegalArgumentException ignored){}finally{close();}
+        }catch(IOException | IllegalArgumentException | InterruptedException ignored){}finally{close();}
     }
     private void write(){
         ByteArrayOutputStream bytes=new ByteArrayOutputStream(16);

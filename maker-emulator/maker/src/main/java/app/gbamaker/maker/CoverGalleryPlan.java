@@ -21,6 +21,7 @@ final class CoverGalleryPlan {
     interface Events<T>{
         void ready(int index,T source,byte[] image);
         void unavailable(int index,T source);
+        default void throttled(){}
     }
 
     static <T> void load(List<T> items,BooleanSupplier active,Loader<T> loader,Events<T> events){
@@ -43,6 +44,7 @@ final class CoverGalleryPlan {
                     for(int pending=i+1;pending<Math.min(CoverSearchPlan.MAX_RESULTS,items.size());pending++)
                         if(needsPreview.test(pending) && active.getAsBoolean() && !Thread.currentThread().isInterrupted())
                             events.unavailable(pending,items.get(pending));
+                    if(active.getAsBoolean()&&!Thread.currentThread().isInterrupted())events.throttled();
                     return;
                 }
             }

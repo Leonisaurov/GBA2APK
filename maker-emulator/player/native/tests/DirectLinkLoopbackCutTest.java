@@ -52,6 +52,43 @@ public final class DirectLinkLoopbackCutTest {
             check(channel.isClosed(),"reader did not publish actual TCP FIN");
         }
     }
+    // Saturate only the background reader, not the owner. Peer remains open:
+    // an EOF/error would still retire the whole lease, not replay queued data.
+    static void burstFollowsFifo(boolean voluntaryClose)throws Exception{
+        try(Pair p=new Pair()){
+            java.lang.reflect.Field field=DirectLanWire.class.getDeclaredField("read");
+            field.setAccessible(true);
+            Thread reader=(Thread)field.get(p.wire);
+            final int events=35;
+            for(int i=0;i<events;i++)
+                DirectLanWire.writeEvent(p.out,new DirectLanWire.Event(
+                        DirectLinkOwner.ANSWER,1,i+1,0x6000+i,i%4));
+            p.out.flush();
+            long end=System.nanoTime()+TimeUnit.SECONDS.toNanos(3);
+            while(reader.getState()!=Thread.State.WAITING&&!p.channel.isClosed()
+                    &&System.nanoTime()<end)Thread.sleep(1);
+            check(!p.channel.isClosed()&&reader.getState()==Thread.State.WAITING,
+                    "valid serial burst closed the wire instead of applying receive backpressure");
+            if(voluntaryClose){
+                p.channel.close();
+                reader.join(2000);
+                check(!reader.isAlive()&&p.channel.poll()==null&&p.in.read()==-1,
+                        "closing a backpressured reader did not release the queue and socket");
+                return;
+            }
+            for(int i=0;i<events;i++){
+                DirectLinkOwner.Packet packet=p.channel.poll();
+                end=System.nanoTime()+TimeUnit.SECONDS.toNanos(2);
+                while(packet==null&&!p.channel.isClosed()&&System.nanoTime()<end){
+                    Thread.sleep(1);packet=p.channel.poll();
+                }
+                check(packet!=null&&packet.kind==DirectLinkOwner.ANSWER&&packet.epoch==1
+                        &&packet.round==i+1&&packet.word==0x6000+i&&packet.baud==i%4,
+                        "packet lost, changed or reordered after bounded receive pause: "+i);
+            }
+            check(!p.channel.isClosed()&&p.channel.poll()==null,"draining the burst retired a healthy wire");
+        }
+    }
     static final class Core implements DirectLinkOwner.Core {
         boolean held,sendOffer,offer;long generation;int begins,cancels,work,accepts;
         public int begin(long h,long g,int r){if(held)return 0;held=true;generation=g;begins++;return 1;}
@@ -250,11 +287,13 @@ public final class DirectLinkLoopbackCutTest {
                     "voluntary close was not independent of the prior transport cut");
             check(second.in.read()==-1,"voluntary close did not deliver EOF to the second loopback peer");
         }
+        burstFollowsFifo(false);burstFollowsFifo(true);
         leaveOrTimeoutWithoutFin(true);leaveOrTimeoutWithoutFin(false);
         completeOldClockBeforeNewEpoch();
         backToBackClockGetsOwnTimeout();
         bufferedAnswerGetsItsTurnAtDeadline(true);
         bufferedAnswerGetsItsTurnAtDeadline(false);
+        System.out.println("PASS Link RX backpressure preserves 35 TCP events in order and closes while saturated");
         System.out.println("PASS Link checks the full buffered receive batch before expiring, but notices do not extend the deadline");
         System.out.println("PASS Link back-to-back host clocks have independent timeouts; refused answers cannot extend wait");
         System.out.println("PASS Link TCP cable-menu exit preserves accepted frame and fences old words across same-wire reentry");
