@@ -8,7 +8,12 @@ public final class GamepadMotionBatchTest {
     private static boolean batch(InputState s,int id,float[]... raw){
         return s.motionBatch(id,raw.length,(sample,channel)->GamepadProfile.axis(raw[sample][channel],-100,100,12));
     }
+    private static boolean shoulders(InputState s,int id,float[]... raw){
+        return s.motionBatch(id,raw.length,null,(sample,channel)->channel<4?raw[sample][channel]
+            :GamepadProfile.trigger(raw[sample][channel],10,110,5),true);
+    }
     public static void main(String[] args){
+        analogShoulders();
         InputState s=new InputState();
         float[] center={0,0,0,0},right={100,0,0,0},upRight={100,-100,0,0},hatLeft={0,0,-100,0};
         // Previous dispatch sent only the final centered sample. It lost the pulse.
@@ -81,5 +86,35 @@ public final class GamepadMotionBatchTest {
         check(s.motionBatch(7,1,i->100,(i,j)->right[j]/100)&&s.frame()==(B|RIGHT),
             "recycled device ID never retains an old timestamp admission fence");
         System.out.println("PASS joystick batch historical nonzero, final state, normalization, conflict and disconnect checks="+checks);
+    }
+    private static void analogShoulders(){
+        InputState input=new InputState();
+        float[] released={0,0,0,0,10,10},left={0,0,0,0,110,10},both={0,0,0,0,110,110};
+        check(!shoulders(input,7,released)&&input.frame()==0,"trigger range minimum is released");
+        check(shoulders(input,7,released,left,released)&&input.frame()==L&&input.frame()==0,
+            "trigger-only historical press must produce one GBA shoulder frame");
+        check(shoulders(input,7,both)&&input.frame()==(L|R),"both analog shoulders can be held");
+        shoulders(input,7,new float[]{1,0,0,0,50,15});
+        check(input.held()==(RIGHT|L)&&input.frame()==(RIGHT|L),"independent shoulder hysteresis and normal stick");
+        input.key(7,96,R);input.key(8,97,L);
+        input.cancelMotion(7);
+        check(input.held()==(L|R)&&input.frame()==(L|R),"motion cancellation preserves both digital sources");
+        input.disconnect(7);
+        check(input.frame()==L,"disconnect preserves other controller");
+        input.clear();
+        input.hidKey(7,104,120,true,0,false,L);
+        shoulders(input,7,left);
+        check(input.frame()==L,"same-pad analog and digital duplicate collapse to one shoulder");
+        input.hidKey(7,104,120,false,0,false,L);
+        check(input.frame()==L,"digital release does not suppress held analog trigger");
+        input.hidKey(7,104,122,true,0,false,L);
+        shoulders(input,7,released);
+        check(input.frame()==L,"analog release does not suppress native digital trigger");
+        input.disconnect(7);
+        check(input.frame()==0,"disconnect retires both forms of same-pad trigger");
+        check(GamepadProfile.trigger(255,0,255,4)==1&&GamepadProfile.trigger(4,0,255,4)==0,
+            "unsigned raw trigger range has a dead zone at minimum");
+        check(GamepadProfile.trigger(0,-1,1,0)==.5f&&GamepadProfile.trigger(Float.NaN,0,1,0)==0,
+            "signed trigger range and malformed samples are bounded");
     }
 }

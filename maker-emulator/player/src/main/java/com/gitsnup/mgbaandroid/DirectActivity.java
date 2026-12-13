@@ -495,7 +495,8 @@ public final class DirectActivity extends Activity implements InputManager.Input
         return true;
     }
     private static final int[] PAD_AXES={
-        MotionEvent.AXIS_X,MotionEvent.AXIS_Y,MotionEvent.AXIS_HAT_X,MotionEvent.AXIS_HAT_Y
+        MotionEvent.AXIS_X,MotionEvent.AXIS_Y,MotionEvent.AXIS_HAT_X,MotionEvent.AXIS_HAT_Y,
+        MotionEvent.AXIS_LTRIGGER,MotionEvent.AXIS_RTRIGGER
     };
     @Override public boolean dispatchGenericMotionEvent(MotionEvent e){
         if(e.isFromSource(InputDevice.SOURCE_JOYSTICK)&&e.getActionMasked()==MotionEvent.ACTION_CANCEL){
@@ -506,16 +507,26 @@ public final class DirectActivity extends Activity implements InputManager.Input
         if(e.isFromSource(InputDevice.SOURCE_JOYSTICK)&& e.getActionMasked()==MotionEvent.ACTION_MOVE){
             InputDevice d=e.getDevice();
             InputDevice.MotionRange[] ranges=new InputDevice.MotionRange[PAD_AXES.length];
-            if(d!=null)for(int i=0;i<PAD_AXES.length;i++)ranges[i]=d.getMotionRange(PAD_AXES[i],e.getSource());
+            if(d!=null)for(int i=0;i<PAD_AXES.length;i++){
+                ranges[i]=d.getMotionRange(PAD_AXES[i],e.getSource());
+                // Prefer the primary Android trigger axis; some devices expose only its pedal alias.
+                if(ranges[i]==null&&i>=4)
+                    ranges[i]=d.getMotionRange(i==4?MotionEvent.AXIS_BRAKE:MotionEvent.AXIS_GAS,e.getSource());
+            }
+            if(gamepad!=null){
+                if(!gamepad.defaultShoulder(d,KeyEvent.KEYCODE_BUTTON_L2,L))ranges[4]=null;
+                if(!gamepad.defaultShoulder(d,KeyEvent.KEYCODE_BUTTON_R2,R))ranges[5]=null;
+            }
             int history=e.getHistorySize();
             boolean moved=input.motionBatch(e.getDeviceId(),history+1,
                 sample->sample<history?e.getHistoricalEventTime(sample):e.getEventTime(),(sample,channel)->{
                 InputDevice.MotionRange range=ranges[channel];
                 if(range==null)return 0;
-                int axis=PAD_AXES[channel];
+                int axis=range.getAxis();
                 float value=sample<history?e.getHistoricalAxisValue(axis,sample):e.getAxisValue(axis);
-                return GamepadProfile.axis(value,range.getMin(),range.getMax(),range.getFlat());
-            });
+                return channel<4?GamepadProfile.axis(value,range.getMin(),range.getMax(),range.getFlat())
+                    :GamepadProfile.trigger(value,range.getMin(),range.getMax(),range.getFlat());
+            },true);
             if(moved&&gamepad!=null)gamepad.used(d);
             if(display!=null)display.invalidate();
             return true;

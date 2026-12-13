@@ -15,6 +15,14 @@ final class GamepadProfile {
         for(int bit:TARGETS)if(stored==bit)return bit;
         return fallback;
     }
+    /** Android shoulder axes are released at their reported minimum. */
+    static float trigger(float v,float min,float max,float flat) {
+        if(!Float.isFinite(v)||!Float.isFinite(min)||!Float.isFinite(max)
+           ||!Float.isFinite(flat)||flat<0||min>=max)return 0;
+        double travel=(double)v-min,span=(double)max-min;
+        if(travel<=flat||span<=flat)return 0;
+        return (float)Math.min(1,travel/span);
+    }
     static float axis(float v,float min,float max,float flat) {
         if(!Float.isFinite(v)||!Float.isFinite(min)||!Float.isFinite(max)||
            !Float.isFinite(flat)||min>=max||flat<0)return 0;

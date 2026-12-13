@@ -170,21 +170,25 @@ final class DirectLinkOwner {
         }
         return true;
     }
-    private boolean flush() {
+    private boolean flush(long nowMs) {
         for(int i=0;i<MAX_IO;i++){
             if(!api.take(core,event))return true;
             if(event[0]!=nativeGeneration || event[2]<0 || event[2]>0xffff ||
                event[3]!=(role==0?OFFER:ANSWER) || event[4]<0 || event[4]>3)
                 return fail("Salida de cable GBA no válida");
             if(!send(new Packet((int)event[3],epoch,event[1],(int)event[2],(int)event[4])))return false;
+            // The native slice may have produced both the offer and a
+            // completed video frame. The deadline starts when the host
+            // hands its offer to the wire, not when we next observe WAIT.
+            if(role==0 && waitSince<0)waitSince=nowMs;
         }
         return true;
     }
-    private boolean flushForClock() {
+    private boolean flushForClock(long nowMs) {
         // A guest reply belongs to the OFFER we already accepted. Native
         // yields without advancing that clock until its queued reply is taken.
         // A host has no such reply, so never send a new offer after peer exit.
-        return peerLeftDuringClock && (role!=1 || api.transfer(core)!=2) || flush();
+        return peerLeftDuringClock && (role!=1 || api.transfer(core)!=2) || flush(nowMs);
     }
     private int transportLost(int result) {
         fail("Se perdió la conexión de Link. Tu partida local continúa.");
@@ -193,7 +197,7 @@ final class DirectLinkOwner {
     int render(long player,int keys,int[] argb,long nowMs) {
         if(!running)return SOLO;
         if(player!=core || channel.isClosed())return transportLost(SOLO);
-        if(!mode() || !recv() || !flushForClock())return SOLO;
+        if(!mode() || !recv() || !flushForClock(nowMs))return SOLO;
         long start=System.nanoTime();
         for(int i=0;i<MAX_SLICES;i++){
             // The I/O worker can see EOF during mode handling or while native
@@ -230,17 +234,15 @@ final class DirectLinkOwner {
             // Native has already copied a completed frame. Even if this
             // slice's output cannot be queued, let the caller publish it
             // once instead of falling through to another solo frame.
-            if(!mode() || !flushForClock())return r>=0?r:SOLO;
-            if(r>=0){waitSince=-1;return r;}
+            if(!mode() || !flushForClock(nowMs))return r>=0?r:SOLO;
+            if(r>=0)return r;
             if(r==NATIVE_WAIT){
-                if(waitSince<0)waitSince=nowMs;
-                else if(nowMs<waitSince || nowMs-waitSince>=WAIT_TIMEOUT_MS){
+                if(waitSince>=0 && (nowMs<waitSince || nowMs-waitSince>=WAIT_TIMEOUT_MS)){
                     fail("El cable no respondió; comprueba el resultado dentro del juego");
                     return SOLO;
                 }
                 return PENDING;
             }
-            waitSince=-1;
             if(System.nanoTime()-start>=MY_BUDGET_NS)return PENDING;
         }
         return PENDING;

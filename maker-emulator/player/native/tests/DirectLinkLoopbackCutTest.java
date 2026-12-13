@@ -371,6 +371,50 @@ public final class DirectLinkLoopbackCutTest {
             check(core.cancels==2&&replacement.in.read()==-1,"replacement teardown was not independent");
         }
     }
+    // direct_link_slice may start waiting during its final guest-CPU step
+    // and return FRAME rather than WAIT when that step also ends a frame.
+    static final class OfferOnFrameCore extends Core {
+        int phase,frames;
+        public int transfer(long c){return phase;}
+        public boolean accept(long c,long g,DirectLinkOwner.Packet p){
+            if(phase!=1||p.round!=1||p.kind!=DirectLinkOwner.ANSWER||p.word!=0x6789)return false;
+            phase=2;accepts++;return true;
+        }
+        public int work(long c,int k,int b,int[] p){
+            work++;
+            if(phase==1)return DirectLinkOwner.NATIVE_WAIT;
+            if(phase==2){phase=0;p[0]=0x6789;return ++frames;}
+            if(frames==0){phase=1;offer=true;p[0]=0x1234;return ++frames;}
+            return ++frames;
+        }
+    }
+    static void frameBoundaryOfferKeepsEnqueueDeadline(boolean answered)throws Exception{
+        OfferOnFrameCore core=new OfferOnFrameCore();
+        DirectLinkOwner link=new DirectLinkOwner(core);
+        int[] pixels=new int[1];
+        try(Pair p=new Pair()){
+            check(link.start(1,0,p.channel),"start frame-boundary offer owner");
+            p.send(mode(1,true));
+            check(link.render(1,0,pixels,100)==1&&pixels[0]==0x1234,
+                    "frame that produced the offer did not publish its pixels");
+            expect(p,DirectLinkOwner.MODE,1,1);
+            expect(p,DirectLinkOwner.OFFER,1,7);
+            if(answered)p.send(answer(1,0x6789));
+            // The host next renders only at the deadline: the clock was
+            // already waiting on the wire throughout this display delay.
+            int result=link.render(1,0,pixels,1600);
+            if(answered){
+                check(result==2&&pixels[0]==0x6789&&core.accepts==1&&link.running(),
+                        "an already-buffered valid response lost at the enqueue deadline");
+                link.stop();
+            }else{
+                check(result==DirectLinkOwner.SOLO&&core.accepts==0&&core.frames==1
+                        &&!link.running()&&link.status().contains("no respondió"),
+                        "offer emitted with FRAME received a second timeout budget on first WAIT");
+            }
+            check(core.cancels==1&&p.in.read()==-1,"frame-boundary offer did not tear down independently");
+        }
+    }
     public static void main(String[] args)throws Exception{
         Core core=new Core();
         DirectLinkOwner link=new DirectLinkOwner(core);
@@ -405,6 +449,9 @@ public final class DirectLinkLoopbackCutTest {
         finDuringRenderStopsAdvancement(false,DirectLinkOwner.NATIVE_WAIT);
         finDuringRenderStopsAdvancement(false,9);
         System.out.println("PASS real TCP FIN fences unfinished slices, preserves a copied frame once, and leaves replacement independent");
+        frameBoundaryOfferKeepsEnqueueDeadline(true);
+        frameBoundaryOfferKeepsEnqueueDeadline(false);
+        System.out.println("PASS Link offer emitted with FRAME uses enqueue deadline without discarding a buffered reply");
         System.out.println("PASS Link RX backpressure preserves 35 TCP events in order and closes while saturated");
         System.out.println("PASS Link checks the full buffered receive batch before expiring, but notices do not extend the deadline");
         System.out.println("PASS Link back-to-back host clocks have independent timeouts; refused answers cannot extend wait");

@@ -100,7 +100,15 @@ public final class InputState {
         set(map,device,direction(x,old,LEFT,RIGHT)|direction(y,old,UP,DOWN));
     }
     public synchronized void motion(int device,float ax,float ay,float hx,float hy){
-        axes(axis,device,ax,ay);
+        motion(device,ax,ay,hx,hy,0,0);
+    }
+    private static int shoulder(float value,int old,int bit){
+        return Float.isFinite(value)&&value>=((old&bit)!=0?.35f:.55f)?bit:0;
+    }
+    private void motion(int device,float ax,float ay,float hx,float hy,float lt,float rt){
+        int old=axis.getOrDefault(device,0);
+        set(axis,device,direction(ax,old,LEFT,RIGHT)|direction(ay,old,UP,DOWN)
+            |shoulder(lt,old,L)|shoulder(rt,old,R));
         axes(hat,device,hx,hy);
         changed();
     }
@@ -113,13 +121,17 @@ public final class InputState {
         return motionBatch(device,count,null,samples);
     }
     synchronized boolean motionBatch(int device,int count,MotionSampleTimes times,MotionSamples samples){
+        return motionBatch(device,count,times,samples,false);
+    }
+    synchronized boolean motionBatch(int device,int count,MotionSampleTimes times,MotionSamples samples,boolean shoulders){
         boolean moved=false;
         Long cutoff=canceledMotionAt.get(device);
         for(int i=0;i<count;i++){
             if(cutoff!=null&&times!=null&&times.uptimeMillis(i)<=cutoff)continue;
             float ax=samples.axis(i,0),ay=samples.axis(i,1),hx=samples.axis(i,2),hy=samples.axis(i,3);
-            if(Math.abs(ax)>=.55f||Math.abs(ay)>=.55f||Math.abs(hx)>=.55f||Math.abs(hy)>=.55f)moved=true;
-            motion(device,ax,ay,hx,hy);
+            float lt=shoulders?samples.axis(i,4):0,rt=shoulders?samples.axis(i,5):0;
+            if(Math.abs(ax)>=.55f||Math.abs(ay)>=.55f||Math.abs(hx)>=.55f||Math.abs(hy)>=.55f||lt>=.55f||rt>=.55f)moved=true;
+            motion(device,ax,ay,hx,hy,lt,rt);
         }
         return moved;
     }

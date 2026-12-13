@@ -97,6 +97,12 @@ final class GamepadBindings {
         if(!eligible(e)||!visible(device))return fallback;
         return GamepadProfile.mapped(prefs.getInt(GamepadProfile.bindingKey(device.getDescriptor(),e.getKeyCode()),0),fallback);
     }
+    boolean defaultShoulder(InputDevice device,int digitalTrigger,int defaultBit){
+        // A device may report both the analog axis and digital L2/R2. If the
+        // user remapped that button, do not also inject its old assignment.
+        return !visible(device)||GamepadProfile.mapped(
+            prefs.getInt(GamepadProfile.bindingKey(device.getDescriptor(),digitalTrigger),0),defaultBit)==defaultBit;
+    }
     void show(Runnable clear) {
         if(!foreground)return;
         this.clear=clear;
