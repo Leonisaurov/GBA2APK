@@ -307,9 +307,9 @@ function irqTimerMmioCuts(blocks,rom,mixedTimerPrefix=false){
 function workramBeatOperation(rom,off,thumb){
   if(off<0||off+(thumb?2:4)>rom.length)return null;
   const op=thumb?rom.readUInt16LE(off):rom.readUInt32LE(off);
-  if(thumb)return ({0x5000:"ww",0x5200:"wh",0x5800:"rw",0x5a00:"ldrh"})[op&0xfe00]||null;
-  const kind=({0xe7800000:"ww",0xe7900000:"rw"})[(op&0xfff00ff0)>>>0]||
-      ({0xe18000b0:"wh",0xe19000b0:"ldrh"})[(op&0xfff00ff0)>>>0];
+  if(thumb)return ({0x5000:"ww",0x5200:"wh",0x5400:"wb",0x5600:"rb",0x5800:"rw",0x5a00:"ldrh",0x5c00:"rb"})[op&0xfe00]||null;
+  const kind=({0xe7800000:"ww",0xe7900000:"rw",0xe7c00000:"wb",0xe7d00000:"rb"})[(op&0xfff00ff0)>>>0]||
+      ({0xe18000b0:"wh",0xe19000b0:"ldrh",0xe19000d0:"rb"})[(op&0xfff00ff0)>>>0];
   return kind&&((op>>>16)&15)<13&&((op>>>12)&15)<13&&(op&15)<13?kind:null;
 }
 

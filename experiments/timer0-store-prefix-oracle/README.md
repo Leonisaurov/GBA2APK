@@ -143,3 +143,19 @@ CPU IRQ delivery or retire-before-IO when other effects share that block.
 A seven-case probe checks scoped fetch accounting and untouched fallback
 semantics including a failed locked destination. No production default
 or cartridge-specific profile is enabled.
+
+## Byte bus beats
+
+Run `MGBA_CORE=/path/mgba_libretro.so node byte-beats.js` (no cross-assembler
+needed). The ARM and Thumb cases each compare the same 12 groups of STRB,
+LDRSB and LDRB in WS0 with registers pointing into either EWRAM or IWRAM.
+The signed and zero-extended receipts differ intentionally; both engines
+also preserve the other three bytes of the written word. A real branch
+establishes the sample dispatch entry. The ROM is removed before Java
+starts; the test uses the empty profile and audit without unlowered sites.
+
+Before the change, the existing opt-in observes no bank timing difference.
+With the byte wrappers it matches stock's 72-cycle difference (three
+byte transactions per group, two extra cycles each in EWRAM). Absolute
+counter values still differ; this is not exact Timer0 scheduling and does
+not change default translation, IRQ delivery, DMA or WRAM-aliased code.

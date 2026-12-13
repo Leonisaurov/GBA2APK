@@ -607,6 +607,8 @@ public final class Game {
             fetchNext=-1; // WRAM transfer broke Game Pak sequential fetching.
         }
     }
+    void beat_wb(int a,int v){int n=workramBeat(a,1);wb(a,v);finishWorkramBeat(n,false);}
+    int beat_rb(int a){int n=workramBeat(a,1),v=rb(a);finishWorkramBeat(n,true);return v;}
     void beat_wh(int a,int v){int n=workramBeat(a,2);wh(a,v);finishWorkramBeat(n,false);}
     void beat_ww(int a,int v){int n=workramBeat(a,4);ww(a,v);finishWorkramBeat(n,false);}
     int beat_ldrh(int a){int n=workramBeat(a,2),v=ldrh(a);finishWorkramBeat(n,true);return v;}
@@ -2368,6 +2370,17 @@ public final class Game {
         if(off>=8&&off<=0x52)val&=displayControlMask(off);
         if(off==SIO_RCNT)val&=SIO_RCNT_MASK;
         if((off>=SIO_DATA0&&off<=SIO_SEND||off==SIO_RCNT)&&writeMultiplayerHalf(off,val))return;
+        if(off==SIO_CONTROL&&sioMultiplayer==null&&(raw16(io,SIO_RCNT)&0x8000)==0&&(val&0x2000)==0){
+            // Normal 8-/32-bit SIO without an attached peer. Match the
+            // stock mGBA fallback, not cable timing or a received packet.
+            val|=4; // The disconnected serial input reads high.
+            if((val&0x81)==0x81){ // START with internal clock only.
+                val&=~0x80;
+                if((val&0x4000)!=0)flag(SIO_IRQ);
+            }
+            put16(io,off,val);
+            return;
+        }
         if((off==JOYCNT||off==JOYSTAT)&&(raw16(io,SIO_RCNT)&0xc000)==0xc000){
             int old=raw16(io,off);
             // Driverless JoyBus: control bits 0–2 acknowledge existing
