@@ -20,6 +20,9 @@ public final class Game {
     // Renderer-only latch lives for the visible portion of a frame.
     private final byte[] bgEnablePhase=new byte[4];
     private transient byte[][] historicalLayerPalettes,historicalOam;
+    private static final int VIDEO_PAGE_SHIFT=10,VIDEO_PAGE_SIZE=1<<VIDEO_PAGE_SHIFT;
+    private transient byte[][][] historicalVideo;
+    private transient int[] videoRowsPreserved;
     private transient int paletteRowsSampled,paletteRowsPreserved,oamRowsPreserved;
     private transient int[] completedVisible, drawPixels;
     final int[] R = new int[16], rgb = new int[W*H], priority = new int[W*H];
@@ -249,6 +252,7 @@ public final class Game {
             if(fragmentedThumbCode!=null)fragmentedThumbCode.clear();
             privateLeafFrame=false;
             activeRaster=null;historicalLayerPalettes=historicalOam=null;
+            historicalVideo=null;videoRowsPreserved=null;
             paletteRowsSampled=paletteRowsPreserved=oamRowsPreserved=0;
         }
     }
@@ -855,6 +859,45 @@ public final class Game {
         Arrays.fill(historicalOam,oamRowsPreserved,paletteRowsSampled,oam.clone());
         oamRowsPreserved=paletteRowsSampled;
     }
+    // Commit an immutable page generation only when that page is next
+    // modified after one or more rows finished. Untouched pages keep using
+    // live VRAM; same-value and repeated same-HBlank stores do not clone.
+    private void preserveVideoPage(int offset){
+        if(activeRaster==null||paletteRowsSampled==0||
+            activeRaster.length<=VISIBLE_COMPLETE||activeRaster[VISIBLE_COMPLETE]!=0)return;
+        int page=offset>>>VIDEO_PAGE_SHIFT;
+        if(videoRowsPreserved==null){
+            historicalVideo=new byte[H][][];
+            videoRowsPreserved=new int[vram.length>>>VIDEO_PAGE_SHIFT];
+        }
+        int first=videoRowsPreserved[page];
+        if(first==paletteRowsSampled)return;
+        int base=page<<VIDEO_PAGE_SHIFT;
+        byte[] generation=Arrays.copyOfRange(vram,base,base+VIDEO_PAGE_SIZE);
+        for(int y=first;y<paletteRowsSampled;y++){
+            if(historicalVideo[y]==null)historicalVideo[y]=new byte[videoRowsPreserved.length][];
+            historicalVideo[y][page]=generation;
+        }
+        videoRowsPreserved[page]=paletteRowsSampled;
+    }
+    private byte[][] layerVideo(int[] raster,int y){
+        return raster!=null&&raster==activeRaster&&historicalVideo!=null?
+            historicalVideo[y]:null;
+    }
+    private int videoByte(byte[][] pages,int offset){
+        byte[] generation=pages==null?null:pages[offset>>>VIDEO_PAGE_SHIFT];
+        return (generation==null?vram[offset]:generation[offset&(VIDEO_PAGE_SIZE-1)])&255;
+    }
+    private int videoHalf(byte[][] pages,int offset){
+        // The renderer's tile descriptors and direct pixels are aligned.
+        byte[] generation=pages==null?null:pages[offset>>>VIDEO_PAGE_SHIFT];
+        return generation==null?raw16(vram,offset):raw16(generation,offset&(VIDEO_PAGE_SIZE-1));
+    }
+    private void fillVideoZero(){
+        if(activeRaster!=null&&paletteRowsSampled!=0)
+            for(int base=0;base<vram.length;base+=VIDEO_PAGE_SIZE)preserveVideoPage(base);
+        Arrays.fill(vram,(byte)0);
+    }
     void installRgbPalette(int dest,int[] colors){
         if(dest<0||(dest&1)!=0||dest+2*colors.length>palette.length)
             throw new IllegalArgumentException("Paleta generada fuera de rango");
@@ -897,7 +940,7 @@ public final class Game {
                     clearTypedCrtCode(0,0x7e00);
                 }
                 if((R[0]&4)!=0){preserveLayerPalette();Arrays.fill(palette,(byte)0);}
-                if((R[0]&8)!=0)Arrays.fill(vram,(byte)0);
+                if((R[0]&8)!=0)fillVideoZero();
                 if((R[0]&16)!=0){preserveOam();Arrays.fill(oam,(byte)0);}
                 if((R[0]&32)!=0)resetSerialRegisters();
                 if((R[0]&64)!=0)resetSoundRegisters();
@@ -1880,7 +1923,14 @@ public final class Game {
         if((a>>>28)!=0)return;
         int region=(a>>>24)&15;
         if(region==5){writePaletteHalf(a&1022,(v&255)*257);return;}
-        if(region==6){int p=a&0x1fffe;if(p<((io[0]&7)>=3?0x14000:0x10000))put16(vram,p,(v&255)*257);return;}
+        if(region==6){
+            int p=a&0x1fffe,value=(v&255)*257;
+            if(p<((io[0]&7)>=3?0x14000:0x10000)){
+                if(raw16(vram,p)!=value)preserveVideoPage(p);
+                put16(vram,p,value);
+            }
+            return;
+        }
         if(region==7)return;
         if(region==4) {
             int off=a&0xffffff;
@@ -1926,7 +1976,14 @@ public final class Game {
                 if(offset>=2&&palette[offset]!=(byte)v)preserveLayerPalette();
                 palette[offset]=(byte)v;break;
             }
-            case 6:if(!bitmapVramHole(a))vram[videoAddr(a)]=(byte)v;break;
+            case 6:{
+                if(!bitmapVramHole(a)){
+                    int offset=videoAddr(a);
+                    if(vram[offset]!=(byte)v)preserveVideoPage(offset);
+                    vram[offset]=(byte)v;
+                }
+                break;
+            }
             case 7:{
                 int offset=a&1023;
                 if(oam[offset]!=(byte)v)preserveOam();
@@ -2631,6 +2688,11 @@ public final class Game {
         dmaReadLatch[channel]=value;dmaReadLatchKnown|=1<<channel;
         return value;
     }
+    private static int nextDmaSource(int source,int mode,int width,int programmedStep){
+        // Ordinary Game Pak bus beats advance on both general DMA and
+        // FIFO refill. Only the separate EEPROM path uses serial steps.
+        return source+(mode<3&&source>=0x08000000&&source<0x0e000000?width:programmedStep);
+    }
     private int dmaReadBeat(int channel,int source,int destination,int width){
         // DMA sources below EWRAM do not drive the DMA read latch. A
         // detached cart read is different: keep the ordinary bus checks.
@@ -2717,11 +2779,7 @@ public final class Game {
                         store(d,value,receipt);store(d+1,value>>>8,receipt);
                         fragmentedThumbCode.beat(receipt,s,d,value);
                     }else if(unit==4)ww(d,value);else wh(d,value);
-                    // Ordinary Game Pak beats advance even when CNT_H
-                    // selects decrement or fixed, matching stock mGBA.
-                    // Re-evaluate at each beat; WRAM and the separately
-                    // admitted EEPROM transfers retain their own policy.
-                    s+=sm<3&&s>=0x08000000&&s<0x0e000000?unit:srcStep;
+                    s=nextDmaSource(s,sm,unit,srcStep);
                 }
             }
             dmaSrc[i]=s;
@@ -2939,7 +2997,7 @@ public final class Game {
             int off=0xba+12*i,c=raw16(io,off);
             if((c&0xb000)!=0xb000||dmaDst[i]!=(0x040000a0+ch*4))continue;
             int src=dmaSrc[i]&~3, mode=(c>>>7)&3, stride=mode==0?4:mode==1?-4:0;
-            for(int n=0;n<4;n++,src+=stride){
+            for(int n=0;n<4;n++,src=nextDmaSource(src,mode,4,stride)){
                 PcmClip clip=dmaPcm[i];
                 int word;
                 if(clip!=null){
@@ -3579,6 +3637,7 @@ public final class Game {
             int ix=raster==null?ox+sy*pb:raster[line],iy=raster==null?oy+sy*pd:raster[line+1];
             int step=raster==null?dx:raster[y*RASTER_FIELDS+AFFINE_SAMPLE+2],pa=(short)step,pc=step>>16;
             byte[] colors=layerPalette(raster,y);
+            byte[][] video=layerVideo(raster,y);
             for(int x=0;x<W;x++,ix+=pa,iy+=pc){
                 int phase=mh==1?0:x%mh;
                 int u=(ix-phase*pa)>>8,v=(iy-phase*pc)>>8;
@@ -3587,10 +3646,10 @@ public final class Game {
                 if(u<0||u>=width||v<0||v>=height)continue;
                 int pos=v*width+u,c;
                 if(mode==4){
-                    int index=vram[page+pos]&255;
+                    int index=videoByte(video,page+pos);
                     if(index==0)continue;
                     c=raw16(colors,index*2);
-                }else c=raw16(vram,page+pos*2);
+                }else c=videoHalf(video,page+pos*2);
                 pixel(x,y,c,p);
             }
         }
@@ -3626,13 +3685,14 @@ public final class Game {
             int scroll=raster==null?h|(v<<9):raster[line+bg];
             int yy=(mosaicAnchor(y,mv)+(scroll>>>9))&(rows-1),sx=scroll&511;
             byte[] colors=layerPalette(raster,y);
+            byte[][] video=layerVideo(raster,y);
             for(int x=0;x<W;x++){
                 int xx=(mosaicAnchor(x,mh)+sx)&(cols-1);
                 int page=(xx>>>8)+(yy>>>8)*(cols>>>8), idx=((yy&255)>>>3)*32+((xx&255)>>>3);
-                int tile=raw16(vram,(screen+page*0x800+idx*2)&0xffff);
+                int tile=videoHalf(video,(screen+page*0x800+idx*2)&0xffff);
                 int tx=xx&7,ty=yy&7;if((tile&1024)!=0)tx=7-tx;if((tile&2048)!=0)ty=7-ty;
                 int a=(chr+(tile&1023)*(deep?64:32)+ty*(deep?8:4)+(deep?tx:tx/2))&0xffff;
-                int value=vram[a]&255; if(!deep)value=(value>>((tx&1)*4))&15;
+                int value=videoByte(video,a); if(!deep)value=(value>>((tx&1)*4))&15;
                 if(value!=0){int index=deep?value:(tile>>>12)*16+value;pixel(x,y,raw16(colors,index*2),p);}
             }
         }
@@ -3652,13 +3712,14 @@ public final class Game {
             int ix=raster==null?ox+sy*pb:raster[line],iy=raster==null?oy+sy*pd:raster[line+1];
             int step=raster==null?dx:raster[y*RASTER_FIELDS+sample+2],pa=(short)step,pc=step>>16;
             byte[] colors=layerPalette(raster,y);
+            byte[][] video=layerVideo(raster,y);
             for(int x=0;x<W;x++,ix+=pa,iy+=pc){
                 int phase=mh==1?0:x%mh;
                 int u=(ix-phase*pa)>>8,v=(iy-phase*pc)>>8;
                 if(wrap){u&=size-1;v&=size-1;}
                 else if(u<0||u>=size||v<0||v>=size)continue;
-                int tile=vram[(map+(v>>>3)*(size>>>3)+(u>>>3))&65535]&255;
-                int c=vram[(chr+tile*64+(v&7)*8+(u&7))&65535]&255;
+                int tile=videoByte(video,(map+(v>>>3)*(size>>>3)+(u>>>3))&65535);
+                int c=videoByte(video,(chr+tile*64+(v&7)*8+(u&7))&65535);
                 if(c!=0)pixel(x,y,raw16(colors,c*2),p);
             }
         }
@@ -3711,6 +3772,7 @@ public final class Game {
               int height=sampled?1+(raster[line+MOSAIC_CHAR_SAMPLE]>>>24&15):fixedHeight;
               int sampleY=(a0&0x1000)==0?y:Math.max(0,mosaicAnchor(oy+y,height)-oy);
               byte[] colors=maskOnly?null:layerPalette(raster,oy+y);
+              byte[][] video=layerVideo(raster,oy+y);
               byte stencil=maskOnly?(byte)(lineWindowMasks(raster,(oy+y)*RASTER_FIELDS,fixedMasks)>>>18):0;
               for(int x=Math.max(0,-ox),xs=Math.min(bw,W-ox);x<xs;x++){
                 int u,v;
@@ -3724,7 +3786,7 @@ public final class Game {
                 // same row; only the vertical component advances rows.
                 int t=(v>>>3)*stride+(one?column:(base&~31)|(column&31));
                 int address=0x10000+(((t&1023)*32+(v&7)*(deep?8:4)+(deep?(u&7):(u&7)/2))&0x7fff);
-                int c=vram[address]&255;if(!deep)c=(c>>((u&1)*4))&15;
+                int c=videoByte(video,address);if(!deep)c=(c>>((u&1)*4))&15;
                 int dst=(oy+y)*W+ox+x;
                 if(maskOnly){
                     if(c!=0&&(windows[dst]&RECTANGULAR_WINDOW)==0)windows[dst]=stencil;

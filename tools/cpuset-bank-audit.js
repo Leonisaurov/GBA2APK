@@ -1036,6 +1036,30 @@ function classify(rom,bank,details=false){
                     delta=((byte>>>rotate)|(byte<<((32-rotate)&31)))>>>0;
                 const target=p+8+((instr>>>21&15)===4?delta:-delta);
                 edge(target,false);next=cond!==14;
+            }else if(cond<15&&(instr&0x0e10f000)===0x0200f000&&
+                [1,12,14].includes((instr>>>21)&15)){
+                // A bounded owned ADR base can be masked with S-clear
+                // EOR/ORR/BIC into PC. The exact live pointer, ARM mode
+                // and consumer predicate remain authoritative.
+                const rn=instr>>>16&15,adr=prev===p-4?w(prev):0,op=(adr&0xfffff000)>>>0,
+                    add=op===((0xe28f0000|(rn<<12))>>>0),sub=op===((0xe24f0000|(rn<<12))>>>0);
+                let admitted=false;
+                if(rn<13&&(add||sub)){
+                    const decode=word=>{const byte=word&255,n=(word>>>8&15)*2;return ((byte>>>n)|(byte<<((32-n)&31)))>>>0;};
+                    const base=(bank.dest+p-start+4+(add?1:-1)*decode(adr))>>>0,
+                        mask=decode(instr),op2=(instr>>>21)&15,
+                        value=(op2===1?base^mask:op2===12?base|mask:base&~mask)>>>0,
+                        target=start+value-bank.dest;
+                    if(base>=bank.dest&&base<bank.dest+bank.bytes&&!(value&3)&&
+                        target>=start&&target+4<=end&&(target+4<=prev||target>=p+4)){
+                        links.set(key,prev);edge(target,false);
+                        guardedCalls.push({offset:p-start,reg:rn,target:base,
+                            ...(cond===14?{}:{condition:cond})});
+                        admitted=true;
+                    }
+                }
+                if(!admitted)findings.add("control ARM indirecto");
+                next=cond!==14;
             }else if((instr&0x0e10f000)===0x0200f000&&
                 ((instr>>>21&15)===2||(instr>>>21&15)===4)){
                 // An unconditional ADR followed by a second immediate
