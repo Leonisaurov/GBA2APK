@@ -889,6 +889,26 @@ function classify(rom,bank,details=false){
                     unresolved.add(bank.dest+p-start);
                 }
                 next=cond!==14;
+            }else if(cond<15&&(instr&0x0e1ff070)===0x000ff000&&
+                ((instr>>>21&15)===2||(instr>>>21&15)===4)&&(instr&15)<13&&prev===p-4&&
+                ((w(prev)&0xff7ff000)>>>0)===((0xe51f0000|((instr&15)<<12))>>>0)){
+                // A32 uses the relocated instruction's PC+8; the live
+                // displacement literal may be shifted by immediate LSL.
+                // Other shifter families, notably carry-fed RRX, are out.
+                const rm=instr&15,load=w(prev),slot=p+4+((load&0x00800000)?1:-1)*(load&4095);
+                let admitted=false;
+                if(slot>=start&&slot+4<=end&&!(slot&3)&&(slot+4<=prev||slot>=p+4)){
+                    const raw=w(slot),delta=(raw|0)*2**((instr>>>7)&31),
+                        target=p+8+((instr>>>21&15)===4?delta:-delta);
+                    if(Math.abs(delta)<=bank.bytes&&!(target&3)&&target>=start&&target+4<=end&&
+                        (target+4<=slot||target>=slot+4)&&(target+4<=prev||target>=p+4)){
+                        links.set(key,prev);pool(slot);displacements.add(slot-start);edge(target,false);
+                        guardedCalls.push({offset:p-start,reg:rm,target:raw,...(cond===14?{}:{condition:cond})});
+                        admitted=true;
+                    }
+                }
+                if(!admitted)findings.add("control ARM indirecto");
+                next=cond!==14;
             }else if((instr&0x0e1ff010)===0x000ff000&&((instr>>>21&15)===2||(instr>>>21&15)===4)&&
                 (instr&15)<13&&prev===p-4&&
                 (w(prev)&0xfffff000)===((0xe3a00000|((instr&15)<<12))|0)){

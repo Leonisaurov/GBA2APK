@@ -2671,12 +2671,17 @@ public final class Game {
                     int rawDest=raw16(io,ch+4)|(raw16(io,ch+6)<<16);
                     receipt=fragmentedThumbCode.begin(R[15]-8,i,rawSource,rawDest,c,count,true);
                 }
-                for(int n=0;n<count;n++,s+=srcStep,d+=dstStep){
+                for(int n=0;n<count;n++,d+=dstStep){
                     int value=dmaReadBeat(i,s,d,unit);
                     if(receipt!=null){
                         store(d,value,receipt);store(d+1,value>>>8,receipt);
                         fragmentedThumbCode.beat(receipt,s,d,value);
                     }else if(unit==4)ww(d,value);else wh(d,value);
+                    // Ordinary Game Pak beats advance even when CNT_H
+                    // selects decrement or fixed, matching stock mGBA.
+                    // Re-evaluate at each beat; WRAM and the separately
+                    // admitted EEPROM transfers retain their own policy.
+                    s+=sm<3&&s>=0x08000000&&s<0x0e000000?unit:srcStep;
                 }
             }
             dmaSrc[i]=s;

@@ -81,3 +81,8 @@ ejecutable: utiliza solo una compilación de confianza de la misma revisión.
 La matriz se ejecuta en orden, genera cartuchos propios y elimina los
 artefactos de trabajo al terminar. Compara Java sin ROM con mGBA; no certifica
 Android, compatibilidad con juegos comerciales ni precisión de cada ciclo.
+
+Usa `--cpu` o `--ppu` con solo las fuentes y el build estático si estás
+depurando un frente concreto. Usa `--io` con los tres argumentos para aislar
+registros serie, audio y temporización optativa. `--extended` corre los tres
+frentes. Sin opción se mantiene la comprobación rápida original.

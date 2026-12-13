@@ -1,17 +1,24 @@
 #!/usr/bin/env bash
 # Reproduce representative ROM-less CPU, PPU and BIOS regressions with stock mGBA.
 set -euo pipefail
-extended=
-if [[ $# == 4 && $1 == --extended ]]; then
-    extended=$(realpath -- "$4")
-    shift
-    test -f "$extended"
-    set -- "$1" "$2"
-fi
-if [[ $# != 2 ]]; then
-    printf 'Usage: %s [--extended] mGBA-0.10.5-source static-build-directory [matching-stock-libretro.so]\n' "$0" >&2
+mode=default
+core=
+usage(){
+    printf 'Usage: %s [--extended|--cpu|--ppu|--io] mGBA-0.10.5-source static-build-directory [matching-stock-libretro.so]\n' "$0" >&2
     exit 2
-fi
+}
+case ${1-} in
+    --extended|--cpu|--ppu|--io) mode=${1#--}; shift;;
+    -*) usage;;
+esac
+case $mode in
+    extended|io)
+        [[ $# == 3 ]] || usage
+        core=$(realpath -- "$3")
+        test -f "$core"
+        set -- "$1" "$2";;
+    *) [[ $# == 2 ]] || usage;;
+esac
 here=$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd)
 mgba_src=$(realpath -- "$1")
 mgba_build=$(realpath -- "$2")
@@ -34,20 +41,33 @@ oracle(){
     "${CC:-cc}" "$tmp/oracle.o" "$mgba_build/libmgba.a" -pthread -lm -o "$tmp/oracle"
     for test in "$@"; do node "$here/$test" "$tmp/oracle"; done
 }
-cpu=(detached-copied-thumb-high-literal-add-pc.js)
-if [[ -n $extended ]]; then
-    cpu+=(detached-copied-arm-tag-literal-bx.js detached-copied-thumb-pic-literal-bx.js)
-fi
-oracle copied-thumb-shifted-add-pc-mgba.c "${cpu[@]}"
-oracle bios-timer-reset-mgba.c detached-bios-ram-mask-reset.js
-oracle bldalpha-cpu-phase-mgba.c detached-bldalpha-cpu-phase.js
-echo 'PASS detached stock mGBA smoke: Thumb dispatch, BIOS RAM masks and scanline alpha'
-
-if [[ -n $extended ]]; then
-    oracle affine-obj-clip-cpu-phase-mgba.c detached-affine-obj-clip-cpu-phase.js
-    oracle affine-slopes-cpu-phase-mgba.c detached-affine-slopes-cpu-phase.js
-    node "$here/detached-normal-sio.js" "$extended"
-    node "$here/detached-unused-psg-lanes.js" "$extended"
-    MGBA_CORE="$extended" node "$here/../../experiments/timer0-store-prefix-oracle/byte-beats.js"
-    echo 'PASS extended detached stock mGBA matrix: ARM/Thumb interworking, affine PPU, disconnected SIO, PSG and scoped WRAM timing'
-fi
+case $mode in
+    default|extended|cpu)
+        cpu=(detached-copied-thumb-high-literal-add-pc.js)
+        if [[ $mode != default ]]; then
+            cpu+=(detached-copied-arm-tag-literal-bx.js detached-copied-thumb-pic-literal-bx.js
+                  detached-copied-thumb-adr-load-bx.js)
+        fi
+        oracle copied-thumb-shifted-add-pc-mgba.c "${cpu[@]}"
+        oracle bios-timer-reset-mgba.c detached-bios-ram-mask-reset.js
+        echo 'PASS detached stock CPU/BIOS matrix';;
+esac
+case $mode in
+    default|extended|ppu)
+        oracle bldalpha-cpu-phase-mgba.c detached-bldalpha-cpu-phase.js
+        if [[ $mode != default ]]; then
+            oracle affine-obj-clip-cpu-phase-mgba.c detached-affine-obj-clip-cpu-phase.js
+            oracle affine-slopes-cpu-phase-mgba.c detached-affine-slopes-cpu-phase.js
+            oracle affine-pairs-cpu-phase-mgba.c detached-affine-pairs-cpu-phase.js
+        fi
+        echo 'PASS detached stock PPU matrix';;
+esac
+case $mode in
+    extended|io)
+        node "$here/detached-normal-sio.js" "$core"
+        node "$here/detached-unused-psg-lanes.js" "$core"
+        node "$here/detached-mixer-power-gains.js" "$core"
+        MGBA_CORE="$core" node "$here/../../experiments/timer0-store-prefix-oracle/byte-beats.js"
+        echo 'PASS detached stock MMIO and scoped timing matrix';;
+esac
+printf 'PASS detached stock mGBA smoke: %s\n' "$mode"
