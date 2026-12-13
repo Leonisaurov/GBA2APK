@@ -102,16 +102,20 @@ public final class SessionConsentTlsTest {
     }
 
     private Pair connect(boolean accept,VerifiedCoopProfile joinProfile)throws Exception{
+        return connect(accept,joinProfile,true,true);
+    }
+
+    private Pair connect(boolean accept,VerifiedCoopProfile joinProfile,boolean hostChat,boolean guestChat)throws Exception{
         InetAddress address=InetAddress.getByAddress(new byte[]{127,0,0,1});
         try(DirectCoopLanTls.Host host=new DirectCoopLanTls.Host(address,keys.getKeyManagers(),cert,true)){
-            FutureTask<DirectCoopSession> hostSide=new FutureTask<>(()->DirectCoopSession.fromLan(host.accept(()->accept),profile,true));
+            FutureTask<DirectCoopSession> hostSide=new FutureTask<>(()->DirectCoopSession.fromLan(host.accept(()->accept),profile,hostChat));
             Thread waiting=new Thread(hostSide,"local-test-invite");
             waiting.setDaemon(true);
             waiting.start();
             DirectCoopSession x=null,y=null;
             try{
                 DirectCoopLanTls.Invite invite=DirectCoopLanTls.parse(host.invite.encode(),true);
-                y=DirectCoopSession.fromLan(DirectCoopLanTls.join(invite),joinProfile,true);
+                y=DirectCoopSession.fromLan(DirectCoopLanTls.join(invite),joinProfile,guestChat);
                 x=hostSide.get(5,TimeUnit.SECONDS);
                 if(!accept||joinProfile==other)throw new AssertionError("unexpected admission");
                 return new Pair(x,y);
@@ -134,6 +138,36 @@ public final class SessionConsentTlsTest {
             }
         }
     }
+    private void asymmetricChatOptIn(boolean hostOptsIn)throws Exception{
+        try(Pair p=connect(true,profile,hostOptsIn,!hostOptsIn)){
+            require(!p.x.chatCapable()&&!p.y.chatCapable()&&!p.x.busyCapable()&&!p.y.busyCapable()
+                        &&p.x.busyEpoch()==0&&p.y.busyEpoch()==0,
+                    "one opted-in peer cannot open chat or keyboard capability");
+            p.until(()->p.a.menu==2&&p.b.menu==2,"ordinary game invitation available without chat");
+            p.a.choose(2,4);
+            p.until(()->p.b.menu==1,"ordinary incoming offer available without chat");
+            p.b.choose(1,1);
+            p.until(()->p.a.publishes>=2&&p.b.publishes>=2,"ordinary play still starts with consent");
+            p.b.x=3;
+            p.until(()->p.a.remoteX==3,"peers are adjacent");
+
+            // Present both exact guest-shaped drafts; even the locally opted-in
+            // side has no authority to inspect or acknowledge the local outbox.
+            p.a.text(1);p.b.text(1);
+            p.a.stage=4;p.b.stage=4;p.steps(4);
+            p.a.stage=5;p.b.stage=5;p.steps(4);
+            p.a.stage=0;p.b.stage=0;
+            p.a.x=6;p.b.x=8;
+            p.until(()->p.a.remoteX==8&&p.b.remoteX==6,"moves after local prompts still cross the same carrier");
+            require(p.a.reads==0&&p.b.reads==0&&p.a.acks==0&&p.b.acks==0
+                        &&p.wireA.textFrames==0&&p.wireB.textFrames==0
+                        &&p.wireA.keyboardFrames==0&&p.wireB.keyboardFrames==0
+                        &&p.A.pollChatNotice()==null&&p.B.pollChatNotice()==null
+                        &&!p.A.retired()&&!p.B.retired(),"no text or keyboard frames without bilateral opt-in");
+        }
+        System.out.println("FIRERED_LOOPBACK_TLS_ASYMMETRIC_CHAT_OPT_IN_PRESERVES_PLAY_WITHOUT_TEXT hostOptsIn="+hostOptsIn);
+    }
+
     private void keyboardRound(Pair p,DirectCoopChat.Receipt old)throws Exception{
         p.b.x=3;
         p.until(()->p.a.remoteX==3,"adjacent real peer position reached the host");
@@ -317,6 +351,8 @@ public final class SessionConsentTlsTest {
     private void run()throws Exception{
         require(connect(false,profile)==null,"host must explicitly allow the cable");
         require(connect(true,other)==null,"different certified profile refused");
+        asymmetricChatOptIn(true);
+        asymmetricChatOptIn(false);
         crossedOffers();
         withdrawalWhileAcceptInFlight(true);
         withdrawalWhileAcceptInFlight(false);
