@@ -415,6 +415,42 @@ public final class DirectLinkLoopbackCutTest {
             check(core.cancels==1&&p.in.read()==-1,"frame-boundary offer did not tear down independently");
         }
     }
+    static final class FinDuringBegin extends Core {
+        Pair peer;
+        boolean grant;
+        public int begin(long h,long g,int role){
+            if(peer==null)return super.begin(h,g,role);
+            Pair stopped=peer;
+            peer=null;
+            int result=grant?super.begin(h,g,role):0;
+            try{stopped.peer.shutdownOutput();stopped.awaitClosed();}
+            catch(Exception e){throw new AssertionError("test did not publish peer FIN during admission",e);}
+            return result;
+        }
+    }
+    static void finDuringBeginDoesNotPublishLink(boolean granted)throws Exception{
+        FinDuringBegin core=new FinDuringBegin();
+        DirectLinkOwner link=new DirectLinkOwner(core);
+        try(Pair first=new Pair();Pair replacement=new Pair()){
+            core.peer=first;core.grant=granted;
+            check(!link.start(1,0,first.channel)&&!link.running(),
+                    "native admission published a cable after its peer was gone");
+            final int canceled=granted?1:0;
+            check(core.cancels==canceled&&!core.held&&core.work==0
+                    &&link.status().contains(granted?"Se perdió la conexión":"juego está ocupado"),
+                    "closed admission canceled a lease it never acquired, or left its own lease active");
+            check(first.in.read()==-1,"closed admission emitted a readiness packet");
+            check(link.render(1,0,new int[1],1)==DirectLinkOwner.SOLO&&core.cancels==canceled,
+                    "rejected admission became visible on the next render");
+            ready(link,replacement,2);
+            first.channel.close();
+            check(link.render(1,0,new int[1],3)==DirectLinkOwner.PENDING&&link.running()
+                    &&core.cancels==canceled,"old admission retirement touched the replacement");
+            link.stop();
+            check(core.cancels==canceled+1&&replacement.in.read()==-1,
+                    "replacement released its own lease exactly once");
+        }
+    }
     public static void main(String[] args)throws Exception{
         Core core=new Core();
         DirectLinkOwner link=new DirectLinkOwner(core);
@@ -452,6 +488,9 @@ public final class DirectLinkLoopbackCutTest {
         frameBoundaryOfferKeepsEnqueueDeadline(true);
         frameBoundaryOfferKeepsEnqueueDeadline(false);
         System.out.println("PASS Link offer emitted with FRAME uses enqueue deadline without discarding a buffered reply");
+        finDuringBeginDoesNotPublishLink(true);
+        finDuringBeginDoesNotPublishLink(false);
+        System.out.println("PASS Link rejects admission if the wire closes during native begin; only owned reservations retire");
         System.out.println("PASS Link RX backpressure preserves 35 TCP events in order and closes while saturated");
         System.out.println("PASS Link checks the full buffered receive batch before expiring, but notices do not extend the deadline");
         System.out.println("PASS Link back-to-back host clocks have independent timeouts; refused answers cannot extend wait");

@@ -11,6 +11,7 @@ final class DirectLinkOwner {
     // that batch needs a chance before a waiting clock can expire.
     private static final int RX_BATCH=16,MAX_IO=8,MAX_BAD=16,MAX_SLICES=20,STEPS=4096;
     private static final long MY_BUDGET_NS=4_000_000L,WAIT_TIMEOUT_MS=1500L;
+    private static final String TRANSPORT_LOST="Se perdió la conexión de Link. Tu partida local continúa.";
 
     static final class Packet {
         public final int kind,word,baud;
@@ -66,6 +67,9 @@ final class DirectLinkOwner {
         channel=endpoint;
         epoch=1;
         if(!beginEpoch())return false;
+        // Native admission can outlast the endpoint. A successful native
+        // reservation alone must not publish a closed session to the caller.
+        if(endpoint.isClosed())return fail(TRANSPORT_LOST);
         running=true;
         return true;
     }
@@ -191,7 +195,7 @@ final class DirectLinkOwner {
         return peerLeftDuringClock && (role!=1 || api.transfer(core)!=2) || flush(nowMs);
     }
     private int transportLost(int result) {
-        fail("Se perdió la conexión de Link. Tu partida local continúa.");
+        fail(TRANSPORT_LOST);
         return result>=0?result:SOLO;
     }
     int render(long player,int keys,int[] argb,long nowMs) {

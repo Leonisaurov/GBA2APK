@@ -32,6 +32,7 @@ public final class GamepadHeldGestureTest {
         require(!input.hidKey(7,97,300,false,0,false,0),"focus/pause clear retires gamepad ownership");
         require(!input.hidKey(7,97,300,true,2,false,A)&&input.frame()==0,"repeat after clear cannot resurrect a press");
         sharedButtonAtDisconnect();
+        canceledHidEdge();
         System.out.println("PASS gamepad held gesture ownership on logically recycled IDs");
     }
     private static void sharedButtonAtDisconnect(){
@@ -74,5 +75,28 @@ public final class GamepadHeldGestureTest {
         input.hidKey(5,97,70,false,0,false,B);
         input.cancelTouch();
         require(input.frame()==B&&input.frame()==0,"touch cancel cannot discard a surviving physical press");
+    }
+    private static void canceledHidEdge(){
+        InputState input=new InputState();
+        input.hidKey(7,96,100,true,0,false,A);
+        input.hidKey(7,97,101,true,0,false,B);
+        input.hidKey(7,97,101,false,0,false,0);
+        input.hidKey(7,96,100,false,0,true,0);
+        require(input.frame()==B&&input.frame()==0,
+            "canceled gesture must not reach the frame or erase another pulse from the same pad");
+        input.hidKey(7,96,102,true,0,false,A);
+        input.hidKey(7,96,102,false,0,false,0);
+        input.hidKey(7,96,103,true,0,false,A);
+        input.hidKey(7,96,103,false,0,true,0);
+        require(input.frame()==A&&input.frame()==0,"canceled press preserves earlier completed press of same key");
+        input.hidKey(7,96,104,true,0,false,A);
+        require(input.frame()==A,"held press was already delivered");
+        input.hidKey(7,96,104,false,0,true,0);
+        require(input.frame()==0,"cancel after delivery releases without another edge");
+        input.hidKey(7,96,105,true,0,false,A);
+        input.hidKey(7,97,106,true,0,false,A);
+        input.hidKey(7,96,105,false,0,true,0);
+        input.hidKey(7,97,106,false,0,false,0);
+        require(input.frame()==A&&input.frame()==0,"same-bit remap still respects exact gesture ownership");
     }
 }
