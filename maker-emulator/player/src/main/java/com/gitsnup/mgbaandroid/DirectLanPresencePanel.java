@@ -120,7 +120,9 @@ final class DirectLanPresencePanel {
                 mount(info);
                 // Keep the owning dialog alive until send() replaces it, rather than
                 // allowing Android's default button behavior to cancel the operation.
-                info.getButton(AlertDialog.BUTTON_POSITIVE).setOnClickListener(vv->send(listLease,row.id));
+                info.getButton(AlertDialog.BUTTON_POSITIVE).setOnClickListener(vv->{
+                    if(dialog==info)send(listLease,row);
+                });
                 return;
             }
         });
@@ -134,10 +136,11 @@ final class DirectLanPresencePanel {
         for(LanPresence.Row row:rows){lease.displayed.add(row.id);adapter.add(row.alias);}
         adapter.notifyDataSetChanged();
     }
-    private void send(Lease current,String id){
+    private void send(Lease current,LanPresence.Row row){
+        if(lease!=current)return;
+        String id=row.id;
         EndPoint endpoint=current.services.get(id);
-        LanPresence.Row row=presence.select(id);
-        if(!stillLocal.getAsBoolean()||lease!=current||endpoint==null||row==null){failed();return;}
+        if(!stillLocal.getAsBoolean()||endpoint==null||!presence.selected(row)){failed();return;}
         int ticket=++attempt;
         mount(new AlertDialog.Builder(activity).setTitle("Solicitud de Link")
             .setMessage("Buscando a "+row.alias+" en la red local…").setNegativeButton("Cancelar",null).create());
@@ -146,7 +149,7 @@ final class DirectLanPresencePanel {
                 @Override public void onResolveFailed(NsdServiceInfo s,int error){if(ticket==attempt)failed();}
                 @Override public void onServiceResolved(NsdServiceInfo s){
                     if(ticket!=attempt)return;
-                    if(!stillLocal.getAsBoolean()||!network.equals(s.getNetwork())||
+                    if(lease!=current||!presence.selected(row)||!stillLocal.getAsBoolean()||!network.equals(s.getNetwork())||
                         !endpoint.service.getServiceName().equals(s.getServiceName())||
                         !DirectLanRequest.isOwnServiceType(s.getServiceType())){failed();return;}
                     InetAddress target=s.getHost();

@@ -1,0 +1,39 @@
+package com.gitsnup.mgbaandroid;
+
+/** Desktop tests for the exact selection checked before and after Android's asynchronous resolve. */
+public final class LanPresenceSelectionTest {
+    private static final String ID="00112233445566778899aabbccddeeff";
+    private static void check(boolean yes,String message){if(!yes)throw new AssertionError(message);}
+    public static void main(String[] args){
+        long[] now={100L}, epoch={0L};
+        LanPresence presence=new LanPresence(new LanPresence.Port(){
+            public void start(LanPresence.Mode mode,long e){epoch[0]=e;}
+            public void stop(long e){}
+        },()->now[0]);
+        check(presence.consent(LanPresence.Mode.SEARCH,true,true,true),"search starts");
+        long first=epoch[0];
+        presence.heardUntilLost(first,ID,"Jugador A");
+        LanPresence.Row chosen=presence.select(ID);
+        check(presence.selected(chosen),"selection authorizes current appearance");
+        presence.heardUntilLost(first,ID,"Jugador A");
+        check(presence.selected(chosen),"duplicate notice must not replace a selection");
+        presence.lost(first,ID);
+        check(!presence.selected(chosen),"discovery loss must retire a pending resolution");
+        presence.heardUntilLost(first,ID,"Jugador A");
+        check(!presence.selected(chosen),"same ID reappearance must not revive a retired selection");
+        LanPresence.Row reappeared=presence.select(ID);
+        check(presence.selected(reappeared),"new explicit selection can resolve");
+        presence.heardUntilLost(first,ID,"Jugador B");
+        check(!presence.selected(reappeared),"display label changed during consent");
+        LanPresence.Row renamed=presence.select(ID);
+        check(presence.consent(LanPresence.Mode.SEARCH,true,true,true),"replacement search starts");
+        presence.heardUntilLost(epoch[0],ID,"Jugador B");
+        presence.lost(first,ID);
+        check(!presence.selected(renamed)&&presence.select(ID)!=null,
+            "old search selection/loss cannot affect fresh search");
+        LanPresence.Row last=presence.select(ID);
+        now[0]+=LanPresence.WINDOW_MS;
+        check(!presence.selected(last),"selection expired with its search window");
+        System.out.println("PASS Link LAN presence selection: duplicate notices, loss and reappearance, alias change, old epoch, expiration");
+    }
+}

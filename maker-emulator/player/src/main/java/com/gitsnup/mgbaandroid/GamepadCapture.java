@@ -24,4 +24,42 @@ final class GamepadCapture {
         return accept;
     }
     void clear(){key=-1;downTime=0;}
+    /** Requires neutral, press and release; a trigger held at open is not captured. */
+    static final class Trigger {
+        static final int LEFT=1,RIGHT=2;
+        private int ready,active;
+        private long lastTime;
+        private float leftLevel,rightLevel;
+        private boolean blocked,committed;
+        Trigger(long cutoff){reset(cutoff);}
+        void reset(long cutoff){
+            ready=active=0;blocked=false;lastTime=cutoff;
+            leftLevel=rightLevel=Float.NaN;
+        }
+        int sample(long time,float left,float right){
+            if(time<lastTime||committed)return 0;
+            lastTime=time;
+            // Android can report triggers via separate source masks.
+            if(Float.isFinite(left))leftLevel=left;
+            if(Float.isFinite(right))rightLevel=right;
+            int neutral=(leftLevel<=.35f?LEFT:0)|(rightLevel<=.35f?RIGHT:0);
+            int high=(leftLevel>=.55f?LEFT:0)|(rightLevel>=.55f?RIGHT:0);
+            if(blocked){
+                if(high==0&&(neutral&ready)==ready){blocked=false;ready=neutral;}
+                return 0;
+            }
+            ready|=neutral;
+            if(high==(LEFT|RIGHT)||(active!=0&&(high&~active)!=0)){
+                blocked=true;
+                active=0;
+                return 0;
+            }
+            if(active!=0&&(active&neutral)!=0){
+                committed=true;
+                return active;
+            }
+            if(active==0)active=high&ready;
+            return 0;
+        }
+    }
 }

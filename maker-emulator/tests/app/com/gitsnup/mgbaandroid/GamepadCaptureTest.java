@@ -57,6 +57,33 @@ public final class GamepadCaptureTest {
         exactCancel.down(96,320,0,false);
         exactCancel.down(96,320,1,true);
         check(!exactCancel.up(96,320,false),"exact canceled repeated DOWN did not retire press");
+        analogCapture();
         System.out.println("PASS remap cancellation, orphan release, exact downTime, focus reset and one-shot; checks="+checks);
+    }
+    private static void analogCapture(){
+        // Before the motion arm, a pad with no digital event could never commit.
+        check(!new GamepadCapture().up(104,10,false),"no digital DOWN means no old capture");
+        GamepadCapture.Trigger t=new GamepadCapture.Trigger(100);
+        check(t.sample(99,0,Float.NaN)==0,"ignore pre-dialog neutral");
+        check(t.sample(101,1,Float.NaN)==0&&t.sample(102,0,Float.NaN)==0,"held at dialog open cannot capture");
+        check(t.sample(103,.7f,Float.NaN)==0&&t.sample(104,.40f,Float.NaN)==0,"wait for physical release");
+        check(t.sample(105,.2f,Float.NaN)==GamepadCapture.Trigger.LEFT,"analog-only trigger gesture captured");
+        check(t.sample(106,0,0)==0,"one-shot committed");
+        t=new GamepadCapture.Trigger(120);
+        t.sample(121,0,0);
+        t.sample(122,0,1);
+        t.reset(123);
+        check(t.sample(124,0,0)==0,"canceled activation does not capture");
+        t.sample(125,1,1);
+        check(t.sample(126,1,0)==0&&t.sample(127,0,0)==0,"no gesture chooses a side from a chord");
+        t.sample(128,0,1);
+        check(t.sample(129,0,0)==GamepadCapture.Trigger.RIGHT,"valid trigger may follow a rejected chord");
+        t=new GamepadCapture.Trigger(140);
+        t.sample(141,0,Float.NaN); t.sample(142,Float.NaN,0);
+        t.sample(143,1,Float.NaN); t.sample(144,Float.NaN,1);
+        check(t.sample(145,0,Float.NaN)==0&&t.sample(146,Float.NaN,0)==0,
+            "chord arriving via different source masks cannot choose a trigger");
+        t.sample(147,1,Float.NaN);
+        check(t.sample(148,0,Float.NaN)==GamepadCapture.Trigger.LEFT,"sparse neutral allows next isolated press");
     }
 }

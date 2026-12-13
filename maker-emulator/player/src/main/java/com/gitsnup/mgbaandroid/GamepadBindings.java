@@ -5,11 +5,14 @@ import android.app.AlertDialog;
 import android.app.Dialog;
 import android.hardware.input.InputManager;
 import android.os.Build;
+import android.os.SystemClock;
+import android.content.DialogInterface;
 import java.util.ArrayList;
 import java.util.List;
 import android.content.SharedPreferences;
 import android.view.InputDevice;
 import android.view.KeyEvent;
+import android.view.MotionEvent;
 import android.widget.Toast;
 
 import static com.gitsnup.mgbaandroid.InputState.*;
@@ -157,30 +160,75 @@ final class GamepadBindings {
                         }).setNegativeButton("Cancelar",null).show());
                 }))));
     }
+    static InputDevice.MotionRange triggerRange(InputDevice device,int source,boolean left){
+        if(device==null)return null;
+        InputDevice.MotionRange match=device.getMotionRange(left?MotionEvent.AXIS_LTRIGGER:MotionEvent.AXIS_RTRIGGER,source);
+        // Prefer the primary Android axes; some devices expose only these aliases.
+        return match!=null?match:device.getMotionRange(left?MotionEvent.AXIS_BRAKE:MotionEvent.AXIS_GAS,source);
+    }
+    private static boolean ownsEvent(PadRegistry.Pad pad,InputDevice device,int id){
+        return device!=null&&pad.id==id&&pad.descriptor.equals(device.getDescriptor());
+    }
+    private static float triggerSample(MotionEvent e,InputDevice.MotionRange range,int sample,int history){
+        if(range==null||!Float.isFinite(range.getMin())||!Float.isFinite(range.getMax())
+           ||!Float.isFinite(range.getFlat())||range.getFlat()<0||range.getMin()>=range.getMax())return Float.NaN;
+        float value=sample<history?e.getHistoricalAxisValue(range.getAxis(),sample):e.getAxisValue(range.getAxis());
+        return Float.isFinite(value)?GamepadProfile.trigger(value,range.getMin(),range.getMax(),range.getFlat()):Float.NaN;
+    }
+    private boolean captureReady(Dialog dialog,PadRegistry.Pad pad){
+        android.view.Window window=dialog.getWindow();
+        return editor==dialog&&dialog.isShowing()&&live(pad)
+            &&window!=null&&window.getDecorView().hasWindowFocus();
+    }
+    private void finishCapture(Dialog chooser,PadRegistry.Pad pad,int pos,int key){
+        prefs.edit().putInt(GamepadProfile.bindingKey(pad.descriptor,key),GamepadProfile.TARGETS[pos]).apply();
+        clear.run();chooser.dismiss();
+        Toast.makeText(activity,"Botón asignado",Toast.LENGTH_SHORT).show();
+    }
     private void capture(PadRegistry.Pad pad,int pos) {
         if(!live(pad)){closeEditor();drawList();return;}
-        AlertDialog chooser=new AlertDialog.Builder(activity).setTitle("Asignar "+GamepadProfile.LABELS[pos])
-            .setMessage("Pulsa y suelta un botón del mando seleccionado. El stick analógico sigue moviendo la cruceta.")
-            .setNegativeButton("Cancelar",null).create();
         GamepadCapture press=new GamepadCapture();
-        chooser.setOnKeyListener((dialog,key,e)->{
-            if(editor!=dialog||!chooser.isShowing()||!live(pad))return false;
-            android.view.Window window=chooser.getWindow();
-            if(window==null||!window.getDecorView().hasWindowFocus()){press.clear();return false;}
-            InputDevice device=e.getDevice();
-            if(!eligible(e)||device==null||pad.id!=e.getDeviceId()||
-               !pad.descriptor.equals(device.getDescriptor()))return false;
-            if(e.getAction()==KeyEvent.ACTION_DOWN)press.down(key,e.getDownTime(),e.getRepeatCount(),e.isCanceled());
-            if(e.getAction()==KeyEvent.ACTION_UP&&press.up(key,e.getDownTime(),e.isCanceled())){
-                prefs.edit().putInt(GamepadProfile.bindingKey(pad.descriptor,key),GamepadProfile.TARGETS[pos]).apply();
-                clear.run(); chooser.dismiss();
-                Toast.makeText(activity,"Botón asignado",Toast.LENGTH_SHORT).show();
+        GamepadCapture.Trigger trigger=new GamepadCapture.Trigger(SystemClock.uptimeMillis());
+        AlertDialog chooser=new AlertDialog(activity){
+            @Override public boolean dispatchGenericMotionEvent(MotionEvent e){
+                if(!e.isFromSource(InputDevice.SOURCE_JOYSTICK)||
+                   !ownsEvent(pad,e.getDevice(),e.getDeviceId()))
+                    return super.dispatchGenericMotionEvent(e);
+                if(!captureReady(this,pad))return super.dispatchGenericMotionEvent(e);
+                if(e.getActionMasked()==MotionEvent.ACTION_CANCEL){
+                    trigger.reset(SystemClock.uptimeMillis());
+                    return true;
+                }
+                if(e.getActionMasked()!=MotionEvent.ACTION_MOVE)return super.dispatchGenericMotionEvent(e);
+                InputDevice.MotionRange left=triggerRange(e.getDevice(),e.getSource(),true);
+                InputDevice.MotionRange right=triggerRange(e.getDevice(),e.getSource(),false);
+                int history=e.getHistorySize();
+                for(int i=0;i<=history;i++){
+                    int side=trigger.sample(i<history?e.getHistoricalEventTime(i):e.getEventTime(),
+                        triggerSample(e,left,i,history),triggerSample(e,right,i,history));
+                    if(side!=0){
+                        finishCapture(this,pad,pos,side==GamepadCapture.Trigger.LEFT?
+                            KeyEvent.KEYCODE_BUTTON_L2:KeyEvent.KEYCODE_BUTTON_R2);
+                        break;
+                    }
+                }
+                return true;
             }
+        };
+        chooser.setTitle("Asignar "+GamepadProfile.LABELS[pos]);
+        chooser.setMessage("Pulsa y suelta un botón o gatillo del mando seleccionado. El stick sigue moviendo la cruceta.");
+        chooser.setButton(DialogInterface.BUTTON_NEGATIVE,"Cancelar",(DialogInterface.OnClickListener)null);
+        chooser.setOnKeyListener((dialog,key,e)->{
+            if(!captureReady(chooser,pad)){press.clear();return false;}
+            if(!eligible(e)||!ownsEvent(pad,e.getDevice(),e.getDeviceId()))return false;
+            if(e.getAction()==KeyEvent.ACTION_DOWN)press.down(key,e.getDownTime(),e.getRepeatCount(),e.isCanceled());
+            if(e.getAction()==KeyEvent.ACTION_UP&&press.up(key,e.getDownTime(),e.isCanceled()))
+                finishCapture(chooser,pad,pos,key);
             return true;
         });
         track(pad,chooser);
         chooser.show();
         if(chooser.getWindow()!=null)chooser.getWindow().getDecorView().getViewTreeObserver()
-            .addOnWindowFocusChangeListener(focused->{if(!focused)press.clear();});
+            .addOnWindowFocusChangeListener(focused->{if(!focused){press.clear();trigger.reset(SystemClock.uptimeMillis());}});
     }
 }

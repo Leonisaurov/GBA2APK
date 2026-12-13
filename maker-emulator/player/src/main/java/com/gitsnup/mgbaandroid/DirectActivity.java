@@ -509,10 +509,8 @@ public final class DirectActivity extends Activity implements InputManager.Input
             InputDevice d=e.getDevice();
             InputDevice.MotionRange[] ranges=new InputDevice.MotionRange[PAD_AXES.length];
             if(d!=null)for(int i=0;i<PAD_AXES.length;i++){
-                ranges[i]=d.getMotionRange(PAD_AXES[i],e.getSource());
-                // Prefer the primary Android trigger axis; some devices expose only its pedal alias.
-                if(ranges[i]==null&&i>=4)
-                    ranges[i]=d.getMotionRange(i==4?MotionEvent.AXIS_BRAKE:MotionEvent.AXIS_GAS,e.getSource());
+                ranges[i]=i<4?d.getMotionRange(PAD_AXES[i],e.getSource())
+                    :GamepadBindings.triggerRange(d,e.getSource(),i==4);
             }
             int channels=0;
             for(int i=0;i<ranges.length;i++)if(ranges[i]!=null)channels|=1<<i;

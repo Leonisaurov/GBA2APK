@@ -59,7 +59,11 @@ final class LanPresence {
     private void add(long callbackEpoch,String id,String alias,boolean untilLost) {
         tick();
         if (mode!=Mode.SEARCH || epoch!=callbackEpoch || !validId(id) || !validAlias(alias)) return;
-        if (!rows.containsKey(id) && rows.size()>=LIMIT) return;
+        Row previous=rows.get(id);
+        if (previous==null && rows.size()>=LIMIT) return;
+        // Repeated notifications of the same appearance do not retire a
+        // selection; losing it or changing its displayed alias does.
+        if (untilLost && previous!=null && previous.deadline==deadline && previous.alias.equals(alias)) return;
         rows.put(id,new Row(id,alias,untilLost?deadline:clock.getAsLong()+PEER_MS));
     }
     void lost(long callbackEpoch,String id) {
@@ -67,6 +71,7 @@ final class LanPresence {
     }
     List<Row> visible() { tick(); return new ArrayList<>(rows.values()); }
     Row select(String id) { tick(); return rows.get(id); }
+    boolean selected(Row expected) { return expected!=null && select(expected.id)==expected; }
     private static boolean validId(String s) { return s!=null && s.length()==32 && s.matches("[a-f0-9]+"); }
     private static boolean validAlias(String s) {
         return s!=null && s.length()<=24 && s.matches("[\\p{L}\\p{N}][\\p{L}\\p{N} _-]*") &&
