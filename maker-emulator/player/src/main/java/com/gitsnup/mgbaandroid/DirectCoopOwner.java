@@ -200,6 +200,9 @@ final class DirectCoopOwner {
         observeKeyboard(now,fresh);
         for(int i=0;i<4;i++){
             byte[] data=link.poll();
+            // Reader can observe EOF while this pulse is draining input.
+            // A known closed route no longer grants menu, chat or core work.
+            if(link.closed()){retire(fresh);return;}
             if(data==null)break;
             if(data.length>0&&data[0]==0x47){
                 if(!link.chatCapable())throw new IOException("unnegotiated chat frame");
@@ -228,6 +231,7 @@ final class DirectCoopOwner {
                 keyboardScenes();
             }
         }
+        if(link.closed()){retire(fresh);return;}
         if(before!=protocol.status()&&protocol.status()==DirectCoopConsent.IDLE){
             menuKind=0;decisionTicket=decision=0;
             notice.event("La invitación de partida se cerró.");

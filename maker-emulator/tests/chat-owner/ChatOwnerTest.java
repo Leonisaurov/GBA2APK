@@ -8,7 +8,7 @@ import java.util.Arrays;
 final class ChatOwnerTest {
     static void ok(boolean b){if(!b)throw new AssertionError();}
     static final class Native implements DirectCoopOwner.Core {
-        boolean exact,frozen; long heartbeat,epoch; int menu,ticket,reply,action,n,commit,map=7,x=3,stage,acks,reads,publishes;
+        boolean exact,frozen; int menuWrites; long heartbeat,epoch; int menu,ticket,reply,action,n,commit,map=7,x=3,stage,acks,reads,publishes;
         byte[] next;
         Native(boolean exact){this.exact=exact;}
         public boolean exactChatProfile(){return exact;}
@@ -18,7 +18,7 @@ final class ChatOwnerTest {
         public boolean arm(){return true;}
         public long[] menuPoll(){return new long[]{frozen?heartbeat:++heartbeat,0,reply,action};}
         public int nextTicket(){return ++n;}
-        public boolean menuWrite(int k,int t,int f){menu=k;ticket=t;return true;}
+        public boolean menuWrite(int k,int t,int f){menuWrites++;menu=k;ticket=t;return true;}
         public byte[] localName(int t,int d){return new byte[]{65,0,0,0,0,0,0,0,0};}
         public boolean profile(int t,int c,byte[] name,int look){return true;}
         public long[] sample(){return new long[]{heartbeat,epoch,commit,epoch==0?1:stage==5?8:9,map,x,4,1};}
@@ -31,13 +31,18 @@ final class ChatOwnerTest {
     static final class Wire implements DirectCoopOwner.Link {
         final boolean host,cap; boolean closed,failNext,busy; long generation; Wire peer; byte[] last,lastBusy; int sent,positions,busyCount;
         ArrayDeque<byte[]> incoming=new ArrayDeque<>();
+        boolean closeOnEmptyPoll;
         Wire(boolean h,boolean c){host=h;cap=c;}
         public boolean host(){return host;}
         public boolean chatCapable(){return cap;}
         public boolean busyCapable(){return busy;}
         public long busyEpoch(){return generation;}
         public boolean closed(){return closed;}
-        public byte[] poll(){return incoming.poll();}
+        public byte[] poll(){
+            byte[] next=incoming.poll();
+            if(next==null&&closeOnEmptyPoll){closed=true;closeOnEmptyPoll=false;}
+            return next;
+        }
         public void close(){closed=true;}
         public void send(byte[] p)throws IOException{
             if(p[0]==0x47){
@@ -227,8 +232,26 @@ final class ChatOwnerTest {
         }
         System.out.println("PASS fresh ordered presence refreshes later chat within the same owner pulse");
     }
+    private static void closeObservedInsideDrainRetiresTheField(){
+        Rig live=new Rig(true,true);live.grant();
+        live.a.text(1);live.ticks(2);
+        DirectCoopChat.Receipt shown=live.B.pollChatNotice();
+        ok(hello(shown)&&shown.canPresent()&&live.y.incoming.isEmpty());
+        live.y.closeOnEmptyPoll=true;
+        live.B.pulse(++live.now);
+        if(!live.B.retired()||shown.canPresent())
+            throw new AssertionError("known close must retire old captions in the same owner pulse");
+        Rig offer=new Rig(true,true);
+        offer.ticks(3);offer.a.choose(2,4);
+        int oldWrites=offer.a.menuWrites;
+        offer.x.closeOnEmptyPoll=true;
+        offer.A.pulse(++offer.now);
+        ok(offer.A.retired()&&offer.a.menuWrites==oldWrites&&offer.y.incoming.isEmpty());
+        System.out.println("PASS close during owner drain revokes a visible caption and prevents a pending offer");
+    }
     public static void main(String[] args){
         freshOrderedSceneRefreshesChatInSamePulse();
+        closeObservedInsideDrainRetiresTheField();
         backlogDoesNotRenewPresentation();
         postedTextCannotCrossMapScope();
         rapidPeerReturnStillRetiresPostedText();
