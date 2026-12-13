@@ -216,11 +216,65 @@ public final class SessionConsentTlsTest {
         System.out.println("FIRERED_LOOPBACK_TLS_SHORT_DELAY_RECOVERS_LONG_OUTAGE_RETIRES_OK");
     }
 
+    private void overlappingKeyboardTraffic(boolean hostReturnsFirst)throws Exception{
+        try(Pair p=connect(true,profile)){
+            p.b.x=3;
+            p.until(()->p.a.menu==2&&p.b.menu==2,"fresh cable for overlap");
+            p.a.choose(2,4);p.until(()->p.b.menu==1,"request before overlap");
+            p.b.choose(1,1);
+            p.until(()->p.a.remoteX==3&&p.b.remoteX==2,"both actual owner mailboxes reflect the close peer");
+            p.steps(8);
+            // A new live tile contradicts the nearby point still in the cache.
+            p.a.x=20;p.a.stage=4;p.step();
+            require(p.wireA.keyboardFrames==0,"a distant visible opening cannot quiet the peer");
+            p.a.x=2;p.a.stage=0;p.steps(18);
+            require(p.a.remoteX==3&&p.b.remoteX==2,"exact adjacency restored on both sides");
+            p.wireA.holdInbound=p.wireB.holdInbound=true;
+            p.a.stage=p.b.stage=4;
+            p.until(()->p.wireA.keyboardFrames==1&&p.wireB.keyboardFrames==1,"both independent OPEN records");
+            ChatOwnerTest.Native first=hostReturnsFirst?p.a:p.b,second=hostReturnsFirst?p.b:p.a;
+            Trace firstWire=hostReturnsFirst?p.wireA:p.wireB,secondWire=hostReturnsFirst?p.wireB:p.wireA;
+            // The first guest never samples stage 5. Both actual TLS readers
+            // now drain the outstanding crossed OPEN records before any RETURN.
+            first.frozen=true;
+            second.stage=5;second.frozen=true;
+            p.wireA.holdInbound=p.wireB.holdInbound=false;
+            int pa=p.wireA.positions,pb=p.wireB.positions;
+            p.steps(12);
+            p.a.text(1);p.b.text(1);
+            first.stage=6;first.frozen=false;
+            p.until(()->firstWire.keyboardFrames==2,"fresh explicit RETURN without a sampled typing frame");
+            first.stage=0;
+            p.steps(15);
+            require(secondWire.keyboardFrames==1&&p.wireA.positions==pa&&p.wireB.positions==pb
+                &&p.wireA.textFrames+p.wireB.textFrames+p.a.acks+p.b.acks==0,
+                "one RETURN leaves both owners quiet while the other keyboard stays open");
+            second.stage=6;second.frozen=false;
+            p.until(()->secondWire.keyboardFrames==2,"second keyboard return");
+            second.stage=0;
+            final DirectCoopChat.Receipt[] next={null,null};
+            p.until(()->{
+                if(next[0]==null)next[0]=p.A.pollChatNotice();
+                if(next[1]==null)next[1]=p.B.pollChatNotice();
+                return next[0]!=null&&next[1]!=null;
+            },"both fresh field reports release both pending messages");
+            p.steps(8);
+            require(!p.A.retired()&&!p.B.retired()&&p.wireA.positions>pa&&p.wireB.positions>pb
+                &&p.wireA.textFrames==1&&p.wireB.textFrames==1&&p.a.acks==1&&p.b.acks==1
+                &&ChatOwnerTest.hello(next[0])&&ChatOwnerTest.hello(next[1])
+                &&p.A.pollChatNotice()==null&&p.B.pollChatNotice()==null,
+                "the shared field resumes and each confirmed text appears once");
+        }
+        System.out.println("FIRERED_LOOPBACK_TLS_OVERLAP_AND_FAST_RETURN_OK hostFirst="+hostReturnsFirst);
+    }
+
     private void run()throws Exception{
         require(connect(false,profile)==null,"host must explicitly allow the cable");
         require(connect(true,other)==null,"different certified profile refused");
         crossedOffers();
         delayedPresenceOnSameCarrier();
+        overlappingKeyboardTraffic(true);
+        overlappingKeyboardTraffic(false);
         try(Pair p=connect(true,profile)){
             p.until(()->p.a.menu==2&&p.b.menu==2,"both show invite, not a shared field");
             p.steps(8);
