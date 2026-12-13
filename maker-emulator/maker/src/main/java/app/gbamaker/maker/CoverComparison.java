@@ -1,6 +1,7 @@
 package app.gbamaker.maker;
 
 import java.util.*;
+import java.util.function.BiPredicate;
 
 /** Per-game comparison of voluntarily consulted sources. Owned by the UI thread. */
 final class CoverComparison<T> {
@@ -42,6 +43,9 @@ final class CoverComparison<T> {
         }
     }
 
+    private final BiPredicate<T,T> samePreview;
+    CoverComparison(){this(Objects::equals);}
+    CoverComparison(BiPredicate<T,T> samePreview){this.samePreview=Objects.requireNonNull(samePreview);}
     private final EnumMap<CoverProvider,Batch<T>> bySource=new EnumMap<>(CoverProvider.class);
     private final EnumSet<CoverProvider> awaiting=EnumSet.noneOf(CoverProvider.class);
     boolean isCurrent(Batch<T> batch){return bySource.get(batch.source)==batch;}
@@ -70,9 +74,28 @@ final class CoverComparison<T> {
     }
     Batch<T> record(CoverProvider source,String query,List<T> items,String note){
         Batch<T> batch=new Batch<>(source,query,items,note);
+        Batch<T> before=bySource.get(source);
+        if(before!=null&&before.query.equals(query)){
+            // The provider may reorder results. Retain only one clear match
+            // of both snapshots; never reuse by position, title alone or source.
+            for(int i=0;i<batch.items.size();i++){
+                T candidate=batch.items.get(i);
+                int from=uniqueIndex(before.items,candidate);
+                if(from>=0&&uniqueIndex(batch.items,candidate)==i)
+                    batch.keepPreview(i,before.previews[from]);
+            }
+        }
         bySource.put(source,batch);
         awaiting.remove(source);
         return batch;
+    }
+    private int uniqueIndex(List<T> items,T candidate){
+        int found=-1;
+        for(int i=0;i<items.size();i++)if(samePreview.test(items.get(i),candidate)){
+            if(found>=0)return -1;
+            found=i;
+        }
+        return found;
     }
     void failure(CoverProvider source,String query,Failure reason){
         failure(source,query,reason.description);

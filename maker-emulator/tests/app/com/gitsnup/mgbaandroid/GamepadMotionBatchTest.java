@@ -62,6 +62,24 @@ public final class GamepadMotionBatchTest {
         batch(s,7,new float[]{0,0,0,100},center);
         s.cancelMotion(7);
         check(s.frame()==0,"cancel retires released but still pending hat edge without disconnect");
+        s.clear();
+        s.key(7,96,A);s.touch(42,B);
+        s.cancelMotion(7,100L);
+        float[][] delayed={right,hatLeft,center};
+        long[] timestamps={99,100,101};
+        check(!s.motionBatch(7,3,i->timestamps[i],(i,j)->delayed[i][j]/100),
+            "queued samples at or before cancel must not resurrect motion");
+        check(s.frame()==(A|B),"pre-cancel pulses leave same-device button and touch alone");
+        check(s.motionBatch(8,1,i->99,(i,j)->right[j]/100)&&s.frame()==(A|B|RIGHT),
+            "cancel fence belongs to one device");
+        s.disconnect(8);
+        float[][] mixed={hatLeft,right,center};
+        check(s.motionBatch(7,3,i->timestamps[i]+1,(i,j)->mixed[i][j]/100)&&s.frame()==(A|B|RIGHT),
+            "new samples in a mixed batch still pass and latch once");
+        check(s.frame()==(A|B),"fresh pulse was consumed only once");
+        s.disconnect(7);
+        check(s.motionBatch(7,1,i->100,(i,j)->right[j]/100)&&s.frame()==(B|RIGHT),
+            "recycled device ID never retains an old timestamp admission fence");
         System.out.println("PASS joystick batch historical nonzero, final state, normalization, conflict and disconnect checks="+checks);
     }
 }

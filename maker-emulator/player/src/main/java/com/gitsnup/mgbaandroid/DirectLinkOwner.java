@@ -180,13 +180,19 @@ final class DirectLinkOwner {
         }
         return true;
     }
+    private boolean flushForClock() {
+        // A guest reply belongs to the OFFER we already accepted. Native
+        // yields without advancing that clock until its queued reply is taken.
+        // A host has no such reply, so never send a new offer after peer exit.
+        return peerLeftDuringClock && (role!=1 || api.transfer(core)!=2) || flush();
+    }
     int render(long player,int keys,int[] argb,long nowMs) {
         if(!running)return SOLO;
         if(player!=core || channel.isClosed()){
             fail("Se perdió la conexión de Link. Tu partida local continúa.");
             return SOLO;
         }
-        if(!mode() || !recv() || (!peerLeftDuringClock && !flush()))return SOLO;
+        if(!mode() || !recv() || !flushForClock())return SOLO;
         long start=System.nanoTime();
         for(int i=0;i<MAX_SLICES;i++){
             int r=api.work(core,keys,STEPS,argb);
@@ -218,7 +224,7 @@ final class DirectLinkOwner {
             // Native has already copied a completed frame. Even if this
             // slice's output cannot be queued, let the caller publish it
             // once instead of falling through to another solo frame.
-            if(!mode() || (!peerLeftDuringClock && !flush()))return r>=0?r:SOLO;
+            if(!mode() || !flushForClock())return r>=0?r:SOLO;
             if(r>=0){waitSince=-1;return r;}
             if(r==NATIVE_WAIT){
                 if(waitSince<0)waitSince=nowMs;

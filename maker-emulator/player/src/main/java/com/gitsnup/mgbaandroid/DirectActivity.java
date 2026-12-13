@@ -499,7 +499,7 @@ public final class DirectActivity extends Activity implements InputManager.Input
     };
     @Override public boolean dispatchGenericMotionEvent(MotionEvent e){
         if(e.isFromSource(InputDevice.SOURCE_JOYSTICK)&&e.getActionMasked()==MotionEvent.ACTION_CANCEL){
-            input.cancelMotion(e.getDeviceId());
+            input.cancelMotion(e.getDeviceId(),e.getEventTime());
             if(display!=null)display.invalidate();
             return true;
         }
@@ -508,7 +508,8 @@ public final class DirectActivity extends Activity implements InputManager.Input
             InputDevice.MotionRange[] ranges=new InputDevice.MotionRange[PAD_AXES.length];
             if(d!=null)for(int i=0;i<PAD_AXES.length;i++)ranges[i]=d.getMotionRange(PAD_AXES[i],e.getSource());
             int history=e.getHistorySize();
-            boolean moved=input.motionBatch(e.getDeviceId(),history+1,(sample,channel)->{
+            boolean moved=input.motionBatch(e.getDeviceId(),history+1,
+                sample->sample<history?e.getHistoricalEventTime(sample):e.getEventTime(),(sample,channel)->{
                 InputDevice.MotionRange range=ranges[channel];
                 if(range==null)return 0;
                 int axis=PAD_AXES[channel];

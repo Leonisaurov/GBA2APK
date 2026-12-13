@@ -45,6 +45,24 @@ public final class CoverComparisonTest {
         gallery.failure(LIBRETRO,"Spain",CoverComparison.Failure.TIMEOUT);
         check(gallery.canLoadPreviews(fresh),"after a time limit it is safe to use retained gallery");
     }
+    private static void successfulRefreshKeepsUniquePreviews(){
+        CoverComparison<String> gallery=new CoverComparison<>();
+        CoverComparison.Batch<String> previous=gallery.record(LIBRETRO,"same",Arrays.asList("Spain","Japan","duplicate","duplicate"),null);
+        for(int i=0;i<previous.items.size();i++)previous.keepPreview(i,new byte[]{(byte)(i+1)});
+        gallery.beginSearch(Collections.singletonMap(LIBRETRO,"same"));
+        CoverComparison.Batch<String> next=gallery.record(LIBRETRO,"same",Arrays.asList("Japan","Spain","new","duplicate"),null);
+        check(Arrays.equals(next.previews[0],new byte[]{2})&&Arrays.equals(next.previews[1],new byte[]{1}),
+            "same identified image may move but keeps its previously loaded pixels");
+        check(next.previews[2]==null&&next.previews[3]==null,"new and ambiguous results fetch normally");
+        CoverComparison.Batch<String> repeat=gallery.record(LIBRETRO,"same",Arrays.asList("Spain","Spain","Japan"),null);
+        check(repeat.previews[0]==null&&repeat.previews[1]==null&&repeat.previews[2]!=null,"do not borrow into duplicates");
+        CoverComparison.Batch<String> source=gallery.record(WIKIMEDIA,"same",Collections.singletonList("Japan"),null);
+        check(source.previews[0]==null,"cross-provider borrow prohibited");
+        gallery.beginSearch(Collections.singletonMap(LIBRETRO,"different"));
+        CoverComparison.Batch<String> query=gallery.record(LIBRETRO,"different",Collections.singletonList("Japan"),null);
+        check(query.previews[0]==null,"never retain a previous region or query");
+        System.out.println("PASS refreshed cover order reuses only unique unchanged provider previews");
+    }
     private static void sourceFeedback(){
         CoverComparison<String> comparison=new CoverComparison<>();
         check(comparison.status(0,0,0,0).isEmpty(),"before any consultation");
@@ -99,6 +117,7 @@ public final class CoverComparisonTest {
         sourceFeedback();
         sourceBackpressure();
         thumbnailBackpressure();
+        successfulRefreshKeepsUniquePreviews();
         CoverComparison<String> gallery=new CoverComparison<>();
         check(!gallery.hasConsulted()&&gallery.groups().isEmpty(),"unconsented source not shown or fetched");
         List<String> offered=new ArrayList<>(Arrays.asList("Esmeralda Spain front","Esmeralda Spain title","Esmeralda Spain snap"));

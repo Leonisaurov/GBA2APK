@@ -13,6 +13,7 @@ public final class InputState {
     // A latched edge survives a short release, but only its source should
     // be retired by a controller disconnect or an Android touch cancel.
     private final Map<Integer,Integer> pendingDevices=new HashMap<>(), pendingMotion=new HashMap<>();
+    private final Map<Integer,Long> canceledMotionAt=new HashMap<>();
     private int held,pendingTouch;
     private static int normalize(int k){
         if((k&H)==H) k&=~H;
@@ -107,9 +108,15 @@ public final class InputState {
     // input lock across the batch so the core sees the completed state and latched
     // edges, never an intermediate sample that Android delivered in the same event.
     interface MotionSamples {float axis(int sample,int channel);}
+    interface MotionSampleTimes {long uptimeMillis(int sample);}
     synchronized boolean motionBatch(int device,int count,MotionSamples samples){
+        return motionBatch(device,count,null,samples);
+    }
+    synchronized boolean motionBatch(int device,int count,MotionSampleTimes times,MotionSamples samples){
         boolean moved=false;
+        Long cutoff=canceledMotionAt.get(device);
         for(int i=0;i<count;i++){
+            if(cutoff!=null&&times!=null&&times.uptimeMillis(i)<=cutoff)continue;
             float ax=samples.axis(i,0),ay=samples.axis(i,1),hx=samples.axis(i,2),hy=samples.axis(i,3);
             if(Math.abs(ax)>=.55f||Math.abs(ay)>=.55f||Math.abs(hx)>=.55f||Math.abs(hy)>=.55f)moved=true;
             motion(device,ax,ay,hx,hy);
@@ -121,19 +128,23 @@ public final class InputState {
         clearMotion(device);
         changed();
     }
+    synchronized void cancelMotion(int device,long uptimeMillis) {
+        canceledMotionAt.merge(device,uptimeMillis,Math::max);
+        cancelMotion(device);
+    }
     private void clearMotion(int device) {
         axis.remove(device);hat.remove(device);pendingMotion.remove(device);
     }
     public synchronized void disconnect(int device) {
         key.entrySet().removeIf(e->(int)(e.getKey()>>32)==device);
         heldHidGesture.keySet().removeIf(identity->(int)(identity>>32)==device);
-        clearMotion(device);pendingDevices.remove(device);changed();
+        clearMotion(device);canceledMotionAt.remove(device);pendingDevices.remove(device);changed();
     }
     public synchronized void cancelTouch(){
         touch.clear();pendingTouch=0;changed();
     }
     public synchronized void clear(){
-        touch.clear();key.clear();heldHidGesture.clear();axis.clear();hat.clear();pendingDevices.clear();pendingMotion.clear();held=pendingTouch=0;
+        touch.clear();key.clear();heldHidGesture.clear();canceledMotionAt.clear();axis.clear();hat.clear();pendingDevices.clear();pendingMotion.clear();held=pendingTouch=0;
     }
     public synchronized int frame(){
         // Presses shorter than a render clock tick still affect one guest frame.

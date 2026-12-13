@@ -180,6 +180,59 @@ public final class DirectLinkLoopbackCutTest {
             check(core.cancels==2&&p.in.read()==-1,"final stop retires only the remaining reservation");
         }
     }
+    // Native direct_link_slice yields while its accepted guest reply is in its
+    // output queue. Without flushing it, the accepted clock never reaches IRQ.
+    static final class GuestClockCore implements DirectLinkOwner.Core {
+        long generation;
+        int phase,accepts,frames,cancels;
+        boolean queued,held;
+        public int begin(long c,long g,int role){
+            if(held||role!=1)return 0;
+            held=true;generation=g;return 1;
+        }
+        public boolean multi(long c){return true;}
+        public boolean peer(long c,long g,boolean mode){return held&&generation==g&&mode;}
+        public int transfer(long c){return phase;}
+        public boolean take(long c,long[] e){
+            if(!queued)return false;
+            queued=false;e[0]=generation;e[1]=1;e[2]=0x8877;e[3]=DirectLinkOwner.ANSWER;e[4]=2;
+            return true;
+        }
+        public boolean accept(long c,long g,DirectLinkOwner.Packet p){
+            if(!held||g!=generation||phase!=0||p.kind!=DirectLinkOwner.OFFER||p.round!=1||p.word!=0x1234||p.baud!=2)
+                return false;
+            phase=2;queued=true;accepts++;return true;
+        }
+        public int work(long c,int k,int b,int[] p){
+            if(queued)return DirectLinkOwner.NATIVE_YIELD;
+            if(phase==2){phase=0;p[0]=0x1234;}
+            return ++frames;
+        }
+        public void cancel(long c){cancels++;held=false;phase=0;queued=false;}
+    }
+    static void guestReplyLeavesBeforePeerMenuExit()throws Exception{
+        GuestClockCore core=new GuestClockCore();
+        DirectLinkOwner link=new DirectLinkOwner(core);
+        int[] pixels=new int[1];
+        try(Pair p=new Pair()){
+            check(link.start(1,1,p.channel),"start guest role");
+            p.send(mode(1,true),new DirectLanWire.Event(DirectLinkOwner.OFFER,1,1,0x1234,2),mode(1,false));
+            check(link.render(1,0,pixels,20)==1&&pixels[0]==0x1234&&core.frames==1&&core.accepts==1,
+                    "guest shunted its accepted reply and never finished its already-clocked frame");
+            expect(p,DirectLinkOwner.MODE,1,1);
+            DirectLanWire.Event reply=DirectLanWire.readEvent(p.in);
+            check(reply.kind==DirectLinkOwner.ANSWER&&reply.epoch==1&&reply.round==1&&reply.word==0x8877&&reply.baud==2,
+                    "guest reply did not precede the new epoch on the wire");
+            expect(p,DirectLinkOwner.MODE,2,1);
+            check(core.cancels==1&&core.generation==2&&link.running()&&!p.channel.isClosed(),
+                    "ordinary guest menu exit must preserve the live transport");
+            p.send(mode(1,true),mode(2,true));
+            check(link.render(1,0,pixels,21)==2&&core.accepts==1,
+                    "subsequent generation did not continue or repeated the accepted clock");
+            link.stop();
+            check(core.cancels==2&&p.in.read()==-1,"retired exactly both reservations, and no duplicate answer");
+        }
+    }
     // Native may finish a clock and start the next before the next frame or
     // slice boundary; the combined call returns WAIT for the new clock.
     static final class BackToBackCore implements DirectLinkOwner.Core {
@@ -290,12 +343,14 @@ public final class DirectLinkLoopbackCutTest {
         burstFollowsFifo(false);burstFollowsFifo(true);
         leaveOrTimeoutWithoutFin(true);leaveOrTimeoutWithoutFin(false);
         completeOldClockBeforeNewEpoch();
+        guestReplyLeavesBeforePeerMenuExit();
         backToBackClockGetsOwnTimeout();
         bufferedAnswerGetsItsTurnAtDeadline(true);
         bufferedAnswerGetsItsTurnAtDeadline(false);
         System.out.println("PASS Link RX backpressure preserves 35 TCP events in order and closes while saturated");
         System.out.println("PASS Link checks the full buffered receive batch before expiring, but notices do not extend the deadline");
         System.out.println("PASS Link back-to-back host clocks have independent timeouts; refused answers cannot extend wait");
+        System.out.println("PASS Link guest answer leaves before peer menu reentry without a stalled IRQ/frame");
         System.out.println("PASS Link TCP cable-menu exit preserves accepted frame and fences old words across same-wire reentry");
         System.out.println("PASS Link voluntary leave vs live unanswered offer timeout; pending reservation released once");
         System.out.println("PASS Link loopback resilience checks="+checks);

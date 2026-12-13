@@ -246,7 +246,7 @@ public final class MakerActivity extends Activity {
         final MakerHistory.Entry previous;
         final CoverIdentity coverIdentity;
         final byte[] coopRecord;
-        final CoverComparison<CoverCatalog.Cover> coverComparison=new CoverComparison<>();
+        final CoverComparison<CoverCatalog.Cover> coverComparison=new CoverComparison<>(CoverCatalog.Cover::samePreview);
         java.util.EnumSet<CoverProvider> lastCoverSources=java.util.EnumSet.of(CoverProvider.LIBRETRO);
         String lastCoverTitle,lastCoverMotif="";
         int lastCoverRegion;

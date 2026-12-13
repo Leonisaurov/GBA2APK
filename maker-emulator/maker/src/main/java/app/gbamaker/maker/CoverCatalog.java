@@ -28,6 +28,12 @@ final class CoverCatalog {
             title=image.title;this.image=image.asset;page=image.landing;license=image.license;author=image.author;
             credit=image.attribution();description="Foto temática de WordPress, encontrada en Openverse.";themedPhoto=image;editionLabel="";regionLabel="";
         }
+        boolean samePreview(Cover other){
+            return title.equals(other.title)&&image.equals(other.image)&&page.equals(other.page)
+                &&license.equals(other.license)&&author.equals(other.author)&&credit.equals(other.credit)
+                &&description.equals(other.description)&&editionLabel.equals(other.editionLabel)
+                &&regionLabel.equals(other.regionLabel)&&sourceLabel().equals(other.sourceLabel());
+        }
         boolean privateCover(){return RetailCoverCatalog.allowed(image);}
         String sourceLabel(){
             if(themedPhoto!=null)return themedPhoto.source;
