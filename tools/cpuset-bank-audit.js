@@ -620,6 +620,12 @@ function classify(rom,bank,details=false){
                         rm<13&&adjustSource<13&&(adr>>>12&15)===rm&&p-8>=start&&
                         amount>0&&amount<=bank.bytes&&
                         origins.get(prev*2)?.size===1&&origins.get(prev*2).has(p-8);
+                // Ordinary interworking stubs may explicitly set or
+                // clear only the ISA tag in a live pointer before BX.
+                const setTag=adjustOp===0xe3800000,clearTag=adjustOp===0xe3c00000,
+                    tagAdjust=(setTag||clearTag)&&amount===1&&rm<13&&adjustSource<13&&
+                        (adr>>>12&15)===rm&&p-8>=start&&origins.get(prev*2)?.size===1&&
+                        origins.get(prev*2).has(p-8);
                 const adjust=(adjustOp===0xe2800000?1:-1)*amount,
                     relativeSource=adr&15,op=(adr&0xfffffff0)>>>0,
                     relAdd=op===((0xe08f0000|(rm<<12))>>>0),
@@ -629,7 +635,8 @@ function classify(rom,bank,details=false){
                 // Position-independent veneers use a signed table delta
                 // and the actual relocated ARM architectural PC (+8).
                 const adjusted=arithmetic?armLocalLiteralTarget(p-4,adjustSource,w(p-8),
-                    value=>(value+adjust)>>>0):relative?armLocalLiteralTarget(p-4,relativeSource,w(p-8),value=>{
+                    value=>(value+adjust)>>>0):tagAdjust?armLocalLiteralTarget(p-4,adjustSource,w(p-8),
+                        value=>(setTag?value|1:value&~1)>>>0):relative?armLocalLiteralTarget(p-4,relativeSource,w(p-8),value=>{
                         const delta=value|0;
                         return Math.abs(delta)<=bank.bytes?
                             (bank.dest+prev-start+8+(relAdd?delta:-delta))>>>0:null;

@@ -1634,6 +1634,7 @@ public final class Game {
                     if(lane==2)return io[off]&0xe0;
                     if(lane==3)return io[off]&(off==0xdf?0xff:0xf7);
                 }
+                if(off>=0x66&&off<=0x8b&&unusedPsgHalf(off&~1))return 0;
                 // Length inputs are write-only. Square duty and the wave
                 // volume/noise envelope are readable independently of them.
                 if(off==0x62||off==0x68)return io[off]&0xc0;
@@ -2365,7 +2366,16 @@ public final class Game {
             default:return 0xffff;
         }
     }
+    private static boolean unusedPsgHalf(int off){
+        switch(off){
+            // These unused halfwords have fixed-zero reads in the GBA
+            // reference. Do not extend this to arbitrary MMIO open bus.
+            case 0x66:case 0x6a:case 0x6e:case 0x76:case 0x7a:case 0x7e:case 0x86:case 0x8a:return true;
+            default:return false;
+        }
+    }
     private void setIo(int off,int val) {
+        if(off>=0x66&&off<=0x8a&&unusedPsgHalf(off))return;
         if(off==0)val&=0xfff7; // Preserve the other DISPCNT fields for every write width.
         if(off>=8&&off<=0x52)val&=displayControlMask(off);
         if(off==SIO_RCNT)val&=SIO_RCNT_MASK;
