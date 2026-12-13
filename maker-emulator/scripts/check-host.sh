@@ -61,3 +61,7 @@ python3 scripts/check-public-coop-apk.py
 "$JAVA" -m jdk.compiler/com.sun.tools.javac.Main -source 8 -target 8 -cp "$OUT" -d "$OUT" \
   tests/app/com/gitsnup/mgbaandroid/ClassicVisibleDepartureTest.java
 "$JAVA" -cp "$OUT" com.gitsnup.mgbaandroid.ClassicVisibleDepartureTest
+
+"$JAVA" -m jdk.compiler/com.sun.tools.javac.Main -source 8 -target 8 -cp "$OUT" -d "$OUT" \
+  tests/app/com/gitsnup/mgbaandroid/GamepadHeldGestureTest.java
+"$JAVA" -cp "$OUT" com.gitsnup.mgbaandroid.GamepadHeldGestureTest

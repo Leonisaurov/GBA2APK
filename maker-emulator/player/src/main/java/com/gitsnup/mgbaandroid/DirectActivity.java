@@ -483,8 +483,14 @@ public final class DirectActivity extends Activity implements InputManager.Input
         int action=e.getAction();
         if(bit==0 || (action!=KeyEvent.ACTION_DOWN && action!=KeyEvent.ACTION_UP))
             return super.dispatchKeyEvent(e);
-        if(gamepad!=null&&action==KeyEvent.ACTION_DOWN&&!e.isCanceled()&&GamepadBindings.eligible(e))gamepad.used(e.getDevice());
-        input.key(e.getDeviceId(),e.getKeyCode(),action==KeyEvent.ACTION_DOWN&&!e.isCanceled()?bit:0);
+        boolean down=action==KeyEvent.ACTION_DOWN;
+        boolean hid=e.isFromSource(InputDevice.SOURCE_GAMEPAD)||e.isFromSource(InputDevice.SOURCE_JOYSTICK)
+            ||GamepadBindings.eligible(e);
+        if(hid){
+            boolean accepted=input.hidKey(e.getDeviceId(),e.getKeyCode(),e.getDownTime(),down,
+                    e.getRepeatCount(),e.isCanceled(),bit);
+            if(accepted&&down&&!e.isCanceled()&&gamepad!=null)gamepad.used(e.getDevice());
+        }else input.key(e.getDeviceId(),e.getKeyCode(),down&&!e.isCanceled()?bit:0);
         if(display!=null)display.invalidate();
         return true;
     }

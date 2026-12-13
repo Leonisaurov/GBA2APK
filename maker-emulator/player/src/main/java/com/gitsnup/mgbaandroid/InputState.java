@@ -8,6 +8,7 @@ public final class InputState {
     private static final int H=RIGHT|LEFT,V=UP|DOWN;
     private final Map<Integer,Integer> touch=new HashMap<>();
     private final Map<Long,Integer> key=new HashMap<>();
+    private final Map<Long,Long> heldHidGesture=new HashMap<>();
     private final Map<Integer,Integer> axis=new HashMap<>(),hat=new HashMap<>();
     // A latched edge survives a short release, but only its source should
     // be retired by a controller disconnect or an Android touch cancel.
@@ -56,9 +57,26 @@ public final class InputState {
         for(Map.Entry<Integer,Integer> entry:points.entrySet())set(touch,entry.getKey(),entry.getValue());
         changed();
     }
+    private static long keyIdentity(int device,int code){return ((long)device<<32)|(code&0xffffffffL);}
     public synchronized void key(int device,int code,int k) {
-        long identity=((long)device<<32)|(code&0xffffffffL);
-        set(key,identity,k);changed();
+        set(key,keyIdentity(device,code),k);changed();
+    }
+
+    /** A retired release/repeat cannot act on a fresh gamepad press with the same Android handle. */
+    synchronized boolean hidKey(int device,int code,long downTime,boolean down,int repeat,boolean canceled,int bit){
+        long identity=keyIdentity(device,code);
+        Long live=heldHidGesture.get(identity);
+        if(down&&!canceled){
+            if(repeat!=0||bit==0||(live!=null&&downTime<=live))return false;
+            heldHidGesture.put(identity,downTime);
+            set(key,identity,bit);
+        }else{
+            if(live==null||downTime!=live)return false;
+            heldHidGesture.remove(identity);
+            set(key,identity,0);
+        }
+        changed();
+        return true;
     }
     private static int direction(float v,int prev,int neg,int pos){
         if(!Float.isFinite(v))return 0;
@@ -90,13 +108,14 @@ public final class InputState {
     }
     public synchronized void disconnect(int device) {
         key.entrySet().removeIf(e->(int)(e.getKey()>>32)==device);
+        heldHidGesture.keySet().removeIf(identity->(int)(identity>>32)==device);
         axis.remove(device);hat.remove(device);pendingDevices.remove(device);changed();
     }
     public synchronized void cancelTouch(){
         touch.clear();pendingTouch=0;changed();
     }
     public synchronized void clear(){
-        touch.clear();key.clear();axis.clear();hat.clear();pendingDevices.clear();held=pendingTouch=0;
+        touch.clear();key.clear();heldHidGesture.clear();axis.clear();hat.clear();pendingDevices.clear();held=pendingTouch=0;
     }
     public synchronized int frame(){
         // Presses shorter than a render clock tick still affect one guest frame.
