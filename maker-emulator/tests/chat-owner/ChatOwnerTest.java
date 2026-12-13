@@ -8,14 +8,14 @@ import java.util.Arrays;
 final class ChatOwnerTest {
     static void ok(boolean b){if(!b)throw new AssertionError();}
     static final class Native implements DirectCoopOwner.Core {
-        boolean exact,frozen; int menuWrites; long heartbeat,epoch; int menu,ticket,reply,action,n,commit,map=7,x=3,stage,acks,reads,publishes;
+        boolean exact,frozen,armResult=true; int armCalls,disarms; boolean cleared; Runnable onArm=()->{}; int menuWrites; long heartbeat,epoch; int menu,ticket,reply,action,n,commit,map=7,x=3,stage,acks,reads,publishes;
         byte[] next;
         Native(boolean exact){this.exact=exact;}
         public boolean exactChatProfile(){return exact;}
         public int keyboardStage(){return stage;}
         public byte[] confirmedText(){reads++;return next==null?null:next.clone();}
         public boolean ackText(long e,long t){ok(e==epoch&&t>0);acks++;return true;}
-        public boolean arm(){return true;}
+        public boolean arm(){armCalls++;onArm.run();return armResult;}
         public long[] menuPoll(){return new long[]{frozen?heartbeat:++heartbeat,0,reply,action};}
         public int nextTicket(){return ++n;}
         public boolean menuWrite(int k,int t,int f){menuWrites++;menu=k;ticket=t;return true;}
@@ -23,7 +23,7 @@ final class ChatOwnerTest {
         public boolean profile(int t,int c,byte[] name,int look){return true;}
         public long[] sample(){return new long[]{heartbeat,epoch,commit,epoch==0?1:stage==5?8:9,map,x,4,1};}
         public boolean publish(long e,long sender,int c,int seq,int map,int x,int y,int flags){epoch=e;commit=c;publishes++;return true;}
-        public void disarm(boolean clear){}
+        public void disarm(boolean clear){disarms++;cleared=clear;}
         void choose(int k,int value){ok(menu==k);reply=ticket;action=value;}
         void text(int ticket){next=ByteBuffer.allocate(13).order(ByteOrder.LITTLE_ENDIAN)
             .putInt((int)epoch).putInt(ticket).put(new byte[]{72,101,108,108,111}).array();}
@@ -249,7 +249,31 @@ final class ChatOwnerTest {
         ok(offer.A.retired()&&offer.a.menuWrites==oldWrites&&offer.y.incoming.isEmpty());
         System.out.println("PASS close during owner drain revokes a visible caption and prevents a pending offer");
     }
+    private static void bindRollsBackAnAlreadyClosedRoute(){
+        for(int cut=0;cut<5;cut++){
+            Native core=new Native(true);
+            Wire wire=new Wire(true,true);
+            DirectCoopOwner owner=new DirectCoopOwner(core,wire,s->{throw new AssertionError(s);});
+            final int mode=cut;
+            if(cut==1||cut==2)core.onArm=wire::close;
+            if(cut==2||cut==3)core.armResult=false;
+            boolean eligible=owner.startAndBind(()->{
+                if(mode==0)wire.close();
+                return true;
+            });
+            if(cut==1&&(eligible||!owner.retired()||core.disarms!=1||core.cleared))
+                throw new AssertionError("known close during native arm admitted an owner or failed exact rollback");
+            ok(core.armCalls==(cut==0?0:1));
+            ok(cut==4?eligible&&!wire.closed():!eligible&&wire.closed());
+            if(cut==1)owner.retire(true); // A retired attempt must not tear down anything twice.
+            ok(core.disarms==(cut==1?1:0));
+            ok(core.menuWrites==0&&core.publishes==0);
+            if(cut==4){owner.pulse(1);ok(!owner.retired());owner.retire(true);ok(core.disarms==1&&core.cleared);}
+        }
+        System.out.println("PASS link close during native arm rolls back the exact owner before gameplay");
+    }
     public static void main(String[] args){
+        bindRollsBackAnAlreadyClosedRoute();
         freshOrderedSceneRefreshesChatInSamePulse();
         closeObservedInsideDrainRetiresTheField();
         backlogDoesNotRenewPresentation();

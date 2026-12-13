@@ -27,3 +27,11 @@ and one explicit outbox send. It also checks replay, the fixed 20-second limit,
 close/reconnect with a new epoch, no negotiation and no contact. A remote
 START can suspend the peer scene timer but not this guest's heartbeat watchdog.
 The fixture does not exercise a real game ROM, a socket, JNI or Android.
+
+## Attach rollback
+
+The owner fixture closes the route before native arm, during successful or
+failed arm, and covers failure with a live route and a healthy attach. Only
+a successful arm followed by a known close is disarmed on failed attach;
+it never publishes a menu or scene and cannot be disarmed twice. This
+models EOF at the owner boundary, not physical network or JNI timing.

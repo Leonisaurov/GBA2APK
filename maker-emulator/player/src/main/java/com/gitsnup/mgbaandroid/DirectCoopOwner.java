@@ -141,9 +141,13 @@ final class DirectCoopOwner {
         try{
             // A verified socket may have closed while Activity queued this callback.
             // Do not arm the core on a failed transport startup.
-            bound=start.getAsBoolean()&&!link.closed()&&core.arm();
-            return bound;
-        }finally{if(!bound)link.close();}
+            if(!start.getAsBoolean()||link.closed()||!core.arm())return false;
+            // Native admission can overlap the transport reader observing EOF.
+            // Roll back this arm before Activity can expose the owner or its UI.
+            if(link.closed()){retire(false);return false;}
+            bound=true;
+            return true;
+        }finally{if(!bound&&!retired)link.close();}
     }
     private void newMenu(int kind,int frames,long heartbeat,long retainedReply)throws IOException{
         // Guest replies outlive a TLS session. Never publish a ticket already present in guest reply.
