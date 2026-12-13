@@ -302,6 +302,70 @@ function irqTimerMmioCuts(blocks,rom,mixedTimerPrefix=false){
   return out;
 }
 
+// Opt-in cuts around ordinary immediate LDRH, where a live base may resolve
+// to the timer bank. No address speculation: the original read still uses
+// its guest register. Restrict the whole block to recognized scalar forms.
+function observedHalfwordCuts(blocks,rom){
+  const keys=new Set(blocks.map(b=>b.key)),out=[],ROM=0x08000000;
+  for(const b of blocks){
+    const isa=b.key&1,width=isa?2:4,base=b.key&~1,parts=[];
+    let p=null,ok=b.aliasOf===undefined&&b.byteCopyCycles===undefined&&base>=ROM;
+    if(ok)for(const line of b.lines){
+      const m=/^\s*\/\* (0x[0-9a-f]+):/i.exec(line);
+      if(m){
+        const at=Number(m[1]);
+        if(at!==base+parts.length*width||at-ROM+width>rom.length){ok=false;break;}
+        p={at,lines:[line]};parts.push(p);
+      }else if(p)p.lines.push(line);
+      else if(line.trim()){ok=false;break;}
+    }
+    if(!ok||parts.length<3||parts.length>40){out.push(b);continue;}
+    const bounds=new Set([0,parts.length]);
+    for(let j=0;j<parts.length&&ok;j++){
+      const p=parts[j],off=p.at-ROM,w=isa?rom.readUInt16LE(off):rom.readUInt32LE(off);
+      const code=p.lines.slice(1).map(l=>lower(l,b.key).trim()).filter(Boolean);
+      if(!isa&&!isPcSet(code.shift()||"",p.at+8)){ok=false;break;}
+      if(code.length!==1){ok=false;break;}
+      const actual=code[0];
+      if(j===parts.length-1){
+        const isBranch=isa?(w&0xf800)===0xe000:(w>>>24)===0xea;
+        const target=p.at+(isa?4+((w<<21)>>20):8+((w<<8)>>6));
+        const branch=/^R\[15\] = (0x[0-9a-f]+); if\(g\.endBlock\(\)\)return;$/.exec(actual);
+        ok=isBranch&&branch!==null&&Number(branch[1])===target;
+      }else if(isa){
+        if(w===0x46c0){ok=actual==="R[8] = R[8];";continue;}
+        if((w&0xf000)!==0x8000){ok=false;break;}
+        const rb=(w>>>3)&7,rd=w&7,disp=((w>>>6)&31)*2,read=(w&0x800)!==0;
+        ok=actual===(read?`R[${rd}] = g.ldrh((R[${rb}] + ${disp}));`:`g.wh((R[${rb}] + ${disp}), (short)R[${rd}]);`);
+        if(ok&&read){bounds.add(j);bounds.add(j+1);}
+      }else{
+        if(w===0xe1a08008){
+          ok=actual==="g.alu(13,0,8,g.shift(8,0,0,false),false,false,false);";continue;
+        }
+        // Unconditional, preindexed positive immediate with no writeback.
+        if(((w&0xffe000f0)>>>0)!==0xe1c000b0){ok=false;break;}
+        const rb=(w>>>16)&15,rd=(w>>>12)&15,disp=((w>>>4)&0xf0)|(w&15),read=(w&0x100000)!==0;
+        if(rb>=13||rd>=13){ok=false;break;}
+        const head=`{ int _b${rb}=R[${rb}]; `;
+        ok=actual===(read?`${head}R[${rd}] = (int)g.ldrh((_b${rb} + ${disp})); }`:
+          `${head}g.wh((_b${rb} + ${disp}), (short)R[${rd}]); }`);
+        if(ok&&read){bounds.add(j);bounds.add(j+1);}
+      }
+    }
+    const cuts=[...bounds].sort((a,b)=>a-b);
+    if(!ok||cuts.length<3||cuts.slice(1,-1).some(j=>keys.has(parts[j].at|isa))){
+      out.push(b);continue;
+    }
+    for(let i=1;i<cuts.length;i++){
+      const begin=cuts[i-1],end=cuts[i],key=parts[begin].at|isa;
+      const lines=parts.slice(begin,end).flatMap(p=>p.lines);
+      if(end<parts.length)lines.push(`R[15] = ${hex(parts[end].at)};`);
+      keys.add(key);out.push({...b,key,lines,ninstr:end-begin});
+    }
+  }
+  return out;
+}
+
 // Only unshifted, non-writeback register offset scalar transfers. The
 // generated guest operation remains unchanged apart from its timing wrapper.
 function workramBeatOperation(rom,off,thumb){
@@ -313,16 +377,18 @@ function workramBeatOperation(rom,off,thumb){
   return kind&&((op>>>16)&15)<13&&((op>>>12)&15)<13&&(op&15)<13?kind:null;
 }
 
-module.exports = function emit(dir, rom, entry, blocks, noCartridge, cartFetchTiming, stackFlashLoops=false,strings=[],stringCopies=[],cpuCheckpoints=false,irqScalarBoundaries=false,irqTimerMmioBoundaries=false,experimentalLeaf=null,mixedTimerPrefix=false,fragmentedThumbEntry=false,workramBeatAccounting=false,strictHighCpuReads=false) {
+module.exports = function emit(dir, rom, entry, blocks, noCartridge, cartFetchTiming, stackFlashLoops=false,strings=[],stringCopies=[],cpuCheckpoints=false,irqScalarBoundaries=false,irqTimerMmioBoundaries=false,experimentalLeaf=null,mixedTimerPrefix=false,fragmentedThumbEntry=false,workramBeatAccounting=false,strictHighCpuReads=false,observeHalfwordBoundaries=false) {
   if(fragmentedThumbEntry&&(!noCartridge||experimentalLeaf))throw Error("Registro WRAM requiere Java ordinario sin cartucho");
   if(mixedTimerPrefix&&!irqTimerMmioBoundaries)throw Error("Prefijo mixto requiere límites de temporizador");
   if(experimentalLeaf&&irqTimerMmioBoundaries)throw Error("No se pueden combinar ambos modos experimentales");
   if(experimentalLeaf&&(!noCartridge||cartFetchTiming||cpuCheckpoints||irqScalarBoundaries))
     throw Error("alcance experimental requiere despacho Java ordinario sin cartucho");
+  if(observeHalfwordBoundaries&&(!noCartridge||!cartFetchTiming||cpuCheckpoints||irqScalarBoundaries||irqTimerMmioBoundaries||experimentalLeaf||fragmentedThumbEntry))
+    throw Error("Límites de media palabra requieren Java sin cartucho y una partición independiente");
   fs.mkdirSync(dir, {recursive:true});
   if (fs.readdirSync(dir).some(n => n === "Program.java" || /^JavaBlock\d+\.java$/.test(n)))
     throw Error("Use an empty directory for --java-dir");
-  const sorted = (irqTimerMmioBoundaries?irqTimerMmioCuts(blocks,rom,mixedTimerPrefix):irqScalarBoundaries?irqScalarCuts(blocks,rom):blocks.slice()).sort((a,b) => (a.key>>>0) - (b.key>>>0));
+  const sorted = (observeHalfwordBoundaries?observedHalfwordCuts(blocks,rom):irqTimerMmioBoundaries?irqTimerMmioCuts(blocks,rom,mixedTimerPrefix):irqScalarBoundaries?irqScalarCuts(blocks,rom):blocks.slice()).sort((a,b) => (a.key>>>0) - (b.key>>>0));
   const groups = [];
   for (let i=0;i<sorted.length;i+=128) groups.push(sorted.slice(i,i+128));
   let privateShard=null;

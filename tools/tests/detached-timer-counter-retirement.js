@@ -30,6 +30,16 @@ for(const work of [2,6,10])for(const split of [0,1]){
     emit(0xe1c030b6,0x80c3); // completion marker
     emit(0xeafffffe,0xe7fe);
 }
+// These PC-dependent moves are valid instructions, but not approved
+// by this recognizer. A valid LDRH later in the block must not cause a cut.
+rom.writeUInt32LE(0xe1a0800f,0x2600); // MOV r8, pc
+rom.writeUInt32LE(0xe1d120b0,0x2604);
+rom.writeUInt32LE(0xe1c020b0,0x2608);
+rom.writeUInt32LE(0xeafffffe,0x260c);
+rom.writeUInt16LE(0x46f8,0x2700); // MOV r8, pc
+rom.writeUInt16LE(0x880a,0x2702);
+rom.writeUInt16LE(0x8002,0x2704);
+rom.writeUInt16LE(0xe7fe,0x2706);
 const parse=out=>out.split("\n").map(row=>row.split(" ").map(Number));
 const delta=([a,b,c])=>[b-a,c-b];
 try{
@@ -37,7 +47,7 @@ try{
     const probe=path.join(tmp,"TimerCounterRetirement.java");
     fs.writeFileSync(cart,rom);
     fs.writeFileSync(vectors,cases.map(c=>c.key.toString(16)).join("\n")+"\n");
-    fs.writeFileSync(profile,JSON.stringify({seeds:cases.map(c=>c.key),relocations:[],observed:[]}));
+    fs.writeFileSync(profile,JSON.stringify({seeds:[...cases.map(c=>c.key),B+0x2600,B+0x2701],relocations:[],observed:[]}));
     fs.writeFileSync(probe,`
 package com.gba2apk.game;
 import java.nio.file.Files;
@@ -54,6 +64,17 @@ final class TimerCounterRetirement {
             g.stepLogicFrame(400000);
             if(g.rh(out+6)!=0x1234)throw new AssertionError("incomplete "+s);
             System.out.printf("%d %d %d%n",g.rh(out),g.rh(out+2),g.rh(out+4));
+            if(a.length==2){
+                // The very same dynamic halfword instructions must still
+                // read real EWRAM when given a non-MMIO base.
+                Game h=new Game(new byte[0]);
+                h.R[15]=k&~1;h.CPSR=0xdf|((k&1)<<5);
+                h.R[0]=out;h.R[1]=out+0x100;h.R[3]=0x1234;
+                h.wh(out+0x100,0xabcd);
+                h.stepLogicFrame(400000);
+                if(h.rh(out)!=0xabcd||h.rh(out+2)!=0xabcd||h.rh(out+4)!=0xabcd||h.rh(out+6)!=0x1234)
+                    throw new AssertionError("wrong dynamic EWRAM read "+s);
+            }
         }
     }
 }`);
@@ -64,7 +85,8 @@ final class TimerCounterRetirement {
         assert(delta(stock[i]).every(d=>d>c.work),"stock advances through each executed sequence");
     });
     const builds=[["ordinary",[]],["cart-fetch",["--cart-fetch-timing"]],
-        ["timer-mmio-boundaries",["--cart-fetch-timing","--irq-timer-mmio-boundaries"]]];
+        ["timer-mmio-boundaries",["--cart-fetch-timing","--irq-timer-mmio-boundaries"]],
+        ["halfword-boundaries",["--cart-fetch-timing","--observe-halfword-boundaries"]]];
     for(let i=0;i<builds.length;i++){
         const gen=path.join(tmp,"gen"+i);
         run(process.execPath,["tools/recompiler.js",cart,"2048","--profile",profile,"--java-dir",gen,
@@ -78,7 +100,14 @@ final class TimerCounterRetirement {
         fs.mkdirSync(classes);
         run(java,["-Xmx260m","-XX:ActiveProcessorCount=2","-m","jdk.compiler/com.sun.tools.javac.Main",
             "-source","8","-target","8","-d",classes,...src(gen),...src(path.join(root,"java/src/com/gba2apk/game")),probe]);
-        const guest=parse(run(java,["-Xmx96m","-cp",classes,"com.gba2apk.game.TimerCounterRetirement",vectors]));
+        const observed=builds[i][0]==="halfword-boundaries";
+        if(observed){
+            const code=src(gen).map(n=>fs.readFileSync(n,"utf8")).join("\n");
+            for(const key of [B+0x2604,B+0x2608,B+0x2703,B+0x2705])
+                assert(!code.includes("case 0x"+key.toString(16)+":"),"unsafe continuation emitted");
+        }
+        const guest=parse(run(java,["-Xmx96m","-cp",classes,"com.gba2apk.game.TimerCounterRetirement",vectors,
+            ...(observed?["ewram-control"]:[])]));
         assert.equal(guest.length,cases.length);
         let flat=0;
         for(let j=0;j<cases.length;j++){
@@ -90,6 +119,7 @@ final class TimerCounterRetirement {
             else assert(jd.every(d=>d>0),"split control or partial change must advance");
             console.log(JSON.stringify({build:builds[i][0],...c,stock:delta(stock[j]),java:jd}));
         }
+        if(builds[i][0]==="halfword-boundaries")assert.equal(flat,0,"new opt-in must preserve timer progress");
         totalCollapsed+=flat;
         console.log(`APKC_GBA_TIMER_COUNTER_RETIREMENT_DIAGNOSTIC ${builds[i][0]} ${flat}/${cases.length/2} merged paths collapsed`);
     }

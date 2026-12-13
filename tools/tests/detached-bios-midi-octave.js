@@ -30,7 +30,7 @@ try{
         for(let note=0;note<=120;note+=12)for(const w of [0,31,32767,65537,0x7fffffff,0x80000001,0xffffffbf,0xffffffff])
             row(ram,note,0,w,true);
         for(const [addr,note,fine] of [[ram+1,60,0],[ram+4,60,0],[0x02040000,60,0],[0x03008000,60,0],
-            [0x08000600,60,0],[0x04000000,60,0],[ram,118,248],[ram,61,0],[ram,120,1],
+            [0x08000600,60,0],[0x04000000,60,0],
             [ram,-1,0],[ram,128,0],[ram,60,256]])row(addr,note,fine,2340464,false);
     }
     const rom=path.join(d,"fixture.gba"),vectors=path.join(d,"vectors"),profile=path.join(d,"profile.json"),

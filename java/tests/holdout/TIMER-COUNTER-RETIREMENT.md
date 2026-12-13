@@ -1,0 +1,30 @@
+# Dynamic halfword observation (opt-in)
+
+`--observe-halfword-boundaries` is an experimental AOT partition pass for
+detached Java with `--cart-fetch-timing`. It is independent of
+`--irq-timer-mmio-boundaries`; both cannot run together. The ordinary build is
+unchanged.
+
+The pass admits contiguous ROM blocks of 3–40 original guest instructions:
+standalone immediate LDRH/STRH without writeback or PC/SP/LR operands, exact
+no-op MOV, and a direct unconditional B. It compares each encoded operation
+with its already emitted Java, rejects aliases, auxiliary statements, missing
+fallthrough provenance, and existing continuation-key collisions. Each cut
+is placed around a halfword read and uses the real next guest instruction
+address in the same ARM/Thumb state. It keeps effective address and result
+calculation in the original operation (e.g. EWRAM remains EWRAM). No opcode is
+decoded at runtime.
+
+The regular scheduler can now advance the devices and evaluate pending IRQ
+at these boundaries. This is not an instruction-timing model: native and
+Java Timer0 count deltas still differ; firmware IRQ delivery and hardware
+timing were not validated here. The proof only measures the authored
+straight-line function, not general retail ROMs or Android.
+
+Run `bash tools/tests/check-timer-counter-retirement-mgba.sh SOURCE STATIC_BUILD`.
+The four generated builds compare the same fixture to pinned stock mGBA.
+They report collapsed reads as a diagnostic (or a failure with
+`REQUIRE_TIMER_COUNTER_RETIREMENT=1`, including the ordinary baseline).
+The new opt-in must advance between reads in all candidate sequences. The
+fixture also checks that the same dynamic halfword accesses still return raw
+EWRAM data and that PC-dependent instructions make the whole block ineligible.

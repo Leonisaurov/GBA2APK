@@ -1009,23 +1009,28 @@ public final class Game {
                 // resampling are outside this host PCM model.
                 put16(io,0x88,(raw16(io,0x88)&0xc000)|(R[0]==0?0:0x200));
                 return;
-            case 0x1f:biosMidiOctave();return;
+            case 0x1f:biosMidiKey2Freq();return;
             default:unsupported("BIOS SWI "+Integer.toHexString(no)+" en "+Integer.toHexString(address));
         }
     }
 
-    private void biosMidiOctave(){
+    private strictfp void biosMidiKey2Freq(){
         int wave=R[0],key=R[1],fine=R[2];
         // A detached WAV index cannot stand for unproved ROM data. Keep this
         // profile to aligned canonical WRAM, outside the BIOS reservation.
         if((wave&3)!=0||!((wave>=0x02000000&&wave<=0x0203fff8)||
                 (wave>=0x03000000&&wave<=0x03007df8))||key<0||key>127||fine<0||fine>255)
             unsupported("BIOS MidiKey2Freq: cabecera WRAM o tono fuera de rango");
-        // Stock GBA HLE computes exp2f with single precision. Limit this
-        // path to exact powers of two, where libm variation cannot alter
-        // the result; fine pitches need an independent rounding contract.
-        if(fine!=0||key%12!=0)unsupported("BIOS MidiKey2Freq: tono fuera de una octava exacta");
-        int scale=1<<((180-key)/12);
+        final float exponent=(180f-key-fine/256f)/12f;
+        float scale=(float)StrictMath.pow(2.0,exponent);
+        // The pinned Linux mGBA HLE calls glibc exp2f. Across the complete
+        // MIDI byte domain there are 25 inputs where that implementation
+        // rounds one float upward relative to strict double pow cast to float.
+        // Capture the reference's arithmetic deterministically, not the host
+        // JVM's libm; this is not a physical BIOS or universal libm claim.
+        if((fine==234&&key<=80&&key%12==8)||(fine==248&&key%12==10)
+          ||(fine==73&&key>=87&&key%12==3)||(fine==197&&key>=89&&key%12==5))
+            scale=Float.intBitsToFloat(Float.floatToRawIntBits(scale)+1);
         R[0]=(int)((float)Integer.toUnsignedLong(rw(wave+4))/scale);
     }
 

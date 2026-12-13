@@ -73,7 +73,7 @@ try{
         const original=path.join(runtime,"Game.java"), overlay=path.join(temp,"Game.java");
         const marker="    private static final int[] ARC_COEFFICIENTS";
         const src=fs.readFileSync(original,"utf8")
-            .replace(/^            case 0x1f:biosMidiOctave\(\);return;\n/m,"");
+            .replace(/^            case 0x1f:biosMidi(?:Octave|Key2Freq)\(\);return;\n/m,"");
         const fallback='            default:unsupported("BIOS SWI ';
         assert.equal(src.split(marker).length,2);
         assert.equal(src.split(fallback).length,2);
