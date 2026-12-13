@@ -5,6 +5,25 @@ import static app.gbamaker.maker.CoverProvider.*;
 
 public final class CoverComparisonTest {
     private static void check(boolean value,String note){if(!value)throw new AssertionError(note);}
+    private static void sourceBackpressure(){
+        CoverComparison<String> comparison=new CoverComparison<>();
+        CoverComparison.Batch<String> prior=comparison.record(LIBRETRO,"Spain",Arrays.asList("cached","missing"),null);
+        prior.keepPreview(0,new byte[]{1});
+        CoverComparison.Batch<String> commons=comparison.record(WIKIMEDIA,"Spain",Collections.singletonList("independent"),null);
+        CoverComparison.Failure limit=CoverComparison.Failure.from(new CoverGalleryPlan.Throttled());
+        comparison.failure(LIBRETRO,"Spain",limit);
+        check(prior.heading().contains("Límite de consultas")&&prior.heading().contains("anteriores"),"rate limit not mislabeled as offline");
+        check(!prior.canFetchPreviews()&&prior.previews[0]!=null&&prior.previews[1]==null&&commons.canFetchPreviews(),
+            "do not retry thumbnails for a rate-limited source, keep cached pixels and other sources");
+        CoverComparison.Failure timeout=CoverComparison.Failure.from(new java.net.SocketTimeoutException("untrusted request"));
+        comparison.failure(LIBRETRO,"Europe",timeout);
+        CoverComparison.Batch<String> empty=comparison.groups().get(0);
+        check(empty.items.isEmpty()&&empty.heading().contains("tardó demasiado")&&!empty.heading().contains("untrusted"),
+            "time limit has a safe distinct explanation, no stale match");
+        check(comparison.record(LIBRETRO,"Spain",Collections.singletonList("fresh"),null).canFetchPreviews(),
+            "a successful explicit retry resumes thumbnail loading");
+        System.out.println("PASS cover rate limits retain previews and defer only their provider");
+    }
     private static void sourceFeedback(){
         CoverComparison<String> comparison=new CoverComparison<>();
         check(comparison.status(0,0,0,0).isEmpty(),"before any consultation");
@@ -57,6 +76,7 @@ public final class CoverComparisonTest {
     public static void main(String[] args){
         commonsRegionRetry();
         sourceFeedback();
+        sourceBackpressure();
         CoverComparison<String> gallery=new CoverComparison<>();
         check(!gallery.hasConsulted()&&gallery.groups().isEmpty(),"unconsented source not shown or fetched");
         List<String> offered=new ArrayList<>(Arrays.asList("Esmeralda Spain front","Esmeralda Spain title","Esmeralda Spain snap"));

@@ -201,6 +201,33 @@ public final class DirectLinkLoopbackCutTest {
             check(p.in.read()==-1,"second-round timeout closes wire");
         }
     }
+    static void bufferedAnswerGetsItsTurnAtDeadline(boolean answered)throws Exception{
+        int[] pixels=new int[1];
+        DirectLinkFrameExitTest.Core core=new DirectLinkFrameExitTest.Core();
+        DirectLinkOwner link=new DirectLinkOwner(core);
+        try(Pair p=new Pair()){
+            check(link.start(1,0,p.channel),"start lagged owner");
+            p.send(mode(1,true));core.start();
+            check(link.render(1,0,pixels,100)==DirectLinkOwner.PENDING,"offer starts at 100 ms");
+            expect(p,DirectLinkOwner.MODE,1,1);
+            expect(p,DirectLinkOwner.OFFER,1,0x1122);
+            DirectLanWire.Event[] queued=new DirectLanWire.Event[16];
+            java.util.Arrays.fill(queued,mode(1,true));
+            if(answered)queued[15]=answer(1,0x6c43);
+            p.send(queued); // Full receive queue before the deadline check.
+            int result=link.render(1,0,pixels,1600);
+            if(answered){
+                check(result==1&&pixels[0]==0x6c43&&core.accepts==1&&link.running()
+                        &&core.cancels==0&&core.peers==1,"already queued answer must not expire behind readiness notices");
+                check(link.render(1,0,pixels,1601)==2&&core.accepts==1,"buffered answer may not complete twice");
+                link.stop();
+            }else{
+                check(result==DirectLinkOwner.SOLO&&core.accepts==0&&core.frames==0&&!link.running()
+                        &&link.status().contains("no respondió"),"a full queue without an answer still expires on time");
+            }
+            check(core.cancels==1&&p.in.read()==-1,"deadline scenario retires exactly once");
+        }
+    }
     public static void main(String[] args)throws Exception{
         Core core=new Core();
         DirectLinkOwner link=new DirectLinkOwner(core);
@@ -226,6 +253,9 @@ public final class DirectLinkLoopbackCutTest {
         leaveOrTimeoutWithoutFin(true);leaveOrTimeoutWithoutFin(false);
         completeOldClockBeforeNewEpoch();
         backToBackClockGetsOwnTimeout();
+        bufferedAnswerGetsItsTurnAtDeadline(true);
+        bufferedAnswerGetsItsTurnAtDeadline(false);
+        System.out.println("PASS Link checks the full buffered receive batch before expiring, but notices do not extend the deadline");
         System.out.println("PASS Link back-to-back host clocks have independent timeouts; refused answers cannot extend wait");
         System.out.println("PASS Link TCP cable-menu exit preserves accepted frame and fences old words across same-wire reentry");
         System.out.println("PASS Link voluntary leave vs live unanswered offer timeout; pending reservation released once");

@@ -18,7 +18,9 @@ final class GamepadProfile {
     static float axis(float v,float min,float max,float flat) {
         if(!Float.isFinite(v)||!Float.isFinite(min)||!Float.isFinite(max)||
            !Float.isFinite(flat)||min>=max||flat<0)return 0;
-        float center=min<=0&&max>=0?0:(min+max)*.5f;
+        // Signed axes use the reported zero. Zero is not a neutral
+        // position when it is an endpoint of a raw directional range.
+        float center=min<0&&max>0?0:(float)(((double)min+max)*.5);
         float delta=v-center;
         if(!Float.isFinite(delta)||Math.abs(delta)<=flat)return 0;
         float span=delta>0?max-center:center-min;

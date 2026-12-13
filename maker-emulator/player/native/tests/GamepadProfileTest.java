@@ -18,6 +18,21 @@ public final class GamepadProfileTest {
         expect(GamepadProfile.axis(-20,-2,1,.01f)==-1);
         expect(GamepadProfile.axis(10,0,10,.01f)==1);
         expect(GamepadProfile.axis(15,10,20,.01f)==0);
+        // A directional axis spans both sides of center even when Android
+        // gives us a nonnegative/raw range instead of a signed range.
+        for(float[] range:new float[][]{{0,255},{-255,0},{32,224}}){
+            float lo=range[0],hi=range[1],center=(lo+hi)*.5f;
+            expect(GamepadProfile.axis(lo,lo,hi,3)==-1);
+            expect(GamepadProfile.axis(center,lo,hi,3)==0);
+            expect(GamepadProfile.axis(center+2,lo,hi,3)==0);
+            expect(GamepadProfile.axis(hi,lo,hi,3)==1);
+        }
+        InputState rawStick=new InputState();
+        rawStick.motion(7,GamepadProfile.axis(0,0,255,3),GamepadProfile.axis(255,0,255,3),0,0);
+        expect(rawStick.frame()==(LEFT|DOWN));
+        rawStick.motion(7,GamepadProfile.axis(128,0,255,3),GamepadProfile.axis(127,0,255,3),0,0);
+        expect(rawStick.frame()==0);
+        rawStick.disconnect(7);expect(rawStick.frame()==0);
         expect(GamepadProfile.axis(Float.NaN,-1,1,0)==0);
         expect(GamepadProfile.axis(1,1,1,0)==0);
         expect(GamepadProfile.axis(1,-1,1,Float.NaN)==0);

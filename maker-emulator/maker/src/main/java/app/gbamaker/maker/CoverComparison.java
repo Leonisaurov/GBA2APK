@@ -5,6 +5,18 @@ import java.util.*;
 /** Per-game comparison of voluntarily consulted sources. Owned by the UI thread. */
 final class CoverComparison<T> {
     enum State { READY,EMPTY,FAILED }
+    enum Failure {
+        UNAVAILABLE("Fuente no disponible"), TIMEOUT("La fuente tardó demasiado"),
+        RATE_LIMITED("Límite de consultas; reintenta más tarde");
+
+        final String description;
+        Failure(String description){this.description=description;}
+        static Failure from(Exception trouble){
+            if(trouble instanceof CoverGalleryPlan.Throttled)return RATE_LIMITED;
+            if(trouble instanceof java.net.SocketTimeoutException)return TIMEOUT;
+            return UNAVAILABLE;
+        }
+    }
     static final class Batch<T> {
         final CoverProvider source;
         final String query;
@@ -12,6 +24,13 @@ final class CoverComparison<T> {
         final byte[][] previews;
         String note;
         State state;
+        private Failure failure;
+        boolean canFetchPreviews(){return failure!=Failure.RATE_LIMITED;}
+        String heading(){
+            String suffix=state==State.FAILED?(note==null?Failure.UNAVAILABLE.description:note):
+                items.isEmpty()?"Sin resultados":note;
+            return suffix==null?source.label:source.label+" · "+suffix;
+        }
         Batch(CoverProvider source,String query,List<T> candidates,String note){
             this.source=source;this.query=query;this.note=note;
             this.items=Collections.unmodifiableList(new ArrayList<>(
@@ -42,12 +61,17 @@ final class CoverComparison<T> {
         bySource.put(source,batch);
         return batch;
     }
+    void failure(CoverProvider source,String query,Failure reason){
+        failure(source,query,reason.description);
+        bySource.get(source).failure=reason;
+    }
     void failure(CoverProvider source,String query,String note){
         Batch<T> existing=bySource.get(source);
         if(existing==null||!existing.query.equals(query))
             existing=record(source,query,Collections.emptyList(),note);
         else existing.note=existing.items.isEmpty()?note:note+" Se conservan los resultados anteriores.";
         existing.state=State.FAILED;
+        existing.failure=null;
     }
     String status(int ready,int waiting,int unavailable,int pending){
         int failed=0;

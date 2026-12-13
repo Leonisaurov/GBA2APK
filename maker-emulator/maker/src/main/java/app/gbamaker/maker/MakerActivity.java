@@ -883,12 +883,14 @@ public final class MakerActivity extends Activity {
                 ProviderQuery query=item.getValue();
                 tasks.add(coverWorkers.submit(()->{
                     CoverSearchResponse response=null;
+                    CoverComparison.Failure reason=CoverComparison.Failure.UNAVAILABLE;
                     try{response=query.search.run();}
-                    catch(Exception ignored){/* A failed source does not hide the others. */}
+                    catch(Exception failure){reason=CoverComparison.Failure.from(failure);}
                     final CoverSearchResponse completed=response;
+                    final CoverComparison.Failure sourceFailure=reason;
                     runOnUiThread(()->{
                         if(epoch!=searchEpoch||!isOpen())return;
-                        if(completed==null)stage.coverComparison.failure(provider,query.comparisonKey,"No se pudo conectar");
+                        if(completed==null)stage.coverComparison.failure(provider,query.comparisonKey,sourceFailure);
                         else stage.coverComparison.record(provider,query.comparisonKey,completed.cards,completed.note);
                         render(--remaining[0]);
                     });
@@ -921,14 +923,14 @@ public final class MakerActivity extends Activity {
             setStatus(stage.coverComparison.status(ready,waiting,unavailable,pendingSources),searching);
         }
         private void renderBatch(CoverComparison.Batch<CoverCatalog.Cover> batch){
-            String hint=batch.state==CoverComparison.State.FAILED?(batch.items.isEmpty()?" · Sin conexión":" · Sin conexión, resultados anteriores"):
-                batch.items.isEmpty()?" · Sin resultados":batch.note==null?"":" · "+batch.note;
-            galleryHeading(remote,batch.source.label+hint);
+            galleryHeading(remote,batch.heading());
             LinearLayout row=null;
             CoverTile[] tiles=new CoverTile[batch.items.size()];
             boundTiles.put(batch,tiles);
             boolean[] missing=unavailableTiles.computeIfAbsent(batch,key->new boolean[tiles.length]);
+            boolean permitDownload=batch.canFetchPreviews();
             for(int i=0;i<tiles.length;i++){
+                if(!permitDownload&&batch.previews[i]==null)missing[i]=true;
                 if(i%2==0)row=galleryRow(remote);
                 CoverCatalog.Cover cover=batch.items.get(i);
                 CoverTile tile=new CoverTile(row,cover.name(),missing[i]?"No disponible":"Cargando…");
@@ -936,7 +938,7 @@ public final class MakerActivity extends Activity {
                 if(batch.previews[i]!=null)showComparedTile(stage,owner,use,batch,tile,cover,batch.previews[i]);
             }
             if(tiles.length%2!=0)gallerySpacer(row);
-            if(tiles.length==0)return;
+            if(tiles.length==0||!permitDownload)return;
             int epoch=searchEpoch;
             // One batch load per generation. Bind to the current tiles even if another provider just finished.
             if(!loadingBatches.add(batch))return;

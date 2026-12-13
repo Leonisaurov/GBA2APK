@@ -7,7 +7,9 @@ final class DirectLinkOwner {
     static final int MODE=0,OFFER=1,ANSWER=2;
     static final int SOLO=-1,PENDING=-2;
     static final int NATIVE_LOCAL=-1,NATIVE_WAIT=-2,NATIVE_YIELD=-3,NATIVE_END=-4,NATIVE_BAD=-5;
-    private static final int MAX_IO=8,MAX_BAD=16,MAX_SLICES=20,STEPS=4096;
+    // Both wire adapters buffer at most 16 inbound events. A reply already in
+    // that batch needs a chance before a waiting clock can expire.
+    private static final int RX_BATCH=16,MAX_IO=8,MAX_BAD=16,MAX_SLICES=20,STEPS=4096;
     private static final long MY_BUDGET_NS=4_000_000L,WAIT_TIMEOUT_MS=1500L;
 
     static final class Packet {
@@ -130,7 +132,7 @@ final class DirectLinkOwner {
     }
     private boolean recv() {
         if(peerLeftDuringClock)return true;
-        for(int n=0;n<MAX_IO;n++){
+        for(int n=0;n<RX_BATCH;n++){
             Packet p=channel.poll();
             if(p==null)return true;
             if(!p.valid())return fail("Llegó un paquete de enlace no válido");
