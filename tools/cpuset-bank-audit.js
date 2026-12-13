@@ -487,6 +487,23 @@ function classify(rom,bank,details=false){
                     unresolved.add(bank.dest+p-start+1);
                 }
                 next=false;
+            }else if((instr&0xffc7)===0x4487&&prev===p-2&&p-4>=start&&
+                (h(prev)&0xf700)===(0x3000|((instr>>>3)&7)<<8)&&
+                (h(p-4)&0xff00)===(0x2000|((instr>>>3)&7)<<8)&&
+                origins.get(prev*2+1)?.size===1&&origins.get(prev*2+1).has(p-4)){
+                // MOVS immediate; ADDS/SUBS immediate; ADD PC. Preserve
+                // both live flag-setting operations and admit only the exact
+                // computed displacement at the Thumb PC+4 consumer.
+                const a=h(p-4)&255,b=h(prev)&255;
+                const delta=a+((h(prev)&0x0800)?-b:b),target=p+4+(delta&~1),rm=(instr>>>3)&7;
+                if(target>=start&&target+2<=end&&(target+2<=p-4||target>=p+2)){
+                    links.set(prev*2+1,p-4);links.set(key,prev);edge(target,true);
+                    guardedCalls.push({offset:p-start,reg:rm,targets:[delta>>>0]});
+                }else{
+                    findings.add("desplazamiento Thumb copiado fuera de límite");
+                    unresolved.add(bank.dest+p-start+1);
+                }
+                next=false;
             }else if((instr&0xffc7)===0x4487){
                 const rm=(instr>>>3)&7,local=thumbLocalLiteralDisplacement(p,rm,prev);
                 if(local){
