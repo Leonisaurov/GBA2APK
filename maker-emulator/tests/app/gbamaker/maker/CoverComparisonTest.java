@@ -63,6 +63,27 @@ public final class CoverComparisonTest {
         check(query.previews[0]==null,"never retain a previous region or query");
         System.out.println("PASS refreshed cover order reuses only unique unchanged provider previews");
     }
+    private static void dismissedSearchRestoresRetainedThumbnailEligibility(){
+        CoverComparison<String> gallery=new CoverComparison<>();
+        CoverComparison.Batch<String> good=gallery.record(LIBRETRO,"Spain",Arrays.asList("cached","missing"),null);
+        good.keepPreview(0,new byte[]{21});
+        CoverComparison.Batch<String> throttled=gallery.record(WIKIMEDIA,"Spain",Collections.singletonList("with cooldown"),null);
+        check(gallery.thumbnailThrottled(throttled),"witness a current throttled source");
+        EnumMap<CoverProvider,String> selection=new EnumMap<CoverProvider,String>(CoverProvider.class);
+        selection.put(LIBRETRO,"Spain");selection.put(WIKIMEDIA,"Spain");
+        CoverComparison.Search dismissed=gallery.beginSearch(selection);
+        check(!gallery.canLoadPreviews(good),"old thumbs wait during retry");
+        CoverComparison.Search resumed=gallery.beginSearch(selection);
+        gallery.cancelSearch(dismissed);
+        check(!gallery.canLoadPreviews(good),"old dismiss must not unpause newer query");
+        gallery.cancelSearch(resumed);
+        check(gallery.canLoadPreviews(good)&&good.previews[0][0]==21&&good.previews[1]==null,"reopen can load missing thumb");
+        check(!gallery.canLoadPreviews(throttled),"reopen doesn't clear provider rate limit");
+        selection.remove(WIKIMEDIA);selection.put(LIBRETRO,"Europe");
+        gallery.cancelSearch(gallery.beginSearch(selection));
+        check(gallery.groups().isEmpty(),"no old art from another edition or deselected provider");
+        System.out.println("PASS a dismissed exact cover query cannot strand pending thumbnails or unlock a newer search");
+    }
     private static void sourceFeedback(){
         CoverComparison<String> comparison=new CoverComparison<>();
         check(comparison.status(0,0,0,0).isEmpty(),"before any consultation");
@@ -113,6 +134,7 @@ public final class CoverComparisonTest {
         check(gallery.groups().get(1).items.isEmpty(),"failed new Commons region cannot restore old art");
     }
     public static void main(String[] args){
+        dismissedSearchRestoresRetainedThumbnailEligibility();
         commonsRegionRetry();
         sourceFeedback();
         sourceBackpressure();

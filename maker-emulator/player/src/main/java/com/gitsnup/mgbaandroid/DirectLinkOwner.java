@@ -186,16 +186,22 @@ final class DirectLinkOwner {
         // A host has no such reply, so never send a new offer after peer exit.
         return peerLeftDuringClock && (role!=1 || api.transfer(core)!=2) || flush();
     }
+    private int transportLost(int result) {
+        fail("Se perdió la conexión de Link. Tu partida local continúa.");
+        return result>=0?result:SOLO;
+    }
     int render(long player,int keys,int[] argb,long nowMs) {
         if(!running)return SOLO;
-        if(player!=core || channel.isClosed()){
-            fail("Se perdió la conexión de Link. Tu partida local continúa.");
-            return SOLO;
-        }
+        if(player!=core || channel.isClosed())return transportLost(SOLO);
         if(!mode() || !recv() || !flushForClock())return SOLO;
         long start=System.nanoTime();
         for(int i=0;i<MAX_SLICES;i++){
+            // The I/O worker can see EOF during mode handling or while native
+            // code is in a slice. Retire at the first observed boundary, not
+            // after the slice budget or another display tick.
+            if(channel.isClosed())return transportLost(SOLO);
             int r=api.work(core,keys,STEPS,argb);
+            if(channel.isClosed())return transportLost(r);
             if(r==NATIVE_END) {
                 if(linked && !api.multi(core) && leaveLocalMode())return PENDING;
                 fail("El cable se interrumpió; la partida local continúa");

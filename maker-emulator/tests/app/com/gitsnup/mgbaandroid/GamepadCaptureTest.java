@@ -42,6 +42,21 @@ public final class GamepadCaptureTest {
         canceledOld.down(96,220,0,false);
         check(!canceledOld.up(96,219,true),"old canceled release cannot authorize a new gesture");
         check(canceledOld.up(96,220,false),"old canceled release discarded a current press");
+        GamepadCapture crossed=new GamepadCapture();
+        crossed.down(96,300,0,false);
+        crossed.down(97,301,0,true);
+        check(!crossed.up(97,301,false),"canceled second button cannot authorize");
+        check(crossed.up(96,300,false),"canceled second button erased the eligible press");
+        GamepadCapture sameKey=new GamepadCapture();
+        sameKey.down(96,310,0,false);
+        sameKey.down(96,309,0,true);
+        sameKey.down(96,308,0,false);
+        check(!sameKey.up(96,308,false),"delayed initial DOWN replaced a newer press");
+        check(sameKey.up(96,310,false),"delayed DOWN erased newer press");
+        GamepadCapture exactCancel=new GamepadCapture();
+        exactCancel.down(96,320,0,false);
+        exactCancel.down(96,320,1,true);
+        check(!exactCancel.up(96,320,false),"exact canceled repeated DOWN did not retire press");
         System.out.println("PASS remap cancellation, orphan release, exact downTime, focus reset and one-shot; checks="+checks);
     }
 }

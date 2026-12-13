@@ -7,8 +7,12 @@ final class GamepadCapture {
     private boolean committed;
     void down(int code,long time,int repeats,boolean canceled){
         if(committed)return;
-        if(canceled){clear();return;}
-        if(repeats!=0)return;
+        if(canceled){
+            // Retire only this gesture, not a different button or a newer press.
+            if(key==code&&downTime==time)clear();
+            return;
+        }
+        if(repeats!=0||(key>=0&&time<downTime))return;
         key=code;downTime=time;
     }
     boolean up(int code,long time,boolean canceled){

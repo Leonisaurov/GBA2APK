@@ -775,6 +775,7 @@ public final class MakerActivity extends Activity {
         final java.util.Map<CoverComparison.Batch<CoverCatalog.Cover>,CoverTile[]> boundTiles=new java.util.HashMap<>();
         final java.util.Map<CoverComparison.Batch<CoverCatalog.Cover>,boolean[]> unavailableTiles=new java.util.HashMap<>();
         int searchEpoch,pendingSources;
+        CoverComparison.Search searchLease;
         boolean opened;
         CoverGallery(Prepared stage,String title,AlertDialog owner,Button search,CoverChoice result,
                      Runnable chooseOwnImage){
@@ -865,6 +866,8 @@ public final class MakerActivity extends Activity {
         boolean isOpen(){return opened&&gallery.isShowing()&&coverDialogActive(stage,owner);}
         void cancelTasks(){
             searchEpoch++;
+            stage.coverComparison.cancelSearch(searchLease);
+            searchLease=null;
             for(java.util.concurrent.Future<?> task:tasks)task.cancel(true);
             tasks.clear();loadingBatches.clear();unavailableTiles.clear();
         }
@@ -876,7 +879,7 @@ public final class MakerActivity extends Activity {
             java.util.EnumMap<CoverProvider,String> requested=new java.util.EnumMap<>(CoverProvider.class);
             for(java.util.Map.Entry<CoverProvider,ProviderQuery> item:queries.entrySet())
                 requested.put(item.getKey(),item.getValue().comparisonKey);
-            stage.coverComparison.beginSearch(requested);
+            searchLease=stage.coverComparison.beginSearch(requested);
             render(remaining[0]);
             for(java.util.Map.Entry<CoverProvider,ProviderQuery> item:queries.entrySet()){
                 CoverProvider provider=item.getKey();

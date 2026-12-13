@@ -89,7 +89,7 @@ public final class DirectLinkLoopbackCutTest {
             check(!p.channel.isClosed()&&p.channel.poll()==null,"draining the burst retired a healthy wire");
         }
     }
-    static final class Core implements DirectLinkOwner.Core {
+    static class Core implements DirectLinkOwner.Core {
         boolean held,sendOffer,offer;long generation;int begins,cancels,work,accepts;
         public int begin(long h,long g,int r){if(held)return 0;held=true;generation=g;begins++;return 1;}
         public boolean multi(long h){return true;}
@@ -318,6 +318,59 @@ public final class DirectLinkLoopbackCutTest {
             check(core.cancels==1&&p.in.read()==-1,"deadline scenario retires exactly once");
         }
     }
+    static final class FinDuringRender extends Core {
+        Pair peer;
+        boolean beforeWork;
+        int cutResult;
+        int pieces;
+        void cut(){
+            Pair stopped=peer;
+            peer=null;
+            try{stopped.peer.shutdownOutput();stopped.awaitClosed();}
+            catch(Exception e){throw new AssertionError("test did not publish actual peer FIN",e);}
+        }
+        public boolean multi(long c){
+            if(peer!=null&&beforeWork)cut();
+            return true;
+        }
+        public int work(long c,int k,int b,int[] p){
+            if(peer!=null){
+                pieces++;
+                // If the slice has a frame, the native path has already
+                // copied the pixels when it returns its frame number.
+                if(cutResult>=0)p[0]=0x1357;
+                cut();
+                return cutResult;
+            }
+            return super.work(c,k,b,p);
+        }
+    }
+    static void finDuringRenderStopsAdvancement(boolean beforeWork,int cutResult)throws Exception{
+        FinDuringRender core=new FinDuringRender();
+        DirectLinkOwner link=new DirectLinkOwner(core);
+        int[] pixels=new int[1];
+        try(Pair p=new Pair();Pair replacement=new Pair()){
+            ready(link,p,0);
+            core.peer=p;core.beforeWork=beforeWork;core.cutResult=cutResult;
+            final int result=link.render(1,0,pixels,1);
+            final boolean frame=!beforeWork&&cutResult>=0;
+            check(result==(frame?cutResult:DirectLinkOwner.SOLO),
+                    "a TCP FIN published inside render was ignored or lost a completed frame");
+            check(core.work==1&&core.pieces==(beforeWork?0:1)&&pixels[0]==(frame?0x1357:0),
+                    "retired link advanced across a slice boundary or invented a frame");
+            check(!link.running()&&!core.held&&core.cancels==1
+                    &&link.status().contains("Se perdió la conexión")&&p.in.read()==-1,
+                    "same-tick FIN did not retire once as an unexpected loss");
+            check(link.render(1,0,pixels,2)==DirectLinkOwner.SOLO&&core.cancels==1&&core.work==1,
+                    "retired link replayed a completed frame");
+            ready(link,replacement,3);
+            p.channel.close();
+            check(link.render(1,0,pixels,4)==DirectLinkOwner.PENDING&&link.running()&&core.cancels==1,
+                    "old FIN affected a replacement session");
+            link.stop();
+            check(core.cancels==2&&replacement.in.read()==-1,"replacement teardown was not independent");
+        }
+    }
     public static void main(String[] args)throws Exception{
         Core core=new Core();
         DirectLinkOwner link=new DirectLinkOwner(core);
@@ -347,6 +400,11 @@ public final class DirectLinkLoopbackCutTest {
         backToBackClockGetsOwnTimeout();
         bufferedAnswerGetsItsTurnAtDeadline(true);
         bufferedAnswerGetsItsTurnAtDeadline(false);
+        finDuringRenderStopsAdvancement(true,DirectLinkOwner.NATIVE_YIELD);
+        finDuringRenderStopsAdvancement(false,DirectLinkOwner.NATIVE_YIELD);
+        finDuringRenderStopsAdvancement(false,DirectLinkOwner.NATIVE_WAIT);
+        finDuringRenderStopsAdvancement(false,9);
+        System.out.println("PASS real TCP FIN fences unfinished slices, preserves a copied frame once, and leaves replacement independent");
         System.out.println("PASS Link RX backpressure preserves 35 TCP events in order and closes while saturated");
         System.out.println("PASS Link checks the full buffered receive batch before expiring, but notices do not extend the deadline");
         System.out.println("PASS Link back-to-back host clocks have independent timeouts; refused answers cannot extend wait");

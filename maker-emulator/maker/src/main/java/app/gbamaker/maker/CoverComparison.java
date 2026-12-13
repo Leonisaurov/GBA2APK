@@ -57,7 +57,10 @@ final class CoverComparison<T> {
         failure(batch.source,batch.query,Failure.RATE_LIMITED);
         return true;
     }
-    void beginSearch(Map<CoverProvider,String> selected){
+    static final class Search { private Search(){} }
+    private Search search;
+    Search beginSearch(Map<CoverProvider,String> selected){
+        search=new Search();
         awaiting.clear();
         awaiting.addAll(selected.keySet());
         // A filter submission is the whole current search, not an addition.
@@ -65,6 +68,14 @@ final class CoverComparison<T> {
         bySource.keySet().retainAll(selected.keySet());
         for(Map.Entry<CoverProvider,String> request:selected.entrySet())
             begin(request.getKey(),request.getValue());
+        return search;
+    }
+    void cancelSearch(Search lease){
+        if(lease==null||lease!=search)return;
+        search=null;
+        // Old exact-query cards are still eligible for already approved
+        // thumbnails; cancelled network work must not leave them pending.
+        awaiting.clear();
     }
     private void begin(CoverProvider source,String query){
         Batch<T> previous=bySource.get(source);
