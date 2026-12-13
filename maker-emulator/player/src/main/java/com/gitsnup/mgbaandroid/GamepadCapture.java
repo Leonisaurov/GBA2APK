@@ -4,9 +4,10 @@ package com.gitsnup.mgbaandroid;
 final class GamepadCapture {
     private int key=-1;
     private long downTime;
+    private long notBefore;
     private boolean committed;
     void down(int code,long time,int repeats,boolean canceled){
-        if(committed)return;
+        if(committed||time<notBefore)return;
         if(canceled){
             // Retire only this gesture, not a different button or a newer press.
             if(key==code&&downTime==time)clear();
@@ -24,6 +25,10 @@ final class GamepadCapture {
         return accept;
     }
     void clear(){key=-1;downTime=0;}
+    void reset(long uptimeMillis){
+        clear();
+        notBefore=Math.max(notBefore,uptimeMillis);
+    }
     /** Requires neutral, press and release; a trigger held at open is not captured. */
     static final class Trigger {
         static final int LEFT=1,RIGHT=2;

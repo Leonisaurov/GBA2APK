@@ -188,8 +188,10 @@ final class GamepadBindings {
     }
     private void capture(PadRegistry.Pad pad,int pos) {
         if(!live(pad)){closeEditor();drawList();return;}
+        long opening=SystemClock.uptimeMillis();
         GamepadCapture press=new GamepadCapture();
-        GamepadCapture.Trigger trigger=new GamepadCapture.Trigger(SystemClock.uptimeMillis());
+        press.reset(opening);
+        GamepadCapture.Trigger trigger=new GamepadCapture.Trigger(opening);
         AlertDialog chooser=new AlertDialog(activity){
             @Override public boolean dispatchGenericMotionEvent(MotionEvent e){
                 if(!e.isFromSource(InputDevice.SOURCE_JOYSTICK)||
@@ -220,7 +222,7 @@ final class GamepadBindings {
         chooser.setMessage("Pulsa y suelta un botón o gatillo del mando seleccionado. El stick sigue moviendo la cruceta.");
         chooser.setButton(DialogInterface.BUTTON_NEGATIVE,"Cancelar",(DialogInterface.OnClickListener)null);
         chooser.setOnKeyListener((dialog,key,e)->{
-            if(!captureReady(chooser,pad)){press.clear();return false;}
+            if(!captureReady(chooser,pad)){press.reset(SystemClock.uptimeMillis());return false;}
             if(!eligible(e)||!ownsEvent(pad,e.getDevice(),e.getDeviceId()))return false;
             if(e.getAction()==KeyEvent.ACTION_DOWN)press.down(key,e.getDownTime(),e.getRepeatCount(),e.isCanceled());
             if(e.getAction()==KeyEvent.ACTION_UP&&press.up(key,e.getDownTime(),e.isCanceled()))
@@ -230,6 +232,10 @@ final class GamepadBindings {
         track(pad,chooser);
         chooser.show();
         if(chooser.getWindow()!=null)chooser.getWindow().getDecorView().getViewTreeObserver()
-            .addOnWindowFocusChangeListener(focused->{if(!focused){press.clear();trigger.reset(SystemClock.uptimeMillis());}});
+            .addOnWindowFocusChangeListener(focused->{
+                long boundary=SystemClock.uptimeMillis();
+                press.reset(boundary);
+                trigger.reset(boundary);
+            });
     }
 }

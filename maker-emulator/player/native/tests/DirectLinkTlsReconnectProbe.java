@@ -182,6 +182,108 @@ public final class DirectLinkTlsReconnectProbe {
             }
         }
     }
+    /** Only schedules the two local owners; the reply still travels over actual TLS. */
+    private static final class AfterAnswer implements DirectLinkOwner.Channel {
+        final DirectLinkOwner.Channel wire;
+        Runnable delivered;
+        int answers;
+        AfterAnswer(DirectLanWire wire){this.wire=new DirectLanChannel(wire);}
+        @Override public boolean send(DirectLinkOwner.Packet packet){
+            if(!wire.send(packet))return false;
+            if(packet.kind==DirectLinkOwner.ANSWER){
+                check(++answers==1&&packet.epoch==1&&packet.round==1&&packet.word==0x2468&&packet.baud==0,
+                        "guest must send exactly the first native answer");
+                delivered.run();
+            }
+            return true;
+        }
+        @Override public DirectLinkOwner.Packet poll(){return wire.poll();}
+        @Override public boolean isClosed(){return wire.isClosed();}
+        @Override public void close(){wire.close();}
+    }
+
+    private static void hostCommitsBeforeGuest(KeyManagerFactory keys,X509Certificate cert,
+                                                ExecutorService workers,AtomicInteger approvals,
+                                                String left,String right)throws Exception{
+        final int initialApprovals=approvals.get();
+        long[] cores={open(left),open(right)};
+        DirectLinkOwner[] owners={new DirectLinkOwner(),new DirectLinkOwner()};
+        int[][] pixels={new int[LEN],new int[LEN]};
+        try{
+            check(cores[0]!=0&&cores[1]!=0,"open host-first fixtures");
+            int[] solo={frameSolo(cores[0],0,pixels[0]),frameSolo(cores[1],0,pixels[1])};
+            DirectLanWire[] first=pair(keys,cert,workers,approvals);
+            try(DirectLanWire host=first[0];DirectLanWire guest=first[1]){
+                AfterAnswer observe=new AfterAnswer(guest);
+                long[] parkedGuest={-1};
+                observe.delivered=()->{
+                    parkedGuest[0]=cycles(cores[1]);
+                    check((read(cores[1],SIOCNT,2)&0x80)!=0&&(read(cores[1],IF,2)&IRQ)==0,
+                            "guest has sent the answer but has not committed its serial clock");
+                    long end=System.nanoTime()+TimeUnit.SECONDS.toNanos(1);
+                    while(System.nanoTime()<end&&!finished(cores[0],SIOMULTI1,0x2468)){
+                        check(owners[0].render(cores[0],1,pixels[0],now())!=DirectLinkOwner.SOLO,
+                                "host retired before committing the authenticated answer");
+                        try{Thread.sleep(1);}catch(InterruptedException ex){Thread.currentThread().interrupt();throw new AssertionError(ex);}
+                    }
+                    check(finished(cores[0],SIOMULTI1,0x2468),"host must latch an actual guest word and raise serial IRQ");
+                    host.close();
+                    long deadline=System.nanoTime()+TimeUnit.SECONDS.toNanos(3);
+                    while(!guest.isClosed()&&System.nanoTime()<deadline){
+                        try{Thread.sleep(1);}catch(InterruptedException ex){Thread.currentThread().interrupt();throw new AssertionError(ex);}
+                    }
+                    check(guest.isClosed(),"paused guest must observe actual socket closure from the host");
+                };
+                check(owners[0].start(cores[0],0,new DirectLanChannel(host))&&owners[1].start(cores[1],1,observe),
+                        "both native cores should start");
+                readyFrames(owners,cores,pixels,solo);
+                long end=System.nanoTime()+TimeUnit.SECONDS.toNanos(3);
+                while(observe.answers==0&&System.nanoTime()<end){
+                    check(owners[0].render(cores[0],1,pixels[0],now())!=DirectLinkOwner.SOLO,"start host native clock");
+                    owners[1].render(cores[1],0,pixels[1],now());
+                    Thread.sleep(1);
+                }
+                check(observe.answers==1&&parkedGuest[0]>=0,"host-first timing was exercised");
+                check(owners[1].render(cores[1],0,pixels[1],now())==DirectLinkOwner.SOLO
+                        &&owners[1].status().startsWith("Se perdió la conexión"),"guest must retire after EOF");
+                check((read(cores[1],SIOCNT,2)&0x80)==0&&(read(cores[1],IF,2)&IRQ)==0
+                        &&read(cores[1],SIOMULTI0,2)!=0x1357&&cycles(cores[1])==parkedGuest[0],
+                        "retirement fabricated the missing guest clock, serial IRQ or CPU work");
+                check(owners[0].render(cores[0],0,pixels[0],now())==DirectLinkOwner.SOLO
+                        &&finished(cores[0],SIOMULTI1,0x2468),"already committed host state must not be rolled back");
+                for(int side=0;side<2;side++){
+                    solo[side]=frameSolo(cores[side],0,pixels[side]);
+                    check(solo[side]>=0&&stateSave(cores[side])==0,"both local cores resume and save");
+                }
+                DirectLanWire[] fresh=pair(keys,cert,workers,approvals);
+                try(DirectLanWire freshHost=fresh[0];DirectLanWire freshGuest=fresh[1]){
+                    start(owners,cores,fresh);
+                    readyFrames(owners,cores,pixels,solo);
+                    long finishBy=System.nanoTime()+TimeUnit.SECONDS.toNanos(4);
+                    boolean completed=false;
+                    while(System.nanoTime()<finishBy){
+                        check(owners[0].render(cores[0],1,pixels[0],now())!=DirectLinkOwner.SOLO,"fresh host retired");
+                        check(owners[1].render(cores[1],0,pixels[1],now())!=DirectLinkOwner.SOLO,"fresh guest retired");
+                        if(owners[0].status().startsWith("Intercambiando")&&owners[1].status().startsWith("Intercambiando")
+                                &&finished(cores[0],SIOMULTI1,0x2468)&&finished(cores[1],SIOMULTI0,0x1357)
+                                &&(read(cores[0],SIOCNT,2)&0x80)==0){completed=true;break;}
+                        Thread.sleep(1);
+                    }
+                    check(completed&&approvals.get()==initialApprovals+2&&!freshHost.isClosed()&&!freshGuest.isClosed(),
+                            "fresh wire requires both real clocks and its own explicit approval");
+                    owners[0].stop();owners[1].stop();
+                }
+            }
+            System.out.println("PASS real TLS+JNI host-first cut: host clock persists; guest cancels without fabricated completion; fresh exchange completes both");
+        }finally{
+            for(int side=0;side<2;side++){
+                owners[side].stop();if(cores[side]!=0)close(cores[side]);
+            }
+        }
+    }
+    private static boolean finished(long core,int word,int expected){
+        return read(core,word,2)==expected&&(read(core,IF,2)&IRQ)!=0;
+    }
     public static void main(String[] args)throws Exception{
         System.load(args[0]);
         KeyStore store=KeyStore.getInstance("PKCS12");
@@ -230,6 +332,7 @@ public final class DirectLinkTlsReconnectProbe {
             System.out.println("PASS real TLS+JNI: peer EOF restores solo, same native cores readmit a fresh explicitly approved wire");
             interruptedTransferThenFreshClock(keys,cert,workers,approvals,args[4],args[5],false);
             interruptedTransferThenFreshClock(keys,cert,workers,approvals,args[6],args[7],true);
+            hostCommitsBeforeGuest(keys,cert,workers,approvals,args[8],args[9]);
         }finally{
             for(int side=0;side<2;side++){
                 owners[side].stop();if(cores[side]!=0)close(cores[side]);

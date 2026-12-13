@@ -58,6 +58,7 @@ public final class GamepadCaptureTest {
         exactCancel.down(96,320,1,true);
         check(!exactCancel.up(96,320,false),"exact canceled repeated DOWN did not retire press");
         analogCapture();
+        dialogEpoch();
         System.out.println("PASS remap cancellation, orphan release, exact downTime, focus reset and one-shot; checks="+checks);
     }
     private static void analogCapture(){
@@ -85,5 +86,19 @@ public final class GamepadCaptureTest {
             "chord arriving via different source masks cannot choose a trigger");
         t.sample(147,1,Float.NaN);
         check(t.sample(148,0,Float.NaN)==GamepadCapture.Trigger.LEFT,"sparse neutral allows next isolated press");
+    }
+    private static void dialogEpoch(){
+        GamepadCapture c=new GamepadCapture();
+        c.reset(400);
+        c.down(96,399,0,false);
+        check(!c.up(96,399,false),"delayed complete gesture started before dialog must not remap");
+        c.down(96,401,0,false);
+        c.reset(405);
+        c.down(96,401,0,false);
+        check(!c.up(96,401,false),"delayed complete gesture started before focus reentry must not remap");
+        c.down(96,405,0,false);
+        c.down(96,402,0,true);
+        check(!c.up(96,401,false),"delayed release does not retire fresh in-dialog press");
+        check(c.up(96,405,false),"a press from current dialog epoch remaps normally");
     }
 }
