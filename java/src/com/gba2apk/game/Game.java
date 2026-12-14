@@ -1337,9 +1337,12 @@ public final class Game {
         return rb(src);
     }
     private int packedInputByte(int address,int limit,byte[] output,int dest,int produced,boolean feedback){
-        if(feedback&&address-dest>=0&&address-dest<produced){
-            if(limit!=0&&address>=limit)unsupported("flujo de compresión BIOS fuera de búfer");
-            return output[address-dest]&255;
+        if(feedback){
+            int previous=resourcePhysicalWram(address)-resourcePhysicalWram(dest);
+            if(previous>=0&&previous<produced){
+                if(limit!=0&&address>=limit)unsupported("flujo de compresión BIOS fuera de búfer");
+                return output[previous]&255;
+            }
         }
         return packedByte(address,limit);
     }
@@ -1357,8 +1360,16 @@ public final class Game {
 
     private void unpack(boolean rle,boolean halfword){
         int src=R[0],dst=R[1],sourceEnd=0;
+        int sourcePhysical=resourcePhysicalWram(src),destPhysical=resourcePhysicalWram(dst);
+        int sourcePhysicalEnd=packedWorkRamEnd(sourcePhysical),destPhysicalEnd=packedWorkRamEnd(destPhysical);
+        // SWI 11/14 only: bounded WRAM mirrors for both operands. The live
+        // BIOS pointers stay virtual; the feedback buffer follows physical
+        // ownership. Do not admit a window wrap or widen VRAM writers.
+        boolean mirroredByteRam=Program.NO_CARTRIDGE&&!halfword&&sourcePhysicalEnd!=0&&destPhysicalEnd!=0;
+        int packedEnd=mirroredByteRam?src+(sourcePhysicalEnd-sourcePhysical):packedWorkRamEnd(src);
+        int byteDestEnd=mirroredByteRam?dst+(destPhysicalEnd-destPhysical):packedWorkRamEnd(dst);
         if(Program.NO_CARTRIDGE){
-            sourceEnd=packedBufferEnd(src,true);
+            sourceEnd=mirroredByteRam?packedEnd:packedBufferEnd(src,true);
             if((src&3)!=0||sourceEnd-src<4)unsupported("cabecera de compresión BIOS fuera de búfer");
         }
         int header=rw(src);
@@ -1368,30 +1379,28 @@ public final class Game {
         // SWI 12 with a disjoint, aligned WRAM source writes only
         // complete VRAM pairs. A final unpaired byte consumes input and
         // advances R1, even just beyond the canonical destination window.
-        // No physical write may enter a mirror, and no mirror entry,
-        // VRAM input, ROM input or other decompressor is broadened.
+        // For SWI 12 neither a physical mirror write nor a mirror entry is allowed.
         int vramEnd=0x06018000, pairedBytes=size&~1;
         boolean pairedRamLz=halfword&&!rle&&size>0&&(src&3)==0&&(dst&1)==0&&
                 (src>=0x02000000&&src<0x02040000||src>=0x03000000&&src<0x03007f00)&&
                 dst>=0x06000000&&dst<vramEnd&&pairedBytes<=vramEnd-dst;
         if(Program.NO_CARTRIDGE&&size!=0){
-            int destEnd=packedBufferEnd(dst,false);
+            int destEnd=mirroredByteRam?byteDestEnd:packedBufferEnd(dst,false);
             int stored=pairedRamLz?pairedBytes:halfword?(size+1)&~1:size;
             if((halfword&&(dst&1)!=0)||stored>destEnd-dst)
                 unsupported("destino de compresión BIOS fuera de búfer");
         }
-        int packedEnd=packedWorkRamEnd(src), byteDestEnd=packedWorkRamEnd(dst);
         boolean byteRam=!halfword&&size>0&&(src&3)==0&&packedEnd!=0&&
                 packedEnd-src>=4&&byteDestEnd!=0;
         boolean byteRamLz=byteRam&&!rle&&size<=byteDestEnd-dst;
         // A later input read can see a prior output byte in the same
-        // canonical RAM bank. Overlay only committed logical output in
+        // physical RAM bank. Overlay only committed logical output in
         // the scratch buffer; malformed streams never mutate guest RAM.
         // SWI 14 pads to a multiple of four bytes of output, not an
-        // absolute aligned address. Only widen writes under a canonical
-        // RAM contract; padding runs after the last token is consumed.
+        // absolute aligned address. Padding runs within the validated
+        // WRAM window after the last token is consumed.
         boolean paddedRamRle=byteRam&&rle;
-        boolean feedback=(byteRamLz||paddedRamRle)&&packedEnd==byteDestEnd;
+        boolean feedback=(byteRamLz||paddedRamRle)&&sourcePhysicalEnd==destPhysicalEnd;
         boolean pairedRamRle=halfword&&rle&&size>0&&(src&3)==0&&packedEnd!=0&&
                 packedEnd-src>=4&&(dst&1)==0&&dst>=0x06000000&&dst<vramEnd;
         int paddedBytes=(size+3)&~3;
