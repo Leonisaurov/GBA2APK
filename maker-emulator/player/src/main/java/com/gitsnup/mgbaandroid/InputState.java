@@ -235,6 +235,10 @@ public final class InputState {
         Long previous=canceledMotionAt.get(device);
         // Replaying a retired cancellation must not erase a newer press.
         if(previous!=null&&uptimeMillis<=previous)return;
+        // A delayed device-wide cancellation must not overwrite a newer sample
+        // from any stream belonging to this same physical controller.
+        long[] latest=lastMotionTimes.get(device);
+        if(latest!=null)for(long accepted:latest)if(uptimeMillis<accepted)return;
         canceledMotionAt.put(device,uptimeMillis);
         cancelMotion(device);
     }

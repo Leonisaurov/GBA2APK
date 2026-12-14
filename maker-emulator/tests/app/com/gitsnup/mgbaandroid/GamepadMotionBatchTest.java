@@ -20,6 +20,7 @@ public final class GamepadMotionBatchTest {
         malformedHistory();
         retiredIdMotion();
         duplicateCancel();
+        delayedFirstCancel();
         sequentialReversal();
         InputState s=new InputState();
         float[] center={0,0,0,0},right={100,0,0,0},upRight={100,-100,0,0},hatLeft={0,0,-100,0};
@@ -230,6 +231,21 @@ public final class GamepadMotionBatchTest {
         s.motionBatch(7,1,i->130,(sample,channel)->1,16,L,R);
         s.cancelMotion(7,131);
         check(s.frame()==0,"fresh cancel still clears replacement's pending trigger");
+    }
+    private static void delayedFirstCancel(){
+        InputState s=new InputState();
+        s.key(8,96,A);s.touch(9,B);
+        s.motionBatch(7,1,i->200,(sample,channel)->1,17,L,R);
+        s.cancelMotion(7,150);
+        check(s.held()==(A|B|RIGHT|L)&&s.frame()==(A|B|RIGHT|L),
+            "first stale cancellation cannot remove newer stick or trigger");
+        s.cancelMotion(7,200);
+        check(s.held()==(A|B)&&s.frame()==(A|B),
+            "same-timestamp cancellation clears only that pad's motion");
+        s.motionBatch(7,1,i->201,(sample,channel)->1,16,L,R);
+        s.cancelMotion(7,200);
+        check(s.held()==(A|B|L)&&s.frame()==(A|B|L),
+            "duplicate at the old cutoff cannot erase the fresh trigger");
     }
     private static void duplicateCancel(){
         InputState s=new InputState();
