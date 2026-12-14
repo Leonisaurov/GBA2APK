@@ -206,23 +206,33 @@ function classify(rom,bank,details=false){
         return {value,target,thumb,at,producer:p-4};
     }
     function thumbAdrIndexTarget(p,rm,prev){
-        if(rm>=8||prev!==p-2||p-6<start||((start^bank.dest)&3)!==0||
-            origins.get(prev*2+1)?.size!==1||!origins.get(prev*2+1).has(p-4)||
-            origins.get((p-4)*2+1)?.size!==1||!origins.get((p-4)*2+1).has(p-6))return null;
+        if(rm>=8||prev!==p-2||p-6<start||((start^bank.dest)&3)!==0)return null;
         const load=h(prev),rn=(load>>>3)&7,ri=(load>>>6)&7;
         if((load&0xfe07)!==(0x5800|rm)||rn===rm||ri===rm||rn===ri)return null;
-        const adrAt=(h(p-6)&0xff00)===(0xa000|(rn<<8))?p-6:p-4,
-            indexAt=adrAt===p-6?p-4:p-6,adr=h(adrAt),index=h(indexAt);
+        const scaledAt=p-4,scaledOp=h(scaledAt),shift=scaledOp>>>6&31;
+        // A compiler can load an element number and scale it with LSLS
+        // before the indexed word load. Require the same index register and
+        // a unique fall-through at every consumer, never a skipped producer.
+        const scaled=shift!==0&&(scaledOp&0xf83f)===((ri<<3)|ri),
+            producer=p-(scaled?8:6),second=producer+2;
+        if(producer<start)return null;
+        for(let node=second;node<=prev;node+=2){
+            const incoming=origins.get(node*2+1);
+            if(incoming?.size!==1||!incoming.has(node-2))return null;
+        }
+        const adrAt=(h(producer)&0xff00)===(0xa000|(rn<<8))?producer:second,
+            indexAt=adrAt===producer?second:producer,adr=h(adrAt),index=h(indexAt);
         if((adr&0xff00)!==(0xa000|(rn<<8))||(index&0xff00)!==(0x2000|(ri<<8)))return null;
-        // ADR and MOVS prove that the native register-index LDR reads a
-        // particular owned aligned table word. Both definitions stay live.
-        const base=((adrAt+4)&~3)+4*(adr&255),at=base+(index&255);
-        if(base<start||at+4>end||(at&3)||at<p+2&&at+4>p-6)return null;
+        // Do not accept a wrapped index even when hardware would land on a
+        // word in the same region. Prove the unwrapped owned byte extent.
+        const byteIndex=(index&255)*2**(scaled?shift:0),
+            base=((adrAt+4)&~3)+4*(adr&255),at=base+byteIndex;
+        if(base<start||at+4>end||(at&3)||at<p+2&&at+4>producer)return null;
         const value=w(at),thumb=!!(value&1),width=thumb?2:4,
             address=(value&~1)>>>0,target=start+address-bank.dest;
         if((address&(width-1))||target<start||target+width>end||
-            target<at+4&&target+width>at||target<p+2&&target+width>p-6)return null;
-        return {value,target,thumb,at,producer:p-6};
+            target<at+4&&target+width>at||target<p+2&&target+width>producer)return null;
+        return {value,target,thumb,at,producer};
     }
     function thumbPicLiteralTarget(p,rm,prev){
         if(rm>=8||prev!==p-2||p-4<start||((start^bank.dest)&3)!==0||

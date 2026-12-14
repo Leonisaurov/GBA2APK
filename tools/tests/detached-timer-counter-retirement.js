@@ -53,7 +53,31 @@ package com.gba2apk.game;
 import java.nio.file.Files;
 import java.nio.file.Paths;
 final class TimerCounterRetirement {
+    private static int[] busGate(boolean observed,int[] row){
+        int wait=row[0],dma=row[1],ime=row[2],address=row[3],store=row[4];
+        Game g=new Game(new byte[0]);
+        g.wh(0x04000204,wait);g.wh(0x040000ba,dma);g.wh(0x04000208,ime);
+        g.wh(0x04000100,0x4000);g.wh(0x04000102,0x80);
+        g.wh(0x02000100,0x4321);
+        g.startFetchBlock();g.fetchTick(0x08000600,4);
+        int value=-1;
+        if(store!=0){
+            if(observed)g.observed_bus_wh(address,0x9876);else g.wh(address,0x9876);
+        }else value=observed?g.observed_bus_ldrh(address):g.ldrh(address);
+        g.fetchTick(0x08000604,4);
+        return new int[]{g.endFetchBlock(),value,g.rh(0x02000100)};
+    }
+    private static void guards(){
+        int timer=0x04000100,work=0x02000100;
+        int[][] deny={{0x4000,0,0,timer,0},{12,0,0,timer,0},{0,0xa000,0,timer,0},
+            {0,0,1,timer,0},{0,0,0,timer+4,0},{0,0,0,work+1,1}};
+        for(int[] row:deny)if(!java.util.Arrays.equals(busGate(false,row),busGate(true,row)))
+            throw new AssertionError("timing gate not quiet "+java.util.Arrays.toString(row));
+        int[] plain={0,0,0,timer,0},p=busGate(false,plain),q=busGate(true,plain);
+        if(q[0]!=p[0]+4||q[1]!=p[1])throw new AssertionError("proved timer read positive missing");
+    }
     public static void main(String[] a)throws Exception{
+        if(a.length>1&&a[1].equals("timed-control"))guards();
         if(!Program.NO_CARTRIDGE)throw new AssertionError("not detached");
         for(String s:Files.readAllLines(Paths.get(a[0]))){
             int k=Integer.parseUnsignedInt(s,16),out=a.length==4?Integer.decode(a[3]):0x02000000,timer=0x04000100;
@@ -95,8 +119,9 @@ final class TimerCounterRetirement {
     });
     const builds=[["ordinary",[]],["cart-fetch",["--cart-fetch-timing"]],
         ["timer-mmio-boundaries",["--cart-fetch-timing","--irq-timer-mmio-boundaries"]],
-        ["halfword-boundaries",["--cart-fetch-timing","--observe-halfword-boundaries"]]];
-    if(busMatrix.length)builds.splice(0,builds.length-1);
+        ["halfword-boundaries",["--cart-fetch-timing","--observe-halfword-boundaries"]],
+        ["halfword-bus-timing",["--cart-fetch-timing","--observe-halfword-boundaries","--observe-halfword-bus-timing"]]];
+    if(busMatrix.length)builds.splice(0,builds.length-2);
     for(let i=0;i<builds.length;i++){
         const gen=path.join(tmp,"gen"+i);
         run(process.execPath,["tools/recompiler.js",cart,"2048","--profile",profile,"--java-dir",gen,
@@ -110,14 +135,15 @@ final class TimerCounterRetirement {
         fs.mkdirSync(classes);
         run(java,["-Xmx260m","-XX:ActiveProcessorCount=2","-m","jdk.compiler/com.sun.tools.javac.Main",
             "-source","8","-target","8","-d",classes,...src(gen),...src(path.join(root,"java/src/com/gba2apk/game")),probe]);
-        const observed=builds[i][0]==="halfword-boundaries";
+        const timed=builds[i][0]==="halfword-bus-timing";
+        const observed=timed||builds[i][0]==="halfword-boundaries";
         if(observed){
             const code=src(gen).map(n=>fs.readFileSync(n,"utf8")).join("\n");
             for(const key of [B+0x2604,B+0x2608,B+0x2703,B+0x2705])
                 assert(!code.includes("case 0x"+key.toString(16)+":"),"unsafe continuation emitted");
         }
         const guest=parse(run(java,["-Xmx96m","-cp",classes,"com.gba2apk.game.TimerCounterRetirement",vectors,
-            ...(observed?["ewram-control"]:[])]));
+            ...(observed?[timed?"timed-control":"ewram-control"]:[])]));
         assert.equal(guest.length,cases.length);
         let flat=0;
         for(let j=0;j<cases.length;j++){
@@ -134,7 +160,7 @@ final class TimerCounterRetirement {
             const residual=new Set();
             for(const {wait,dest,args,native} of busMatrix){
                 const jrows=parse(run(java,["-Xmx96m","-cp",classes,
-                    "com.gba2apk.game.TimerCounterRetirement",vectors,"ewram-control",...args]));
+                    "com.gba2apk.game.TimerCounterRetirement",vectors,timed?"timed-control":"ewram-control",...args]));
                 assert.equal(jrows.length,cases.length);
                 for(let j=0;j<cases.length;j++){
                     const c=cases[j],nd=delta(native[j]),jd=delta(jrows[j]);
@@ -152,13 +178,16 @@ final class TimerCounterRetirement {
                         assert.deepEqual(nd,[count,count],"stock merged read-to-read composition");
                     }
                     const mismatch=nd.map((d,i)=>d-jd[i]);
-                    if(!c.split)mismatch.forEach(d=>residual.add(d));
-                    console.log(JSON.stringify({build:"halfword-bus",wait,dest,...c,
+                    if(!c.split){
+                        if(timed)assert.deepEqual(jd,nd,"read-to-read parity for proved bus profiles");
+                        mismatch.forEach(d=>residual.add(d));
+                    }
+                    console.log(JSON.stringify({build:builds[i][0]+"-matrix",wait,dest,...c,
                         nativeInstructionCosts:{load,store,scalar},stock:nd,java:jd,mismatch}));
                 }
             }
             if(busMatrix.length)console.log("APKC_GBA_TIMER_COUNTER_BUS_DIAGNOSTIC "+(cases.length*busMatrix.length)+
-                " cases; merged residuals "+[...residual].sort((a,b)=>a-b).join(","));
+                " cases; "+builds[i][0]+" merged residuals "+[...residual].sort((a,b)=>a-b).join(","));
         }
         totalCollapsed+=flat;
         console.log(`APKC_GBA_TIMER_COUNTER_RETIREMENT_DIAGNOSTIC ${builds[i][0]} ${flat}/${cases.length/2} merged paths collapsed`);

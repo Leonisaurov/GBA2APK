@@ -370,12 +370,15 @@ const workramBeatAccounting=process.argv.includes("--workram-beat-accounting");
 const cpuCheckpoints=process.argv.includes("--cpu-checkpoints");
 const irqScalarBoundaries=process.argv.includes("--irq-scalar-boundaries");
 const irqTimerMmioBoundaries=process.argv.includes("--irq-timer-mmio-boundaries");
+const observeHalfwordBusTiming=process.argv.includes("--observe-halfword-bus-timing");
 const observeHalfwordBoundaries=process.argv.includes("--observe-halfword-boundaries");
 const mixedTimerPrefix=process.argv.includes("--irq-mixed-timer-prefix");
 if(mixedTimerPrefix&&!irqTimerMmioBoundaries)
   throw Error("--irq-mixed-timer-prefix requiere --irq-timer-mmio-boundaries");
 const scopeArg=process.argv.indexOf("--experimental-scoped-leaf");
 const iwramByteCopyTiming=process.argv.includes("--iwram-byte-copy-timing");
+if(observeHalfwordBusTiming&&(!observeHalfwordBoundaries||workramBeatAccounting||strictHighCpuReads))
+  throw new Error("--observe-halfword-bus-timing requiere --observe-halfword-boundaries sin otro modelo de bus");
 if(observeHalfwordBoundaries&&(!javaDir||!noCartridge||!cartFetchTiming||cpuCheckpoints||
     irqScalarBoundaries||irqTimerMmioBoundaries||iwramByteCopyTiming||scopeArg!==-1))
   throw new Error("--observe-halfword-boundaries requiere Java sin cartucho, --cart-fetch-timing y una partición independiente");
@@ -6142,7 +6145,7 @@ ${musicSource}
   if(wramAdmitted)blocks.splice(0,blocks.length,...wramPlan.blocks);
   const rootedFastSetStage=rootedFastSetCli?.stage(rom,blocks);
   require("./java_backend")(javaDir, rom, entryTarget, blocks, noCartridge, cartFetchTiming,
-    !!(stackFlashLoops&&stackFlashLoops.kinds.size),stringResources,scopedStrings.copies,cpuCheckpoints,irqScalarBoundaries,irqTimerMmioBoundaries,experimentalLeaf,mixedTimerPrefix,wramAdmitted,workramBeatAccounting,strictHighCpuReads,observeHalfwordBoundaries);
+    !!(stackFlashLoops&&stackFlashLoops.kinds.size),stringResources,scopedStrings.copies,cpuCheckpoints,irqScalarBoundaries,irqTimerMmioBoundaries,experimentalLeaf,mixedTimerPrefix,wramAdmitted,workramBeatAccounting,strictHighCpuReads,observeHalfwordBoundaries,observeHalfwordBusTiming);
   if(wramAdmitted)rootedWram.emitRegistration(javaDir,wramPlan);
   if(quietModule){
     const programFile=path.join(javaDir,"Program.java");

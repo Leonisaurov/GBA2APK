@@ -14,7 +14,7 @@ public final class Game {
     // A work buffer of stepFrame only; checkpoints are between calls.
     private static final int VISIBLE_COMPLETE=AFFINE_CURSOR+4;
     private static final int OBJ_WINDOW_SAMPLE=1<<31;
-    private static final int OBJ_MAPPING_SAMPLE=1<<29,OBJ_ENABLE_SAMPLE=1<<30;
+    private static final int OBJ_MAPPING_SAMPLE=1<<29,OBJ_ENABLE_SAMPLE=1<<30,OBJ_BITMAP_FLOOR=1<<31;
     private static final int BG_ACTIVE=4;
     private transient int[] activeRaster;
     // Renderer-only latch lives for the visible portion of a frame.
@@ -602,13 +602,20 @@ public final class Game {
     // Only generated --workram-beat-accounting sites call these wrappers.
     // No host/device edge may be synthesized for a skipped or failed access.
     private int workramBeat(int a,int width){
+        if(!quietBusBeat(a,width))return 0;
+        return workramCycles(a,width);
+    }
+    private boolean quietBusBeat(int a,int width){
         int wait=raw16(io,0x204);
         if(!Program.NO_CARTRIDGE||(wait&0x4000)!=0||
             ((wait&0x000c)!=0&&(wait&0x000c)!=4)||
             fetchNext<=0x08000000||fetchNext>=0x0a000000||wordObserver!=null||
             iwramReadObserver!=null||timedRamDma!=null||irqInFlight()||raw16(io,0x208)!=0||
-            (a&(width-1))!=0)return 0;
-        for(int i=0;i<4;i++)if(dmaRunning[i]||(raw16(io,0xba+12*i)&0x8000)!=0)return 0;
+            (a&(width-1))!=0)return false;
+        for(int i=0;i<4;i++)if(dmaRunning[i]||(raw16(io,0xba+12*i)&0x8000)!=0)return false;
+        return true;
+    }
+    private static int workramCycles(int a,int width){
         if(a>=0x02000000&&a<=0x02040000-width)return width==4?6:3;
         if(a>=0x03000000&&a<=0x03007e00-width)return 1;
         return 0;
@@ -625,6 +632,24 @@ public final class Game {
     void beat_ww(int a,int v){int n=workramBeat(a,4);ww(a,v);finishWorkramBeat(n,false);}
     int beat_ldrh(int a){int n=workramBeat(a,2),v=ldrh(a);finishWorkramBeat(n,true);return v;}
     int beat_rw(int a){int n=workramBeat(a,4),v=rw(a);finishWorkramBeat(n,true);return v;}
+    // Isolated experiment: only emitted immediate halfword operations in
+    // approved ROM0 slices can call these. A rejected timing context still
+    // executes the original access without any synthetic cycle charge.
+    private boolean observedHalfwordBus(int a){
+        int wait=raw16(io,0x204)&0x401c;
+        return (wait==0||wait==4||wait==16)&&quietBusBeat(a,2);
+    }
+    int observed_bus_ldrh(int a){
+        int n=observedHalfwordBus(a)?(a==0x04000100?1:workramCycles(a,2)):0;
+        int v=ldrh(a);
+        finishWorkramBeat(n,true);
+        return v;
+    }
+    void observed_bus_wh(int a,int v){
+        int n=observedHalfwordBus(a)?workramCycles(a,2):0;
+        wh(a,v);
+        finishWorkramBeat(n,false);
+    }
     boolean endBlock(){return true;}
     void unsupported(String reason) {
         StringBuilder e=new StringBuilder(reason+" PC="+Integer.toHexString(key&~1)
@@ -3356,10 +3381,11 @@ public final class Game {
                         bgSizes|=(configHigh>>>6)<<(bg*2);
                     }
                     // Green Swap in bit 0, map bases in 1..20, BG sizes in
-                    // 21..28, OBJ mapping in 29, and OBJ enable in 30.
+                    // 21..28, OBJ mapping in 29, enable in 30, bitmap tile floor in 31.
                     int objMapping=(io[0]&64)!=0?OBJ_MAPPING_SAMPLE:0;
                     int objEnable=(io[1]&0x10)!=0?OBJ_ENABLE_SAMPLE:0;
-                    raster[line+GREEN_MAP_SAMPLE]=objEnable|objMapping|(bgSizes<<21)|(mapBases<<1)|(io[2]&1);
+                    int objFloor=(io[0]&7)>=3?OBJ_BITMAP_FLOOR:0;
+                    raster[line+GREEN_MAP_SAMPLE]=objFloor|objEnable|objMapping|(bgSizes<<21)|(mapBases<<1)|(io[2]&1);
                     int bitmapPage=(io[0]&16)!=0?BITMAP_PAGE_BIT:0;
                     int wrap=((io[0x0d]>>>5)&1)|(((io[0x0f]>>>5)&1)<<1);
                     int objWindow=(io[1]&0x90)==0x90?OBJ_WINDOW_SAMPLE:0;
@@ -3771,7 +3797,6 @@ public final class Game {
             int a=(short)raw16(attributes,matrix),b=(short)raw16(attributes,matrix+8),
                 cMat=(short)raw16(attributes,matrix+16),d=(short)raw16(attributes,matrix+24);
             int base=a2&1023,prio=((a2>>>10&3)<<4);boolean deep=(a0&8192)!=0;
-            if(mode>=3&&base<512)continue;
             if(deep)base&=~1;
             for(int y=Math.max(0,first-oy),ys=Math.min(bh,last-oy);y<ys;y++){
               // Keep the true output bounds and Y. Sample a screen-aligned
@@ -3780,7 +3805,12 @@ public final class Game {
               if(maskOnly?!objectWindowEnable(ctrl,raster,line):
                   !objectPlaneEnable(ctrl,raster,line))continue;
               boolean sampled=raster!=null&&(raster[line+DISPLAY_SAMPLE]&3)!=0;
-              boolean one=sampled?(raster[line+GREEN_MAP_SAMPLE]&OBJ_MAPPING_SAMPLE)!=0:(ctrl&64)!=0;
+              int selectors=sampled?raster[line+GREEN_MAP_SAMPLE]:0;
+              boolean bitmapFloor=sampled?(selectors&OBJ_BITMAP_FLOOR)!=0:mode>=3;
+              // Only the bitmap-mode scanlines hide tiles that overlap BG
+              // storage. Apply the same floor to color and stencil OBJ.
+              if(bitmapFloor&&base<512)continue;
+              boolean one=sampled?(selectors&OBJ_MAPPING_SAMPLE)!=0:(ctrl&64)!=0;
               int stride=one?(w/8)*(deep?2:1):32;
               int height=sampled?1+(raster[line+MOSAIC_CHAR_SAMPLE]>>>24&15):fixedHeight;
               int sampleY=(a0&0x1000)==0?y:Math.max(0,mosaicAnchor(oy+y,height)-oy);

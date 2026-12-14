@@ -45,3 +45,18 @@ EWRAM, 1 for IWRAM). Java's gap is therefore 5, 7, 9, or 11 cycles in these
 profiles, not a fixed +9. The branch controls are not modeled by this
 decomposition; they exercise a separate pipeline refill. No production timing
 or IRQ ordering changes are made by the diagnostic.
+
+`--observe-halfword-bus-timing` additionally charges the two proven kinds of
+access: a Timer0 halfword read or an aligned standard WRAM halfword transfer.
+It requires the observation cuts and does not compose with another bus
+accounting or strict read mode. Admission requires a quiet detached ROM0
+fetch context, no prefetch, active/armed DMA or enabled master IRQ, and one of
+the three tested ROM0 wait profiles. Rejected contexts still perform the same
+guest operation without the added cycle accounting. The bus wrappers neither
+sample IRQ inside an instruction nor decode an opcode at runtime.
+
+The matrix asserts exact read-to-read Timer0 deltas in the 72 bounded
+straight-line cases. The 72 branch controls still merely require progress;
+pipeline refill, absolute first-read phase, concurrent DMA, and IRQ ordering
+are not covered. Ordinary builds and the older cuts-only opt-in retain their
+prior timing.
