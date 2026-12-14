@@ -2747,7 +2747,12 @@ public final class Game {
         if(off>=0xba&&off<=0xde&&(off-0xba)%12==0&&(val&0x8000)!=0&&(old&0x8000)==0){
             int i=(off-0xba)/12;
             if(timedVideoArmCount!=null)timedVideoArmCount[i]=dmaProgrammedCount(i);
-            dmaSrc[i]=rw(0x04000000+off-10)&(i==0?0x7ffffff:0xfffffff);
+            int srcOff=off-10,rawSource=raw16(io,srcOff)|(raw16(io,srcOff+2)<<16);
+            // Reject Game Pak SAD on DMA0 before masking: WS1 must not
+            // alias into EWRAM, nor WS2 into I/O. The invalid source
+            // does not supply bus data; this transfer uses the old latch.
+            dmaSrc[i]=i==0&&rawSource>=0x08000000&&rawSource<0x0e000000?
+                0:rawSource&(i==0?0x7ffffff:0xfffffff);
             dmaDst[i]=dmaProgrammedDestination(i);
             dmaPcm[i]=null;
             if((i==1||i==2)&&(val&0x3000)==0x3000){
@@ -2914,7 +2919,9 @@ public final class Game {
                         store(d,value,receipt);store(d+1,value>>>8,receipt);
                         fragmentedThumbCode.beat(receipt,s,d,value);
                     }else if(unit==4)ww(d,value);else wh(d,value);
-                    s=nextDmaSource(s,sm,unit,srcStep);
+                    // An inhibited DMA0 source never advances into a
+                    // real bus address, even with decrement selected.
+                    if(i!=0||s!=0)s=nextDmaSource(s,sm,unit,srcStep);
                 }
             }
             dmaSrc[i]=s;
