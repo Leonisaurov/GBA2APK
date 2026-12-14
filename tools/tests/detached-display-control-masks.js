@@ -10,6 +10,7 @@ if(process.argv.length>3)throw Error("usage: node detached-display-control-masks
 const tmp=fs.mkdtempSync(path.join(os.tmpdir(),"gba-display-mask-"));
 const base=0x08000000,sink=0x02000400,mark=0x6d824f17;
 const pairs=[
+    [0x00,0xfff7,0xffff],  // DISPCNT bit 3 is read-only; stock mirrors full GREENSWP latch.
     [0x08,0xdfff,0xdfff],  // text background controls: no overflow bit
     [0x0c,0xffff,0xffff],  // affine controls: overflow bit remains readable
     [0x48,0x3f3f,0x3f3f],  // window masks
@@ -61,14 +62,14 @@ function fixture(thumb,layout){
     if(thumb){w(boot+4,0xe59f0000);w(boot+8,0xe12fff10);w(boot+12,base+entry+1);}
     else w(boot+4,0xea000000|((entry-boot-12)>>2));
     const result=[];
-    const model=new Uint16Array(8);
-    const dispcnt=layout?0x0081:0x0080;
+    const model=new Uint16Array(pairs.length*2);
+    model[0]=layout?0x0081:0x0080;
     for(const [row,c] of cases.entries()){
         const {pair:[off,maskLo,maskHi],i,w:[width,lane,value]}=c;
         const begin=entry+row*step;
         pc=begin;pool=(begin+0x90+3)&~3;
         lit(io,0x04000000);
-        if(row===0){lit(val,dispcnt);mem(false,1,val,io,0);}
+        if(row===0){lit(val,model[0]);mem(false,1,val,io,0);}
         lit(io,0x04000000+off);lit(out,sink+row*reads.length*4);
         lit(val,value);mem(false,width,val,io,lane);
         const cell=2*i+(lane>>>1);
@@ -85,7 +86,7 @@ function fixture(thumb,layout){
             else mem(true,size,val,io,offset);
             mem(false,2,val,out,j*4);
         }
-        result.push([lo&255,lo>>>8,hi&255,hi>>>8,lo,hi,((hi<<16)|lo)>>>0,dispcnt]);
+        result.push([lo&255,lo>>>8,hi&255,hi>>>8,lo,hi,((hi<<16)|lo)>>>0,model[0]]);
         branch(begin+step);
         assert.ok(pc<begin+0x90&&pool<=begin+step);
     }
@@ -102,8 +103,8 @@ final class DisplayControlMasks {
         Game g=new Game(new byte[0]);
         g.stepLogicFrame(20000);
         for(int i=0;i<${cases.length*reads.length+1};i++)System.out.printf("%08x ",g.rw(0x02000400+i*4));
-        final int[] ranges={0x08,0x0c,0x48,0x50};
-        final int[] masks={0xdfffdfff,0xffffffff,0x3f3f3f3f,0x1f1f3fff};
+        final int[] ranges={0x00,0x08,0x0c,0x48,0x50};
+        final int[] masks={0xfffffff7,0xdfffdfff,0xffffffff,0x3f3f3f3f,0x1f1f3fff};
         for(int j=0;j<ranges.length;j++){
             int a=0x04000000+ranges[j];
             for(int k=0;k<4;k++){
@@ -152,7 +153,7 @@ try {
             console.log("mGBA matches: "+label);
         }
         run(process.execPath,["tools/recompiler.js",cart,"320","--profile","tools/profile-empty.json",
-            "--java-dir",gen,"--no-cartridge"]);
+            "--java-dir",gen,"--no-cartridge","--audit",path.join(d,"audit.json")]);
         fs.unlinkSync(cart);
         run(java,["-XX:-UsePerfData","-Xmx320m","-XX:ActiveProcessorCount=1",
             "-m","jdk.compiler/com.sun.tools.javac.Main","-source","8","-target","8","-d",classes,
@@ -162,5 +163,5 @@ try {
         for(const [i,expected] of f.result.entries())
             assert.deepEqual(actual[i],expected,`${label} write #${i}: ${JSON.stringify(cases[i])}`);
     }
-    console.log("PASS 224 display-control guest writes, 1,792 byte/halfword/word observations and DISPCNT guards.");
+    console.log(`PASS ${cases.length*4} display-control guest writes, ${cases.length*reads.length*4} byte/halfword/word observations and DISPCNT guards.`);
 } finally { fs.rmSync(tmp,{recursive:true,force:true}); }
