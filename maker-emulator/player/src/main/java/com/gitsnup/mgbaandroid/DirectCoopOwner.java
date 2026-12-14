@@ -258,6 +258,12 @@ final class DirectCoopOwner {
         // A posted receipt has its own scope fence: revoke it at the same
         // freshness cutoff as new chat, even without a fresh guest heartbeat.
         if(!chatAllowed())chatContext(null);
+        else if(!fresh&&chat.hasOpenScope()){
+            // A guest transition can leave the field before its next menu
+            // heartbeat. Retire posted captions using the current field
+            // sample without publishing movement or reading its outbox.
+            chatContext(core.sample());
+        }
         if(clock-heartbeatSeenAt>=120&&!keyboard.localPaused()){retire(false);return;}
         if(keyboard.paused())return; // No ordinary position traffic or text while typing.
         if(!fresh||freshCount<2)return;

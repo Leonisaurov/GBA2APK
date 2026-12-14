@@ -120,6 +120,30 @@ final class ChatOwnerTest {
         ok(hello(r.B.pollChatNotice())&&!old.canPresent());
         System.out.println("PASS peer freshness revokes posted receipts even without guest heartbeat");
     }
+    private static void frozenLocalFieldRevokesPostedText(){
+        for(boolean changeMap:new boolean[]{false,true}){
+            Rig r=new Rig(true,true);r.grant();
+            r.a.text(1);r.ticks(2);
+            DirectCoopChat.Receipt old=r.B.pollChatNotice();
+            ok(hello(old)&&old.canPresent());
+            r.b.frozen=true;
+            r.ticks(3);
+            ok(old.canPresent()&&!r.B.retired());
+            if(changeMap)r.b.map=8;else r.b.fieldHidden=true;
+            r.ticks(1);
+            // A caption already handed to the UI must be invalidated even
+            // if no subsequent chat arrives and nobody polls the inbox.
+            if(old.canPresent())throw new AssertionError("posted caption survived local field loss without heartbeat, map="+changeMap);
+            ok(!r.B.retired());
+            r.b.map=7;r.b.fieldHidden=false;
+            r.ticks(1);
+            ok(!old.canPresent()&&r.B.pollChatNotice()==null);
+            r.b.frozen=false;r.ticks(18);
+            r.a.text(2);r.ticks(3);
+            ok(hello(r.B.pollChatNotice())&&!old.canPresent());
+        }
+        System.out.println("PASS local field loss invalidates posted text without a new heartbeat");
+    }
     private static void postedTextCannotCrossMapScope(){
         Rig r=new Rig(true,true);r.grant();
         r.a.text(1);r.ticks(2);
@@ -344,6 +368,7 @@ final class ChatOwnerTest {
         closeObservedInsideDrainRetiresTheField();
         backlogDoesNotRenewPresentation();
         stalePeerRevokesPostedTextWithFrozenGuest();
+        frozenLocalFieldRevokesPostedText();
         postedTextCannotCrossMapScope();
         rapidPeerReturnStillRetiresPostedText();
         fastMapBoundaryIsPublished();

@@ -56,6 +56,7 @@ final class DirectCoopChat {
         }
         ready=newReady;map=localMap;ownPresence=ownSeq;peerPresence=peerSeq;
     }
+    boolean hasOpenScope(){check();return ready&&!closed;}
     Scope gestureScope(){check();return ready&&!closed?new Scope(this,version):null;}
     boolean sendExplicit(Scope scope,String text,Send send)throws IOException{
         check();
