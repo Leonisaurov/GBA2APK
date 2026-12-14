@@ -57,6 +57,12 @@ final class DirectLinkOwner {
     String status(){return status;}
 
     boolean start(long core,int role,Channel endpoint) {
+        return start(core,role,endpoint,()->true,()->{});
+    }
+    boolean start(long core,int role,Channel endpoint,Runnable onAdmitted) {
+        return start(core,role,endpoint,()->true,onAdmitted);
+    }
+    boolean start(long core,int role,Channel endpoint,java.util.function.BooleanSupplier stillAuthorized,Runnable onAdmitted) {
         if(endpoint==null)return false;
         if(core==0 || role<0 || role>1 || running || endpoint.isClosed()){
             if(endpoint!=channel)endpoint.close();
@@ -70,11 +76,10 @@ final class DirectLinkOwner {
         // Native admission can outlast the endpoint. A successful native
         // reservation alone must not publish a closed session to the caller.
         if(endpoint.isClosed())return fail(TRANSPORT_LOST);
+        // The UI may revoke this exact lease while the native reservation
+        // runs, before the player switches its rate, audio, or frame pacing.
+        if(!stillAuthorized.getAsBoolean())return fail("Se canceló el inicio de Link");
         running=true;
-        return true;
-    }
-    boolean start(long core,int role,Channel endpoint,Runnable onAdmitted) {
-        if(!start(core,role,endpoint))return false;
         onAdmitted.run();
         return true;
     }

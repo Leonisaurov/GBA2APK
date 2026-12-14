@@ -166,10 +166,12 @@ public final class InputState {
     private static int shoulder(float value,int old,int bit){
         return Float.isFinite(value)&&value>=((old&bit)!=0?.35f:.55f)?bit:0;
     }
-    private void motion(int device,float ax,float ay,float hx,float hy,float lt,float rt,int leftTarget,int rightTarget,int channels){
+    private boolean motion(int device,float ax,float ay,float hx,float hy,float lt,float rt,int leftTarget,int rightTarget,int channels){
         int old=axis.getOrDefault(device,0);
-        int previous=old|hat.getOrDefault(device,0)|mappedTriggers.getOrDefault(device,0);
-        set(axis,device,axisBits(old,ax,ay,channels));
+        int oldHat=hat.getOrDefault(device,0);
+        int previous=old|oldHat|mappedTriggers.getOrDefault(device,0);
+        int nextAxis=axisBits(old,ax,ay,channels);
+        set(axis,device,nextAxis);
         int oldTriggers=physicalTriggers.getOrDefault(device,0);
         int triggers=((channels&16)!=0?shoulder(lt,oldTriggers,L):oldTriggers&L)
             |((channels&32)!=0?shoulder(rt,oldTriggers,R):oldTriggers&R);
@@ -181,7 +183,8 @@ public final class InputState {
         latch(pendingMotion,device,newlyMapped&held&~(H|V));
         set(physicalTriggers,device,triggers);
         set(mappedTriggers,device,((triggers&L)!=0?leftTarget:0)|((triggers&R)!=0?rightTarget:0));
-        set(hat,device,axisBits(hat.getOrDefault(device,0),hx,hy,channels>>2));
+        int nextHat=axisBits(oldHat,hx,hy,channels>>2);
+        set(hat,device,nextHat);
         // Two separate same-pad taps (with neutral in between) are not
         // simultaneous. Keep the newer one on its axis, including triggers
         // remapped to directions. A direct reversal,
@@ -190,6 +193,9 @@ public final class InputState {
         int opposing=opposite(previous,current,H)|opposite(previous,current,V);
         if(opposing!=0)set(pendingMotion,device,pendingMotion.getOrDefault(device,0)&~opposing);
         changed();
+        // As with digital keys, credit use on a newly engaged physical
+        // control, not every noisy sample while the stick or trigger is held.
+        return ((nextAxis&~old)|(nextHat&~oldHat)|newlyPressed)!=0;
     }
     private static int opposite(int previous,int current,int pair){
         int direction=current&pair;
@@ -249,10 +255,7 @@ public final class InputState {
                 (Float.isFinite(lt)?16:0)|(Float.isFinite(rt)?32:0);
             if(present==0)continue;
             if(last!=null)for(int ch=0;ch<last.length;ch++)if((present&(1<<ch))!=0)last[ch]=time;
-            if(((present&1)!=0&&Math.abs(ax)>=.55f)||((present&2)!=0&&Math.abs(ay)>=.55f)
-               ||((present&4)!=0&&Math.abs(hx)>=.55f)||((present&8)!=0&&Math.abs(hy)>=.55f)
-               ||((present&16)!=0&&lt>=.55f)||((present&32)!=0&&rt>=.55f))moved=true;
-            motion(device,ax,ay,hx,hy,lt,rt,leftTarget,rightTarget,present);
+            moved|=motion(device,ax,ay,hx,hy,lt,rt,leftTarget,rightTarget,present);
         }
         return moved;
     }

@@ -668,8 +668,41 @@ public final class DirectLinkLoopbackCutTest {
         }finally{release.countDown();worker.shutdownNow();}
     }
 
+    static void revocationDuringNativeAdmissionDoesNotSwitchPacing()throws Exception {
+        DirectCableAttempt reservation=new DirectCableAttempt();
+        long first=reservation.reserve(DirectCableAttempt.Transport.WIFI);
+        long[] replacement={0};
+        Core core=new Core(){
+            @Override public int begin(long h,long g,int r){
+                int rc=super.begin(h,g,r);
+                if(begins==1){
+                    check(reservation.revoke(DirectCableAttempt.Transport.WIFI),"old lease must be revocable");
+                    replacement[0]=reservation.reserve(DirectCableAttempt.Transport.BLUETOOTH);
+                }
+                return rc;
+            }
+        };
+        try(Pair old=new Pair();Pair later=new Pair()){
+            DirectLinkOwner owner=new DirectLinkOwner(core);
+            java.util.concurrent.atomic.AtomicInteger pacing=new java.util.concurrent.atomic.AtomicInteger();
+            check(!owner.start(1,0,old.channel,()->reservation.current(first),pacing::incrementAndGet),
+                "native success published an already revoked UI lease");
+            check(!owner.running()&&pacing.get()==0&&core.cancels==1&&!core.held&&core.work==0,
+                "revoked lease mutated pacing, rendered, or retained its own native lock");
+            check(old.in.read()==-1&&!later.channel.isClosed()&&reservation.current(replacement[0]),
+                "retiring startup did not close exactly the old wire");
+            check(owner.start(1,0,later.channel,()->reservation.current(replacement[0]),pacing::incrementAndGet)&&
+                owner.running()&&pacing.get()==1&&core.cancels==1&&core.begins==2,
+                "current replacement could not publish its own admission once");
+            owner.stop();
+            check(core.cancels==2&&later.in.read()==-1,"replacement preserves normal teardown");
+        }
+    }
+
     public static void main(String[] args)throws Exception{
         canceledLanWorkDoesNotOccupyTheOnlyWaitingSlot();
+        revocationDuringNativeAdmissionDoesNotSwitchPacing();
+        System.out.println("PASS revocation during native Link reservation never starts pacing and closes only its old TCP wire");
         Core core=new Core();
         DirectLinkOwner link=new DirectLinkOwner(core);
         try(Pair first=new Pair();Pair second=new Pair()){

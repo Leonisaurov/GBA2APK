@@ -84,7 +84,8 @@ public final class DirectActivity extends Activity implements InputManager.Input
                     if(result!=null)reportCableAdmission(result,"No se pudo iniciar Link. Intenta nuevamente.");
                     return;
                 }
-                if(!cable.start(core,role,channel,()->{
+                if(!cable.start(core,role,channel,
+                        ()->active&&!closed&&coopOwner==null&&cableAttempt.current(attempt),()->{
                     // Rejected Link must not change the solo rate, PCM or
                     // pacer. Enforce 1× only on an admitted core session.
                     activeSpeed=FramePacer.NORMAL;
@@ -94,7 +95,7 @@ public final class DirectActivity extends Activity implements InputManager.Input
                     pacer.reset(SystemClock.uptimeMillis(),FramePacer.NORMAL);
                     queue.post(tick);
                 })){
-                    reportCableAdmission(result,cable.status());
+                    if(result!=null||cableAttempt.current(attempt))reportCableAdmission(result,cable.status());
                 }else if(result!=null){
                     reportCableAdmission(result,null);
                 }
