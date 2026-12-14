@@ -1801,8 +1801,9 @@ public final class Game {
                     return (io[0x84]&0x80)==0?0:io[off]&(off==0x80?0x77:0xff);
                 if(off==0x82)return io[off]&0x0f;
                 if(off==0x83)return io[off]&0x77;
-                // SOUNDBIAS bit 0 is unused, even if an old checkpoint retained it.
+                // SOUNDBIAS only exposes bias/resolution bits, including on checkpoint replays.
                 if(off==0x88)return io[off]&0xfe;
+                if(off==0x89)return io[off]&0xc3;
                 // Keep legacy save states from exposing the reserved selector bits.
                 if(off==SIO_RCNT+1)return io[off]&(SIO_RCNT_MASK>>>8);
                 if(off==0x201||off==0x203)return io[off]&0x3f;

@@ -29,12 +29,29 @@ final class SoundbiasLanesProbe {
             System.out.printf("%04x %02x %02x %04x %04x%n",g.rh(bias),g.rb(bias),g.rb(bias+1),
                 g.rh(0x04000082),g.rh(0x04000084));
         }
-        // Backing words in checkpoints made by older versions could retain bit 0.
+        // Model a legacy checkpoint's raw high lane. Exercise the reads
+        // through emitted ARM/Thumb code as well as the ordinary write fixture.
         Game restored=new Game(new byte[0]);
-        restored.io[0x88]=(byte)0xa1;
-        restored.io[0x89]=(byte)0xc2;
-        if(restored.rb(bias)!=0xa0||restored.rh(bias)!=0xc2a0)
-            throw new AssertionError("reserved bit leaked through a stale latch");
+        for(int mode=0;mode<2;mode++)for(int high=0;high<256;high++){
+            restored.io[0x88]=(byte)0xa1;
+            restored.io[0x89]=(byte)high;
+            restored.io[0x8a]=(byte)0x5a;
+            restored.io[0x8b]=(byte)0x3c;
+            for(int width=0;width<3;width++){
+                int site=p+0x40+8*(mode*3+width);
+                restored.CPSR=0xa00000df|(mode==1?32:0);
+                restored.R[15]=site;
+                restored.R[0]=bias+(width==0?1:0);
+                restored.R[1]=0x5a3cfe91;
+                int highExpected=high&0xc3;
+                int expected=width==0?highExpected:highExpected<<8|0xa0;
+                if(Program.run(restored,site|mode)<=0||restored.R[1]!=expected)
+                    throw new AssertionError("reserved high bias bits leaked: width="+width
+                        +" high="+Integer.toHexString(high)+" actual="+Integer.toHexString(restored.R[1]));
+            }
+            if((restored.io[0x89]&255)!=high||(restored.io[0x8a]&255)!=0x5a)
+                throw new AssertionError("a read changed a raw latch");
+        }
     }
 }
 `;
@@ -66,11 +83,17 @@ try{
         [0x7001,0x8001,0x6001].forEach((op,i)=>{
             rom.writeUInt16LE(op,off+24+i*8);rom.writeUInt16LE(0xe7fe,off+26+i*8);
         });
+        [0xe5d01000,0xe1d010b0,0xe5901000].forEach((op,i)=>{
+            rom.writeUInt32LE(op,off+0x40+i*8);rom.writeUInt32LE(0xeafffffe,off+0x44+i*8);
+        });
+        [0x7801,0x8801,0x6801].forEach((op,i)=>{
+            rom.writeUInt16LE(op,off+0x58+i*8);rom.writeUInt16LE(0xe7fe,off+0x5a+i*8);
+        });
         const p=off+0x08000000;
         fs.writeFileSync(cart,rom);
-        fs.writeFileSync(profile,JSON.stringify({seeds:[p,p+8,p+16,p+25,p+33,p+41],relocations:[],observed:[]}));
+        fs.writeFileSync(profile,JSON.stringify({seeds:[p,p+8,p+16,p+25,p+33,p+41,p+64,p+72,p+80,p+89,p+97,p+105],relocations:[],observed:[]}));
         if(oracle)verify(run(oracle,[cart,p.toString(16)]),answer,"mGBA "+off);
-        run(process.execPath,["tools/recompiler.js",cart,"30","--profile",profile,"--java-dir",gen,"--no-cartridge"]);
+        run(process.execPath,["tools/recompiler.js",cart,"30","--profile",profile,"--java-dir",gen,"--no-cartridge","--audit",path.join(tmp,"bias-audit-"+off+".json")]);
         fs.unlinkSync(cart);
         fs.mkdirSync(classes);
         run(java,["-Xmx300m","-XX:ActiveProcessorCount=2","-m","jdk.compiler/com.sun.tools.javac.Main","-source","8","-target","8",
@@ -78,4 +101,5 @@ try{
         verify(run(java,["-Xmx96m","-cp",classes,"com.gba2apk.game.SoundbiasLanesProbe",p.toString(16)]),answer,"JVM "+off);
     }
     console.log("288 detached SOUNDBIAS stores, exact readback and isolated neighbor lanes"+(oracle?", 288 mGBA comparisons":""));
+    console.log("3072 translated reads with stale SOUNDBIAS backing bytes: defined bits only");
 }finally{fs.rmSync(tmp,{recursive:true,force:true});}
