@@ -1,7 +1,7 @@
 "use strict";
 // Real detached ARM/Thumb guests exercise square-channel sweep overflow
-// without modifying other voices. Stock reference: mGBA 26b7884,
-// src/gb/audio.c _updateSweep and src/gba/audio.c SOUND1CNT wrappers.
+// and later direction changes without modifying other voices.
+// Stock mGBA 26b7884: _updateSweep and GBA SOUND1CNT wrappers.
 const assert=require("node:assert/strict"),fs=require("node:fs"),os=require("node:os"),
     path=require("node:path"),{spawnSync}=require("node:child_process");
 const root=path.resolve(__dirname,"../.."), java=process.env.JAVA_HOME?
@@ -11,13 +11,23 @@ if(!oracle||process.argv.length!==3)
     throw Error("usage: node detached-psg-zero-shift-sweep.js trusted-mGBA-libretro.so");
 const tmp=fs.mkdtempSync(path.join(os.tmpdir(),"gba-psg-zero-shift-sweep-"));
 const base=0x08000000,sink=0x02000940,mark=0x345ecb91;
-// Sweep register bits, base frequency, and expected before/after status.
+// Sweep bits, frequency, then status at trigger, after the wait, and after
+// clearing the direction bit (when the final expectation is present).
 const cases=[
     [0x10,1023,0x83,0x83],[0x10,1024,0x83,0x82],
     [0x20,2047,0x83,0x82],[0x18,2047,0x83,0x83],
     [0x00,2047,0x83,0x83],[0x01,1500,0x82,0x82],
+    // Timed decreasing shift-zero must record that a subtraction ran;
+    // switching direction then disables channel 1 without touching 2.
+    [0x18,512,0x83,0x83,0x82],[0x28,1023,0x83,0x83,0x82],
+    // At pace seven this bounded observation precedes the first step.
+    [0x78,1500,0x83,0x83,0x83],
+    // Pace zero never performs the shift-zero subtraction.
+    [0x08,1023,0x83,0x83,0x83],
+    // Nonzero shift records the initial calculation even with pace zero.
+    [0x09,1023,0x83,0x83,0x82],
 ];
-const observations=5;
+const observations=6;
 function run(cmd,args){
     const p=spawnSync(cmd,args,{cwd:root,encoding:"utf8",timeout:65000});
     if(p.error)throw p.error;
@@ -68,7 +78,7 @@ function fixture(thumb,layout,test){
         op(thumb?0x2800|(val<<8)|y:0xe3500000|(val<<16)|y);
         op(thumb?0xd100|(((again-pc-4)>>1)&255):0x1a000000|(((again-pc-8)>>2)&0xffffff));
     }
-    const [sweep,frequency,initial,settled]=test;
+    const [sweep,frequency,initial,settled,switched=settled]=test;
     lit(out,sink);
     store(0x84,1,0x80);
     store(0x82,1,2);
@@ -81,11 +91,13 @@ function fixture(thumb,layout,test){
     untilLine(160);untilLine(0);untilLine(160);untilLine(0);untilLine(160);
     capture(1,0x84);
     capture(2,0x60);capture(3,0x64);capture(4,0x82);
+    if(test.length===5)store(0x60,0,sweep&~8);
+    capture(5,0x84);
     lit(val,mark);mem(false,2,val,out,observations*4);
     assert.ok(pc<entry+0x220&&pool<=rom.length);
     op(thumb?0x2000|(val<<8):0xe3a00000|(val<<12));
     op(thumb?0xdf03:0xef030000);branch(pc);
-    return {rom,expected:[initial,settled,sweep,0,2]};
+    return {rom,expected:[initial,settled,sweep,0,2,switched]};
 }
 const probe=`package com.gba2apk.game;
 final class PsgZeroShiftSweep {
@@ -141,5 +153,5 @@ try {
             "com.gba2apk.game.PsgZeroShiftSweep"]));
         assert.deepEqual(actual,f.expected,label);
     }
-    console.log("PASS 24 ARM/Thumb sweep scenarios, 120 readbacks with overflow boundary and independent voice.");
+    console.log(`PASS ${cases.length*4} ARM/Thumb sweep scenarios, ${cases.length*4*observations} readbacks with overflow boundary, direction change, and independent voice.`);
 } finally { fs.rmSync(tmp,{recursive:true,force:true}); }

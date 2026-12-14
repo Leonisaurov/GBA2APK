@@ -3174,10 +3174,11 @@ public final class Game {
         int params=raw16(io,0x60),pace=params>>>4&7;
         sweepTimer=pace==0?8:pace;
         if(pace==0)return;
-        if((params&7)==0){
-            // A timed increasing sweep still checks for overflow when
-            // shift is zero, but does not commit a new frequency.
-            if((params&8)==0&&(sweepShadow<<1)>2047){
+        // A timed increasing sweep with zero shift only checks overflow.
+        // The decreasing case still performs the subtraction, which sets
+        // the frequency to zero and records the direction history.
+        if((params&15)==0){
+            if((sweepShadow<<1)>2047){
                 squareOn[0]=false;updatePsgStatus();
             }
             return;
