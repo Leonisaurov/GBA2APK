@@ -21,12 +21,14 @@ public final class Headless {
     // changing the runtime format. Never package these with either Android app.
     private static final int TRACE_LIMIT=32*1024*1024, ARRAY_LIMIT=1024*1024;
     private static final String LEGACY_TRACE_VERSION="GBA2APK test snapshot 3";
-    private static final String TRACE_VERSION="GBA2APK test snapshot 4";
-    private static Field[] snapshotFields(Game g,boolean legacy){
+    private static final String PRE_DAD_TRACE_VERSION="GBA2APK test snapshot 4";
+    private static final String TRACE_VERSION="GBA2APK test snapshot 5";
+    private static Field[] snapshotFields(Game g,boolean legacy,boolean lacksDad){
         return java.util.Arrays.stream(Game.class.getDeclaredFields())
             .filter(f->!Modifier.isStatic(f.getModifiers())&&!Modifier.isTransient(f.getModifiers())&&!java.util.Arrays.asList("rom","romCoverage",
                 "audioResources","pcmCache","blockObserver","wordObserver","iwramReadObserver").contains(f.getName()))
             .filter(f->!legacy||!f.getName().startsWith("dmaReadLatch"))
+            .filter(f->!lacksDad||!f.getName().equals("dmaProgrammedDst"))
             // Keep the DMA latch independent of EEPROM-specific layout.
             .filter(f->g.hasEeprom()||!f.getName().startsWith("eeprom")&&!f.getName().equals("serialEeprom"))
             .sorted(java.util.Comparator.comparing(Field::getName)).toArray(Field[]::new);
@@ -120,7 +122,7 @@ public final class Headless {
             try(DataOutputStream out=new DataOutputStream(bytes)){
                 out.writeUTF(TRACE_VERSION);out.writeUTF(Program.ROM_SHA256);
                 out.writeBoolean(Program.NO_CARTRIDGE);out.writeInt(g.frames());
-                for(Field f:snapshotFields(g,false)){
+                for(Field f:snapshotFields(g,false,false)){
                     f.setAccessible(true);out.writeUTF(f.getName());out.writeUTF(f.getType().getName());
                     writeValue(out,f.getType(),f.get(g));
                 }
@@ -147,12 +149,14 @@ public final class Headless {
         Field[] fields;
         Object[] values;
         boolean legacy;
+        int[] reconstructedDad=null;
         try(DataInputStream in=new DataInputStream(new ByteArrayInputStream(payload))){
             String version=in.readUTF();
             legacy=version.equals(LEGACY_TRACE_VERSION);
-            if((!legacy&&!version.equals(TRACE_VERSION))||!in.readUTF().equals(Program.ROM_SHA256)||
+            boolean lacksDad=legacy||version.equals(PRE_DAD_TRACE_VERSION);
+            if((!lacksDad&&!version.equals(TRACE_VERSION))||!in.readUTF().equals(Program.ROM_SHA256)||
                 in.readBoolean()!=Program.NO_CARTRIDGE)throw new IOException("Punto de control incompatible");
-            fields=snapshotFields(g,legacy);
+            fields=snapshotFields(g,legacy,lacksDad);
             values=new Object[fields.length];
             int frame=in.readInt();
             for(int i=0;i<fields.length;i++){
@@ -160,16 +164,32 @@ public final class Headless {
                 if(!in.readUTF().equals(f.getName())||!in.readUTF().equals(f.getType().getName()))
                     throw new IOException("Cambió el estado de Game");
                 values[i]=readValue(in,f.getType());
+                if(lacksDad&&f.getName().equals("io")){
+                    byte[] oldIo=(byte[])values[i];
+                    if(oldIo==null||oldIo.length!=g.io.length)throw new IOException("Cambió la geometría de IO");
+                    reconstructedDad=new int[3];
+                    for(int channel=0;channel<3;channel++){
+                        int off=0xb4+channel*12;
+                        int addr=(oldIo[off]&254)|((oldIo[off+1]&255)<<8)|
+                            ((oldIo[off+2]&255)<<16)|((oldIo[off+3]&15)<<24);
+                        // A legacy snapshot kept only the CPU-side shadow,
+                        // not a previously admitted target for a bad cart DAD.
+                        if(addr>=0x08000000)throw new IOException("Destino DMA antiguo ambiguo");
+                        reconstructedDad[channel]=addr;
+                    }
+                }
                 if(f.getName().equals("serial")&&(!values[i].equals(frame)||frame<0))
                     throw new IOException("Cuadro incompatible");
                 if(Modifier.isFinal(f.getModifiers())&&!sameShape(f.get(g),values[i]))
                     throw new IOException("Cambió la geometría del estado: "+f.getName());
             }
+            if(lacksDad&&reconstructedDad==null)throw new IOException("Falta el destino DMA antiguo");
             if(in.read()!=-1)throw new IOException("Sobraron datos en el punto de control");
         }
         // Restored guest bytes do not carry a host-owned DMA publication.
         g.revokeQueuedTileReceipts();
         if(legacy)g.invalidateDmaReadLatches();
+        if(reconstructedDad!=null)System.arraycopy(reconstructedDad,0,g.dmaProgrammedDst,0,3);
         for(int i=0;i<fields.length;i++){
             Field f=fields[i];Object v=values[i];
             if(!Modifier.isFinal(f.getModifiers()))f.set(g,v);

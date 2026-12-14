@@ -49,6 +49,9 @@ public final class Game {
     final int[] sp=new int[32], lr=new int[32], spsr=new int[32], fiq=new int[5], nonFiq=new int[5];
     final int[] timers=new int[4], timerTicks=new int[4], dmaSrc=new int[4], dmaDst=new int[4];
     final boolean[] dmaRunning=new boolean[4];
+    // DMA0–2 cannot program a cartridge destination. Keep their admitted
+    // target distinct from the MMIO lanes used to assemble subword writes.
+    final int[] dmaProgrammedDst=new int[3];
     private final int[] dmaReadLatch=new int[4];
     private int dmaReadLatchKnown=15; // fresh Game has deterministic zero latches
     // A legacy checkpoint omitted this bus state. Do not fabricate it.
@@ -1155,7 +1158,7 @@ public final class Game {
         Arrays.fill(io,0xb0,0xe0,(byte)0);
         if(timedRamDma!=null)timedRamDma=new TimedDma();
         if(timedVideoArmCount!=null)Arrays.fill(timedVideoArmCount,-1);
-        Arrays.fill(dmaSrc,0);Arrays.fill(dmaDst,0);Arrays.fill(dmaRunning,false);
+        Arrays.fill(dmaSrc,0);Arrays.fill(dmaDst,0);Arrays.fill(dmaProgrammedDst,0);Arrays.fill(dmaRunning,false);
         Arrays.fill(dmaPcm,null);
         // Clear timer reload/control via the reset, but retain the
         // stopped counters until a new enable edge loads the zero latch.
@@ -2102,6 +2105,8 @@ public final class Game {
         a&=~3;
         int off=a&0xffffff;
         if((a>>>24&15)==4&&(off==0xa0||off==0xa4))fifoWord((off-0xa0)>>2,v);
+        else if((a>>>24&15)==4&&off>=0xb4&&off<=0xcc&&(off-0xb4)%12==0)
+            writeDmaInternalDest((off-0xb4)/12,v); // STR updates both lanes atomically.
         else {
             // Check the paired control half before the count half can change.
             // CNT_L has no callbacks or timing effects between these writes.
@@ -2560,6 +2565,17 @@ public final class Game {
         // Do not treat all unimplemented serial addresses as fixed zero.
         return off==0x136||off==0x142||off==0x15a;
     }
+    private void writeDmaInternalDest(int channel,int value){
+        int addr=value&0x0ffffffe;
+        if(addr<0x08000000)dmaProgrammedDst[channel]=addr;
+        int off=0xb4+channel*12,latch=dmaProgrammedDst[channel];
+        put16(io,off,latch);put16(io,off+2,latch>>>16);
+    }
+    private int dmaProgrammedDestination(int channel){
+        if(channel<3)return dmaProgrammedDst[channel];
+        // Leave DMA3 admission and its raw typed tuple unchanged.
+        return (raw16(io,0xd8)|(raw16(io,0xda)<<16))&0x0fffffff;
+    }
     private void setIo(int off,int val){setIo(off,val,true);}
     private void setIo(int off,int val,boolean lowLaneWritten) {
         if(unusedSerialHalf(off))return;
@@ -2622,6 +2638,16 @@ public final class Game {
         if(off==0x206)return;
         if(off==0x208){put16(io,off,val&1);return;}
         if(off==0x20a)return;
+        if(off>=0xb4&&off<=0xce&&(off-0xb4)%12<4){
+            int base=off&~3,shift=(off&2)*8;
+            int combined=raw16(io,base)|(raw16(io,base+2)<<16);
+            writeDmaInternalDest((base-0xb4)/12,
+                (combined&~(0xffff<<shift))|((val&0xffff)<<shift));
+            // The subword write retains its original bus lane for future
+            // mergers even if the internal programmed address was rejected.
+            put16(io,off,val);
+            return;
+        }
         // POSTFLG/HALTCNT are firmware-owned in the stock boot-skip
         // profile. Cartridge writes don't sleep or latch into readback.
         // 0x302 is the adjacent explicitly unused halfword.
@@ -2722,7 +2748,7 @@ public final class Game {
             int i=(off-0xba)/12;
             if(timedVideoArmCount!=null)timedVideoArmCount[i]=dmaProgrammedCount(i);
             dmaSrc[i]=rw(0x04000000+off-10)&(i==0?0x7ffffff:0xfffffff);
-            dmaDst[i]=rw(0x04000000+off-6)&(i==3?0xfffffff:0x7ffffff);
+            dmaDst[i]=dmaProgrammedDestination(i);
             dmaPcm[i]=null;
             if((i==1||i==2)&&(val&0x3000)==0x3000){
                 // A rising FIFO enable latches word width and fixed destination.
@@ -2899,7 +2925,7 @@ public final class Game {
                 // issues this burst from its already latched
                 // address. Only on completion does increment/reload sample
                 // DAD again, affecting the following trigger.
-                dmaDst[i]=(raw16(io,ch+4)|(raw16(io,ch+6)<<16))&(i==3?0xfffffff:0x7ffffff);
+                dmaDst[i]=dmaProgrammedDestination(i);
             }
             if((c&0x4000)!=0)flag(8+i);
             if((c&0x200)==0||(c&0x3000)==0)put16(io,ch+10,c&0x7fff);

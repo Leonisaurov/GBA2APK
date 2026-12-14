@@ -106,29 +106,36 @@ final class DmaSourceLatch {
     }
     static void checkpointProbe()throws Exception{
         final int src=0x030000a0,dst=0x030005a0;
-        Path current=Paths.get("actual.state"),legacy=Paths.get("prior.state"),bad=Paths.get("bad.state");
+        Path current=Paths.get("actual.state"),legacy=Paths.get("prior.state"),bad=Paths.get("bad.state"),
+            v4=Paths.get("v4.state");
         Game original=new Game(new byte[0]);original.ww(src,0xdeadc0de);original.ww(src+4,0xfffe1234);
         original.ww(dst+4,0x89abcdef);copy(original,false,1,src,dst,true);copy(original,false,2,src+4,dst,false);
         Headless.checkpoint(original,current,true);
         byte[] file=Files.readAllBytes(current),payload=Arrays.copyOf(file,file.length-32);
         DataInputStream in=new DataInputStream(new ByteArrayInputStream(payload));String version=in.readUTF();
-        if(!version.equals("GBA2APK test snapshot 4")||!in.readUTF().equals(Program.ROM_SHA256))
+        if(!version.equals("GBA2APK test snapshot 5")||!in.readUTF().equals(Program.ROM_SHA256))
             throw new AssertionError("unexpected snapshot schema identity");
         byte[] latch=record("dmaReadLatch","[I",new int[]{0,0xdeadc0de,0x12341234,0});
         byte[] mask=record("dmaReadLatchKnown","int",new int[]{15});
+        byte[] dad=record("dmaProgrammedDst","[I",new int[]{0,dst,dst});
+        byte[] previous=removeExactlyOnce(payload,dad);
+        previous[2+version.length()-1]='4';writeSigned(v4,previous);
         // First authenticate a wrong-layout snapshot missing only one field.
         byte[] incomplete=removeExactlyOnce(payload,latch);writeSigned(bad,incomplete);
         Game fresh=new Game(new byte[0]);fresh.ww(src,0xa5427609);copy(fresh,true,1,src,dst,true);
-        try{Headless.checkpoint(fresh,bad,false);throw new AssertionError("authenticated incomplete v4 was consumed");}
+        try{Headless.checkpoint(fresh,bad,false);throw new AssertionError("authenticated incomplete v5 was consumed");}
         catch(IOException expected){if(!expected.getMessage().contains("Cambió el estado"))throw expected;}
         copy(fresh,true,1,0,dst+4,false);
-        eq(fresh.rh(dst+4),0x7609,"rejected v4 retained active latch");
-        // The successful v4 restore must replace the other instance's latch,
+        eq(fresh.rh(dst+4),0x7609,"rejected v5 retained active latch");
+        // The successful v5 restore must replace the other instance's latch,
         // and must preserve independently primed channels after restoration.
         Headless.checkpoint(fresh,current,false);
         copy(fresh,true,1,0,dst+6,false);copy(fresh,true,2,0,dst+4,false);
-        eq(fresh.rw(dst+4),0xdead1234,"v4 restores distinct channel latches");
-        byte[] old=removeExactlyOnce(incomplete,mask);
+        eq(fresh.rw(dst+4),0xdead1234,"v5 restores distinct channel latches");
+        Headless.checkpoint(fresh,v4,false);
+        eq(fresh.dmaProgrammedDst[1],dst,"v4 reconstructs an admissible DAD");
+        eq(fresh.dmaProgrammedDst[2],dst,"v4 reconstructs the other channel");
+        byte[] old=removeExactlyOnce(removeExactlyOnce(incomplete,mask),dad);
         old[2+version.length()-1]='3';writeSigned(legacy,old);
         Headless.checkpoint(fresh,legacy,false);
         eq(fresh.rw(dst+4),0x89abcdef,"valid legacy v3 consumed and restored historical RAM");
@@ -141,6 +148,21 @@ final class DmaSourceLatch {
         try{copy(fresh,true,2,0,dst+4,false);throw new AssertionError("v3 restored unprimed other channel");}
         catch(IllegalStateException expected){if(!expected.getMessage().contains("valor previo DMA no disponible"))throw expected;}
         eq(fresh.rw(dst+4),0xdeadcdef,"other legacy channel remains unknown");
+
+        // New snapshots preserve programmed DAD even when a rejected
+        // halfword is retained in the CPU-side register shadow.
+        original.wh(0x040000c2,0x0a00);
+        Headless.checkpoint(original,current,true);
+        Headless.checkpoint(fresh,current,false);
+        eq(fresh.dmaProgrammedDst[1],dst,"v5 restores the admitted target despite an invalid shadow");
+        eq(fresh.rh(0x040000c2),0x0a00,"v5 restores partial-write shadow too");
+        file=Files.readAllBytes(current);
+        byte[] ambiguous=removeExactlyOnce(Arrays.copyOf(file,file.length-32),dad);
+        ambiguous[2+version.length()-1]='4';writeSigned(v4,ambiguous);
+        fresh.ww(dst+4,0x19583593);
+        try{Headless.checkpoint(fresh,v4,false);throw new AssertionError("incompatible v4 recovered unknown DAD");}
+        catch(IOException expected){if(!expected.getMessage().contains("DMA antiguo ambiguo"))throw expected;}
+        eq(fresh.rw(dst+4),0x19583593,"ambiguous v4 did not alter guest state");
     }
     public static void main(String[] args)throws Exception{
         if(!Program.NO_CARTRIDGE)throw new AssertionError("not detached");
@@ -148,12 +170,12 @@ final class DmaSourceLatch {
         fixture(true,0x02000140,0x020003a0);
         if(mismatches.length()==0)checkpointProbe();
         if(mismatches.length()!=0)throw new AssertionError(mismatches.toString());
-        System.out.println("PASS detached guest DMA source latch: ARM and Thumb, low/high lane, duplication, channel separation, complete v4 and legacy v3 validation");
+        System.out.println("PASS detached guest DMA source latch: ARM and Thumb, low/high lane, duplication, channel separation, complete v5 and legacy v4/v3 validation");
     }
 }
 `);
     const javaFiles=p=>fs.readdirSync(p).filter(f=>f.endsWith(".java")).map(f=>path.join(p,f));
     run(jav,["-Xmx300m","-XX:ActiveProcessorCount=1","-m","jdk.compiler/com.sun.tools.javac.Main",
-        "--release","8","-d",classes,...javaFiles(gen),...javaFiles(path.join(root,"java/src/com/gba2apk/game")),path.join(root,"java/tests/Headless.java"),probe]);
+        "-source","8","-target","8","-d",classes,...javaFiles(gen),...javaFiles(path.join(root,"java/src/com/gba2apk/game")),path.join(root,"java/tests/Headless.java"),probe]);
     process.stdout.write(run(jav,["-Xmx96m","-cp",classes,"com.gba2apk.game.DmaSourceLatch"]));
 }finally{fs.rmSync(tmp,{force:true,recursive:true});}
