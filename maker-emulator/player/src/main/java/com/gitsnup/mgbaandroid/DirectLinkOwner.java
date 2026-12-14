@@ -216,7 +216,7 @@ final class DirectLinkOwner {
             int r=api.work(core,keys,STEPS,argb);
             if(channel.isClosed())return transportLost(r);
             if(r==NATIVE_END) {
-                if(linked && !api.multi(core) && leaveLocalMode())return PENDING;
+                if(linked && !api.multi(core))return leaveLocalMode()?PENDING:SOLO;
                 fail("El cable se interrumpió; la partida local continúa");
                 return SOLO;
             }

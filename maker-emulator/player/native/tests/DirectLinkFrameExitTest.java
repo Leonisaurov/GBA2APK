@@ -7,22 +7,27 @@ final class DirectLinkFrameExitTest {
     static void check(boolean p,String why){if(!p)throw new AssertionError(why);}
     static final class Channel implements DirectLinkOwner.Channel {
         final ArrayDeque<DirectLinkOwner.Packet> in=new ArrayDeque<>(),out=new ArrayDeque<>();
-        boolean closed, refuseOffer;
-        public boolean send(DirectLinkOwner.Packet p){return !closed && !(refuseOffer&&p.kind==OFFER) && out.add(p);}
+        boolean closed, refuseOffer, refuseModeExit;
+        int closes;
+        public boolean send(DirectLinkOwner.Packet p){
+            return !closed && !(refuseOffer&&p.kind==OFFER)
+                && !(refuseModeExit&&p.kind==MODE&&p.word==0) && out.add(p);
+        }
         public DirectLinkOwner.Packet poll(){return in.poll();}
         public boolean isClosed(){return closed;}
-        public void close(){closed=true;}
+        public void close(){closed=true;++closes;}
         void mode(long epoch,boolean ready){in.add(new DirectLinkOwner.Packet(MODE,epoch,0,ready?1:0,0));}
         void answer(long epoch,int word){in.add(new DirectLinkOwner.Packet(ANSWER,epoch,1,word,0));}
     }
     static final class Core implements DirectLinkOwner.Core {
         long generation;
         int pending,frames,accepts,cancels,peers,word;
-        boolean emit, postFrameOffer;
+        boolean emit, postFrameOffer, end, leftMode;
+        boolean inMulti=true;
         public int begin(long c,long g,int role){
             check(g>generation,"native generation must grow");generation=g;return 1;
         }
-        public boolean multi(long c){return true;}
+        public boolean multi(long c){return inMulti;}
         public boolean peer(long c,long g,boolean mode){
             check(generation==g && mode,"bad native peer readiness");++peers;return true;
         }
@@ -36,6 +41,11 @@ final class DirectLinkFrameExitTest {
             pending=2;word=p.word;++accepts;return true;
         }
         public int work(long c,int k,int n,int[] p){
+            if(end){
+                end=false;
+                if(leftMode)inMulti=false;
+                return DirectLinkOwner.NATIVE_END;
+            }
             if(pending==1)return DirectLinkOwner.NATIVE_WAIT;
             if(pending==2){
                 pending=0;p[0]=word;
@@ -72,7 +82,34 @@ final class DirectLinkFrameExitTest {
         check(owner.render(1,0,pixels,2)==DirectLinkOwner.SOLO && core.cancels==1,
             "completed frame cannot be replayed on the next tick");
     }
+    static void nativeEnd(boolean leaves,boolean refuse,String failure){
+        Channel ch=new Channel();Core core=new Core();DirectLinkOwner owner=new DirectLinkOwner(core);
+        int[] pixels=new int[1];
+        check(owner.start(1,0,ch),"start native END scenario");
+        ch.mode(1,true);
+        check(owner.render(1,0,pixels,0)==1 && core.peers==1,"wire needs a linked peer");
+        packet(ch,MODE,1,1);
+        ch.refuseModeExit=refuse;core.end=true;core.leftMode=leaves;
+        int result=owner.render(1,0,pixels,1);
+        if(failure!=null){
+            check(result==DirectLinkOwner.SOLO && !owner.running(),"failed END retires Link");
+            check(failure.equals(owner.status()),"precise END diagnosis overwritten: "+owner.status());
+            check(core.generation==1 && core.cancels==1 && ch.closes==1,
+                "terminal END closes and cancels native exactly once");
+            check(owner.render(1,0,pixels,2)==DirectLinkOwner.SOLO && failure.equals(owner.status())
+                && core.cancels==1 && ch.closes==1,"next render cannot reinterpret retired Link");
+        }else{
+            check(result==DirectLinkOwner.PENDING && owner.running()
+                && core.generation==2 && core.cancels==1 && ch.closes==0,
+                "normal mode exit announces replacement without retiring transport");
+            packet(ch,MODE,1,0);packet(ch,MODE,2,0);
+        }
+    }
     public static void main(String[] args){
+        nativeEnd(true,true,"Se cortó el envío del enlace");
+        nativeEnd(true,false,null);
+        nativeEnd(false,false,"El cable se interrumpió; la partida local continúa");
+        System.out.println("PASS native Link END preserves exact send failure, normal mode exit and unexpected END");
         completedFrameSurvivesSendFailure();
         System.out.println("PASS completed Link frame survives send failure without hiding teardown");
         int[] pixels=new int[1];
