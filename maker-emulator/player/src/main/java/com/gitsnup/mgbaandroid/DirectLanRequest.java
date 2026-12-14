@@ -8,6 +8,7 @@ import java.util.*;
 import java.util.concurrent.*;
 import java.util.function.Predicate;
 import java.util.function.Consumer;
+import java.util.function.BooleanSupplier;
 import javax.net.SocketFactory;
 
 /** Unauthenticated invitation knock only. Never carries an invite, pin, ROM or game packets. */
@@ -38,6 +39,7 @@ final class DirectLanRequest {
         private final byte[] expected;
         private final Predicate<InetAddress> local;
         private final Consent consent;
+        private final BooleanSupplier windowOpen;
         private final Consumer<Boolean> finish;
         private final ThreadPoolExecutor reads = new ThreadPoolExecutor(2,2,0,TimeUnit.MILLISECONDS,
             new SynchronousQueue<>(), r->{Thread t=new Thread(r,"LinkKnock");t.setDaemon(true);return t;});
@@ -46,8 +48,12 @@ final class DirectLanRequest {
         // Bound UI prompts even when the host continues to advertise after a rejection.
         private long nextPromptNs;
         Host(InetAddress address,String advertised,Predicate<InetAddress> local,Consent consent,Consumer<Boolean> finish) throws IOException {
+            this(address,advertised,local,()->true,consent,finish);
+        }
+        Host(InetAddress address,String advertised,Predicate<InetAddress> local,
+             BooleanSupplier windowOpen,Consent consent,Consumer<Boolean> finish) throws IOException {
             expected=id(advertised);
-            this.local=local;this.consent=consent;this.finish=finish;
+            this.local=local;this.windowOpen=windowOpen;this.consent=consent;this.finish=finish;
             server=new ServerSocket();
             try{server.bind(new InetSocketAddress(address,0),3);}
             catch(IOException|RuntimeException e){server.close();throw e;}
@@ -68,7 +74,7 @@ final class DirectLanRequest {
         }
         private synchronized boolean beginPrompt(){
             long now=System.nanoTime();
-            if(closed||pending||approved||(nextPromptNs!=0&&now-nextPromptNs<0))return false;
+            if(closed||!windowOpen.getAsBoolean()||pending||approved||(nextPromptNs!=0&&now-nextPromptNs<0))return false;
             pending=true;return true;
         }
         private synchronized void endPrompt(boolean allow){
@@ -85,10 +91,13 @@ final class DirectLanRequest {
                 byte[] target=new byte[NONCE],serial=new byte[NONCE];
                 if(wire.getInt()!=VERSION)return;
                 wire.get(target);wire.get(serial);
-                if(!MessageDigest.isEqual(expected,target)||!active())return;
+                if(!MessageDigest.isEqual(expected,target)||!active()||!windowOpen.getAsBoolean())return;
                 ownsPrompt=beginPrompt();
                 boolean allow=ownsPrompt&&consent.ask();
-                if(!active()||(allow&&!waitingForAnswer(s)))return;
+                if(!active()||!windowOpen.getAsBoolean()||(allow&&!waitingForAnswer(s)))return;
+                // The FIN check waits briefly; neither it nor a delayed UI
+                // callback may extend the initial opt-in advertisement.
+                if(!windowOpen.getAsBoolean())return;
                 out.writeInt(VERSION);out.write(serial);out.writeByte(ownsPrompt?(allow?ACCEPT:DECLINE):BUSY);out.flush();
                 if(ownsPrompt){endPrompt(allow);ownsPrompt=false;if(active())finish.accept(allow);}
             }catch(IOException ignored){}

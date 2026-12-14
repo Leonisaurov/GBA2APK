@@ -197,6 +197,46 @@ public final class DirectLanTest {
         }
         System.out.println("PASS withdrawn LAN request cannot publish acceptance after peer FIN");
     }
+    private static void expirationWhileDiscoveryPromptIsOpen(InetAddress loop)throws Exception{
+        String id="0123456789abcdef0123456789abcdef";
+        for(boolean expire:new boolean[]{false,true}){
+            AtomicInteger elapsed=new AtomicInteger(59999);
+            CountDownLatch prompting=new CountDownLatch(1),respond=new CountDownLatch(1),finished=new CountDownLatch(1);
+            java.util.concurrent.atomic.AtomicReference<Boolean> published=new java.util.concurrent.atomic.AtomicReference<>();
+            try(DirectLanRequest.Host host=new DirectLanRequest.Host(loop,id,loop::equals,()->elapsed.get()<60000,()->{
+                    prompting.countDown();return respond.await(3,TimeUnit.SECONDS);
+                },choice->{published.set(choice);finished.countDown();});
+                Socket peer=new Socket(loop,host.port())){
+                peer.setSoTimeout(3000);
+                DataOutputStream out=new DataOutputStream(peer.getOutputStream());
+                out.writeInt(DirectLanRequest.VERSION);out.write(DirectLanRequest.id(id));out.write(new byte[16]);out.flush();
+                ok(prompting.await(2,TimeUnit.SECONDS));
+                if(expire)elapsed.set(60000);
+                respond.countDown();
+                ok(finished.await(2,TimeUnit.SECONDS));
+                if(expire){
+                    if(!Boolean.FALSE.equals(published.get())||peer.getInputStream().read()!=-1)
+                        throw new AssertionError("host accepted past the exact original presence deadline");
+                }else{
+                    DataInputStream in=new DataInputStream(peer.getInputStream());byte[] nonce=new byte[16];
+                    ok(in.readInt()==DirectLanRequest.VERSION);
+                    in.readFully(nonce);
+                    ok(in.readUnsignedByte()==DirectLanRequest.ACCEPT&&Boolean.TRUE.equals(published.get()));
+                }
+            }
+        }
+        AtomicInteger prompts=new AtomicInteger();
+        try(DirectLanRequest.Host host=new DirectLanRequest.Host(loop,id,loop::equals,()->false,()->{
+                prompts.incrementAndGet();return true;
+            },choice->{throw new AssertionError("expired window published a choice");});
+            Socket peer=new Socket(loop,host.port())){
+            peer.setSoTimeout(3000);
+            DataOutputStream out=new DataOutputStream(peer.getOutputStream());
+            out.writeInt(DirectLanRequest.VERSION);out.write(DirectLanRequest.id(id));out.write(new byte[16]);out.flush();
+            ok(peer.getInputStream().read()==-1&&prompts.get()==0);
+        }
+        System.out.println("PASS same TCP consent admitted before, rejected at original discovery deadline");
+    }
     public static void main(String[] args) throws Exception {
         KeyStore store=KeyStore.getInstance("PKCS12");char[] pass="lab-only-password".toCharArray();
         try(InputStream in=Files.newInputStream(Paths.get(args[0]))){store.load(in,pass);}
@@ -204,6 +244,7 @@ public final class DirectLanTest {
         X509Certificate cert=(X509Certificate)store.getCertificate("test");
         InetAddress localhost=InetAddress.getByAddress(new byte[]{127,0,0,1});
         optInAndSubnet();
+        expirationWhileDiscoveryPromptIsOpen(localhost);
         withdrawnDiscoveryRequestCannotBeAccepted(localhost);
         declineOneDiscoveryRequestKeepsOriginalListener(localhost);
         completeInvitationHasOneDeadline(localhost);

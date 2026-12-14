@@ -103,7 +103,7 @@ final class DirectLanPresencePanel {
         try{
             active.listen(available,id,alias);
         }catch(RuntimeException e){failed();return;}
-        until=SystemClock.elapsedRealtime()+LanPresence.WINDOW_MS;
+        until=presence.deadline();
         if(!available)next.getListView().setOnItemClickListener((p,v,i,k)->{
             Lease listLease=active;if(lease!=listLease)return;
             List<LanPresence.Row> rows=presence.visible();
@@ -184,15 +184,20 @@ final class DirectLanPresencePanel {
         },"LinkKnockSend");
         worker.setDaemon(true);worker.start();
     }
+    private boolean receiverAvailable(Lease receiver){
+        if(!receiver.live())return false;
+        if(stillLocal.getAsBoolean()&&presence.available(receiver.epoch))return true;
+        stop();return false;
+    }
     private boolean receive(Lease receiver) throws InterruptedException {
         CountDownLatch answer=new CountDownLatch(1);
         AtomicBoolean allow=new AtomicBoolean();
         handler.post(()->{
-            if(!receiver.live()||!stillLocal.getAsBoolean()||answer.getCount()==0){answer.countDown();return;}
+            if(answer.getCount()==0||!receiverAvailable(receiver)){answer.countDown();return;}
             AlertDialog ask=new AlertDialog.Builder(activity).setTitle("¿Aceptar solicitud de Link?")
                 .setMessage("Un dispositivo cercano quiere enlazarse. Aceptar no abre el juego ni comparte una invitación.")
-                .setNegativeButton("Rechazar",(d,w)->completeAnswer(answer,askHolder(receiver),false,allow))
-                .setPositiveButton("Aceptar",(d,w)->completeAnswer(answer,askHolder(receiver),true,allow))
+                .setNegativeButton("Rechazar",(d,w)->completeAnswer(receiver,answer,askHolder(receiver),false,allow))
+                .setPositiveButton("Aceptar",(d,w)->completeAnswer(receiver,answer,askHolder(receiver),true,allow))
                 .setOnCancelListener(d->answer.countDown()).create();
             AlertDialog old=dialog;dialog=ask;if(old!=null)old.dismiss();
             receiver.requestDialog=ask;
@@ -203,20 +208,19 @@ final class DirectLanPresencePanel {
         finally{answer.countDown();}
     }
     private static AlertDialog askHolder(Lease receiver){return receiver.requestDialog;}
-    private void completeAnswer(CountDownLatch answer,AlertDialog ask,boolean accept,AtomicBoolean allow){
-        if(answer.getCount()!=0&&dialog==ask&&stillLocal.getAsBoolean())allow.set(accept);
+    private void completeAnswer(Lease receiver,CountDownLatch answer,AlertDialog ask,boolean accept,AtomicBoolean allow){
+        if(answer.getCount()!=0&&dialog==ask&&receiverAvailable(receiver))
+            allow.set(accept);
         answer.countDown();
     }
     private void completed(Lease receiver,boolean accepted){
-        if(!receiver.live()||!stillLocal.getAsBoolean())return;
+        if(!receiverAvailable(receiver))return;
         if(!accepted){
             // Declining one request doesn't revoke the original opt-in.
             // Restore the screen without registering again or adding time.
-            if(presence.continuesAfterDecline(receiver.epoch)){
-                mount(new AlertDialog.Builder(activity).setTitle(receiver.alias)
-                    .setMessage("Sigues visible hasta que termine el minuto original. No se creó ninguna invitación.")
-                    .setNegativeButton("Cerrar",null).create());
-            }else stop();
+            mount(new AlertDialog.Builder(activity).setTitle(receiver.alias)
+                .setMessage("Sigues visible hasta que termine el minuto original. No se creó ninguna invitación.")
+                .setNegativeButton("Cerrar",null).create());
             return;
         }
         presence.stop();
@@ -265,7 +269,9 @@ final class DirectLanPresencePanel {
             if(advertise){
                 this.alias=alias;
                 try{
-                    host=new DirectLanRequest.Host(address,id,subnet,()->receive(this),ok->handler.post(()->completed(this,ok)));
+                    long end=presence.deadline();
+                    host=new DirectLanRequest.Host(address,id,subnet,()->SystemClock.elapsedRealtime()<end,
+                        ()->receive(this),ok->handler.post(()->completed(this,ok)));
                 }catch(java.io.IOException e){throw new IllegalStateException(e);}
                 NsdServiceInfo info=new NsdServiceInfo();info.setNetwork(network);
                 info.setServiceType(TYPE); info.setServiceName("p1-"+id+"-"+alias);info.setPort(host.port());
