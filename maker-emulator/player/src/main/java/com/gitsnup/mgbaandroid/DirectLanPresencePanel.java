@@ -146,9 +146,13 @@ final class DirectLanPresencePanel {
             .setMessage("Buscando a "+row.alias+" en la red local…").setNegativeButton("Cancelar",null).create());
         try{
             nsd.resolveService(endpoint.service,handler::post,new NsdManager.ResolveListener(){
-                @Override public void onResolveFailed(NsdServiceInfo s,int error){if(ticket==attempt)failed();}
+                @Override public void onResolveFailed(NsdServiceInfo s,int error){
+                    if(ticket==attempt&&outgoing==null)failed();
+                }
                 @Override public void onServiceResolved(NsdServiceInfo s){
-                    if(ticket!=attempt)return;
+                    // The first result owns this resolution. A duplicate
+                    // callback must not detach the already cancellable TCP knock.
+                    if(ticket!=attempt||outgoing!=null)return;
                     if(lease!=current||!presence.selected(row)||!stillLocal.getAsBoolean()||!network.equals(s.getNetwork())||
                         !endpoint.service.getServiceName().equals(s.getServiceName())||
                         !DirectLanRequest.isOwnServiceType(s.getServiceType())){failed();return;}

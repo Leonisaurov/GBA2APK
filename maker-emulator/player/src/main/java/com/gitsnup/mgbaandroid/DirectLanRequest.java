@@ -147,7 +147,8 @@ final class DirectLanRequest {
                     Predicate<InetAddress> local,DirectLanTls.AttemptSocket cancel) throws IOException {
         byte[] target=id(advertised);
         if(!local.test(destination)||port<1||port>65535)throw new IOException("Fuera de la red local");
-        try(Socket socket=factory.createSocket()){
+        Socket owned=factory.createSocket();
+        try(Socket socket=owned){
             cancel.register(socket);
             socket.connect(new InetSocketAddress(destination,port),MS);
             byte[] serial=new byte[NONCE];new SecureRandom().nextBytes(serial);
@@ -160,7 +161,7 @@ final class DirectLanRequest {
             int choice=wire.get()&255;
             if(choice>BUSY)throw new IOException("Respuesta inválida");
             return choice;
-        }finally{cancel.release();}
+        }finally{cancel.release(owned);}
     }
     /** Absolute frame deadline; trickling bytes cannot extend the admission window. */
     private static byte[] readExact(Socket socket,int bytes,int timeoutMs) throws IOException {

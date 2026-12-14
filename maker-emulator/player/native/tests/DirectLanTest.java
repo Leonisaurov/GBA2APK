@@ -435,6 +435,39 @@ public final class DirectLanTest {
         }
         System.out.println("PASS localhost presence acceptance stops advertising before its result; old expiry/duplicate actions inert");
     }
+    private static void duplicateDiscoverySendCannotReleaseFirstSocket(InetAddress loop)throws Exception {
+        String id="0123456789abcdef0123456789abcdef";
+        DirectLanTls.AttemptSocket cancellation=new DirectLanTls.AttemptSocket();
+        CountDownLatch observed=new CountDownLatch(1),decision=new CountDownLatch(1),withdrawn=new CountDownLatch(1);
+        AtomicInteger prompts=new AtomicInteger();
+        ExecutorService worker=Executors.newSingleThreadExecutor();
+        try(DirectLanRequest.Host host=new DirectLanRequest.Host(loop,id,loop::equals,peer->{
+                prompts.incrementAndGet();observed.countDown();
+                return DirectLanRequest.awaitConsent(decision,peer,18000);
+            },ok->{if(!ok)withdrawn.countDown();})){
+            Future<Integer> first=worker.submit(()->DirectLanRequest.send(loop,host.port(),id,
+                SocketFactory.getDefault(),loop::equals,cancellation));
+            ok(observed.await(2,TimeUnit.SECONDS)&&!first.isDone());
+            try{
+                DirectLanRequest.send(loop,host.port(),id,SocketFactory.getDefault(),loop::equals,cancellation);
+                throw new AssertionError("same attempt registered another socket while first was alive");
+            }catch(IOException alreadyOwned){
+                ok("Invitación cerrada".equals(alreadyOwned.getMessage()));
+            }
+            cancellation.stop();
+            try{
+                first.get(2,TimeUnit.SECONDS);
+                throw new AssertionError("cancelled original request returned a discovery decision");
+            }catch(ExecutionException interrupted){
+                ok(interrupted.getCause() instanceof IOException);
+            }catch(TimeoutException leaked){
+                throw new AssertionError("cancel lost original socket after rejected second send",leaked);
+            }
+            ok(withdrawn.await(2,TimeUnit.SECONDS)&&prompts.get()==1&&decision.getCount()==1);
+        }finally{cancellation.stop();worker.shutdownNow();}
+        System.out.println("PASS rejected duplicate discovery send cannot detach original TCP socket from cancellation");
+    }
+
     public static void main(String[] args) throws Exception {
         KeyStore store=KeyStore.getInstance("PKCS12");char[] pass="lab-only-password".toCharArray();
         try(InputStream in=Files.newInputStream(Paths.get(args[0]))){store.load(in,pass);}
@@ -448,6 +481,7 @@ public final class DirectLanTest {
         declineOneDiscoveryRequestKeepsOriginalListener(localhost);
         completeInvitationHasOneDeadline(localhost);
         completedDiscoveryRetiresOldWindow(localhost);
+        duplicateDiscoverySendCannotReleaseFirstSocket(localhost);
         cancelAndRetry(localhost,km.getKeyManagers(),cert);
         ExecutorService e=Executors.newSingleThreadExecutor();
         try{

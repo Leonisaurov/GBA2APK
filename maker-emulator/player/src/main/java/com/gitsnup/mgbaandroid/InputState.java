@@ -168,7 +168,7 @@ public final class InputState {
     }
     private void motion(int device,float ax,float ay,float hx,float hy,float lt,float rt,int leftTarget,int rightTarget,int channels){
         int old=axis.getOrDefault(device,0);
-        int previous=old|hat.getOrDefault(device,0);
+        int previous=old|hat.getOrDefault(device,0)|mappedTriggers.getOrDefault(device,0);
         set(axis,device,axisBits(old,ax,ay,channels));
         int oldTriggers=physicalTriggers.getOrDefault(device,0);
         int triggers=((channels&16)!=0?shoulder(lt,oldTriggers,L):oldTriggers&L)
@@ -183,9 +183,10 @@ public final class InputState {
         set(mappedTriggers,device,((triggers&L)!=0?leftTarget:0)|((triggers&R)!=0?rightTarget:0));
         set(hat,device,axisBits(hat.getOrDefault(device,0),hx,hy,channels>>2));
         // Two separate same-pad taps (with neutral in between) are not
-        // simultaneous. Keep the newer one on its axis. A direct reversal,
+        // simultaneous. Keep the newer one on its axis, including triggers
+        // remapped to directions. A direct reversal,
         // truly simultaneous opposites, and other pads retain their policy.
-        int current=axis.getOrDefault(device,0)|hat.getOrDefault(device,0);
+        int current=axis.getOrDefault(device,0)|hat.getOrDefault(device,0)|mappedTriggers.getOrDefault(device,0);
         int opposing=opposite(previous,current,H)|opposite(previous,current,V);
         if(opposing!=0)set(pendingMotion,device,pendingMotion.getOrDefault(device,0)&~opposing);
         changed();

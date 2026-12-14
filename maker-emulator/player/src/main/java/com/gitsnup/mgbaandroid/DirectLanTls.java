@@ -197,6 +197,10 @@ final class DirectLanTls {
 
         synchronized void release() { socket=null; }
 
+        synchronized void release(Socket expected) {
+            if(socket==expected)socket=null;
+        }
+
         void stop() {
             Socket current;
             synchronized(this) {

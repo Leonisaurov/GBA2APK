@@ -24,6 +24,7 @@ public final class GamepadMotionBatchTest {
         delayedFirstCancel();
         resumedWindowRejectsOldGestures();
         sequentialReversal();
+        sequentialRemappedTriggers();
         InputState s=new InputState();
         float[] center={0,0,0,0},right={100,0,0,0},upRight={100,-100,0,0},hatLeft={0,0,-100,0};
         // Previous dispatch sent only the final centered sample. It lost the pulse.
@@ -199,6 +200,37 @@ public final class GamepadMotionBatchTest {
         batch(input,7,leftUp,stop);
         batch(input,8,right,stop);
         check(input.frame()==UP,"separate pads still arbitrate opposites without deleting perpendicular input");
+    }
+    private static void sequentialRemappedTriggers(){
+        InputState s=new InputState();
+        float[] bothReleased={0,0},left={1,0},right={0,1},both={1,1};
+        float[][] pulses={left,bothReleased,right,bothReleased};
+        s.motionBatch(7,pulses.length,i->100+i,(i,ch)->pulses[i][ch-4],48,LEFT,RIGHT);
+        check(s.held()==0&&s.frame()==RIGHT&&s.frame()==0,
+            "separate remapped trigger taps before a frame keep the newer direction");
+
+        // Separate Android source masks; the second equivalent case ends with left.
+        s.motionBatch(7,2,i->110+i,(i,ch)->i==0?1:0,32,LEFT,RIGHT);
+        s.motionBatch(7,2,i->112+i,(i,ch)->i==0?1:0,16,LEFT,RIGHT);
+        check(s.frame()==LEFT&&s.frame()==0,"sparse trigger reports share per-pad direction arbitration");
+
+        s.motionBatch(7,2,i->120+i,(i,ch)->i==0?1:0,32,LEFT,RIGHT);
+        s.motionBatch(7,2,i->122+i,(i,ch)->i==0?-1:0,1,LEFT,RIGHT);
+        check(s.frame()==LEFT&&s.frame()==0,"a mapped trigger and stick use the same sequential rule");
+        s.motionBatch(7,2,i->124+i,(i,ch)->i==0?-1:0,1,LEFT,RIGHT);
+        s.motionBatch(7,2,i->126+i,(i,ch)->i==0?1:0,32,LEFT,RIGHT);
+        check(s.frame()==RIGHT&&s.frame()==0,"newer mapped trigger supersedes earlier stick pulse");
+
+        float[][] simultaneous={both,bothReleased};
+        s.motionBatch(7,2,i->130+i,(i,ch)->simultaneous[i][ch-4],48,LEFT,RIGHT);
+        check(s.frame()==0,"simultaneously opposed triggers still cancel");
+        s.motionBatch(7,2,i->135+i,(i,ch)->i==0?1:0,16,LEFT,RIGHT);
+        s.motionBatch(8,2,i->137+i,(i,ch)->i==0?1:0,32,LEFT,RIGHT);
+        check(s.frame()==0,"a separate pad cannot replace another pad's pending direction");
+
+        s.motionBatch(7,2,i->140+i,(i,ch)->i==0?1:0,16,UP,DOWN);
+        s.motionBatch(7,2,i->142+i,(i,ch)->i==0?1:0,32,UP,DOWN);
+        check(s.frame()==DOWN&&s.frame()==0,"vertical remaps use the same rule");
     }
     private static void remappedShoulders(){
         InputState s=new InputState();
