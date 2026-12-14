@@ -84,5 +84,11 @@ Android, compatibilidad con juegos comerciales ni precisión de cada ciclo.
 
 Usa `--cpu` o `--ppu` con solo las fuentes y el build estático si estás
 depurando un frente concreto. Usa `--io` con los tres argumentos para aislar
-registros serie, audio y temporización optativa. `--extended` corre los tres
-frentes. Sin opción se mantiene la comprobación rápida original.
+registros serie, audio, DMA y temporización optativa. `--extended` corre
+los tres frentes. Sin opción se mantiene la comprobación rápida original.
+
+La prueba de direccionamiento DMA incluida en `--io` y `--extended`
+verifica los cuatro canales con arranque inmediato, dos anchos y cruces
+entre espejos de WRAM. Compara 384 casos ARM y Thumb contra Java sin ROM,
+mGBA y un modelo de bytes independiente. No cubre el arbitraje entre
+canales activos a la vez ni el instante exacto de una interrupción.

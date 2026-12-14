@@ -90,6 +90,24 @@ estructura y emisión, no reemplaza la comparación con mGBA.
   sintéticos. Las pruebas de Timer0 de esta matriz verifican deltas
   concretos entre accesos; no certifican el conteo absoluto de ciclos.
 
+Timer0 sigue abierto en la traducción normal: sin un corte de ejecución,
+dos lecturas cercanas pueden observar el mismo contador. El
+[arnés de observación optativa](java/tests/holdout/TIMER-COUNTER-RETIREMENT.md)
+prueba deltas para trayectos acotados en ROM0 sin DMA ni IRQ activo,
+incluidos saltos directos ARM/Thumb y llamadas ARM directas. Esas pruebas
+no habilitan la corrección por defecto ni verifican el retorno indirecto,
+la fase absoluta del contador o la entrega de interrupciones.
+
+Por separado, `node tools/tests/detached-cascade-reload-lanes.js NUCLEO_LIBRETRO`
+compara 240 secuencias de recarga en cascada con el temporizador anterior
+detenido. Las escrituras completas y el contador activo coinciden. Tras
+una escritura parcial y reinicio, 288 lecturas difieren: Java conserva
+el otro byte de la recarga programada y mGBA toma ese byte del contador
+activo. Es un diagnóstico de la diferencia con mGBA 0.10.5, no una
+decisión sobre el hardware ni un cambio del runtime.
+
+
+
 ## Comprobación gráfica externa
 
 Con la ROM pública y el `expected.png` de cada caso de

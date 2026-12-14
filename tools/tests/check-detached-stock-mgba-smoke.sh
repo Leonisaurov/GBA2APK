@@ -80,6 +80,7 @@ case $mode in
         node "$here/detached-fifo-master-gate.js" "$core"
         node "$here/detached-fifo-cart-source-step.js" "$core"
         node "$here/detached-dma-gamepak-source-step.js" "$core"
+        node "$here/detached-dma-address-modes.js" "$core"
         node "$here/detached-gamepak-absent-lanes.js" "$core"
         oracle timer-hot-divider-mgba.c detached-timer-hot-divider.js
         MGBA_CORE="$core" node "$here/../../experiments/timer0-store-prefix-oracle/byte-beats.js"
