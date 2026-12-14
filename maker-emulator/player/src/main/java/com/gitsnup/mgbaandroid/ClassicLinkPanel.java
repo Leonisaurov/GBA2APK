@@ -154,7 +154,9 @@ final class ClassicLinkPanel {
                     try(ClassicPeerTls.Host key=new ClassicPeerTls.Host();BluetoothServerSocket listener=a.add(
                         bt.listenUsingRfcommWithServiceRecord("GBA2APK Bluetooth Link",SERVICE))){
                         invite(a,key.invite());
-                        BluetoothSocket transport=a.add(listener.accept(ClassicInvitationDeadline.TTL_MS));
+                        BluetoothSocket transport=a.add(a.deadline.acceptSelected(SystemClock::elapsedRealtime,
+                            ()->!a.closed.get()&&allowed()&&stillBonded(selected),listener::accept,
+                            socket->selected.equals(socket.getRemoteDevice())));
                         verify(transport,selected);
                         channel=key.accept(transport.getInputStream(),transport.getOutputStream(),transport,
                             ()->approve(a,selected));

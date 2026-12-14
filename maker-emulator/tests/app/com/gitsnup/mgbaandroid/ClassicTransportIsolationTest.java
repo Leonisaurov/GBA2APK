@@ -99,7 +99,55 @@ final class ClassicTransportIsolationTest {
         check(permissionRevoked.complete(true,false,true)&&!permissionRevoked.ready());
         System.out.println("PASS Bluetooth TLS authentication does not announce readiness before exact live core admission");
     }
+    private static final class Socket implements java.io.Closeable {
+        final boolean selected;
+        int closes;
+        Socket(boolean selected){this.selected=selected;}
+        @Override public void close(){closes++;}
+    }
+    private static void selectBondedTransportUnderOriginalDeadline(){
+        long[] now={100};
+        boolean[] live={true};
+        int[] accepts={0};
+        ClassicInvitationDeadline deadline=new ClassicInvitationDeadline(now[0]);
+        Socket wrong=new Socket(false), good=new Socket(true);
+        try{
+            Socket exact=deadline.acceptSelected(()->now[0],()->live[0],timeout->{
+                if(accepts[0]++==0){
+                    check(timeout==90_000);
+                    now[0]+=8;
+                    return wrong;
+                }
+                check(timeout==89_992&&wrong.closes==1);
+                return good;
+            },s->s.selected);
+            check(exact==good&&wrong.closes==1&&good.closes==0&&accepts[0]==2);
+        }catch(java.io.IOException failure){throw new AssertionError(failure);}
+        for(boolean expire:new boolean[]{true,false}){
+            live[0]=true; now[0]=200;
+            Socket late=new Socket(true); accepts[0]=0;
+            try{
+                new ClassicInvitationDeadline(now[0]).acceptSelected(()->now[0],()->live[0],timeout->{
+                    check(++accepts[0]==1&&timeout==90_000);
+                    if(expire)now[0]+=90_000; else live[0]=false;
+                    return late;
+                },s->{throw new AssertionError("retired socket reached identity check");});
+                throw new AssertionError("retired socket escaped");
+            }catch(java.io.IOException expected){check(late.closes==1&&accepts[0]==1);}
+        }
+        now[0]=400; live[0]=true; accepts[0]=0;
+        Socket unselected=new Socket(false);
+        try{
+            new ClassicInvitationDeadline(now[0]).acceptSelected(()->now[0],()->live[0],timeout->{
+                check(++accepts[0]==1&&timeout==90_000);
+                return unselected;
+            },s->{now[0]+=90_000;return false;});
+            throw new AssertionError("the original deadline should not renew");
+        }catch(java.io.IOException expected){check(unselected.closes==1&&accepts[0]==1);}
+        System.out.println("PASS only selected Bluetooth peer reaches TLS before the original deadline");
+    }
     public static void main(String[] args){
+        selectBondedTransportUnderOriginalDeadline();
         authenticatedBluetoothWaitsForTheExactCoreReceipt();
         rejectDeadTransportBeforePublication();
         rejectRevokedBluetooth();
