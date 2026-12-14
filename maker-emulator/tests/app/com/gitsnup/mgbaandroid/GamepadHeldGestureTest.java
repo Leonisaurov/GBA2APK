@@ -36,6 +36,7 @@ public final class GamepadHeldGestureTest {
         staleInitialDownAfterDetach();
         repeatedCompletedDown();
         touchAfterPadDetach();
+        replacementDownAfterMissingUp();
         System.out.println("PASS gamepad held gesture ownership on logically recycled IDs");
     }
     private static void sharedButtonAtDisconnect(){
@@ -144,6 +145,24 @@ public final class GamepadHeldGestureTest {
         s.clear();
         require(!s.hidKey(7,96,100,true,0,false,A)&&s.frame()==0,"older press after UI clear cannot regress completion");
         require(s.hidKey(7,96,102,true,0,false,A)&&s.frame()==A,"genuinely newer press remains usable");
+    }
+    private static void replacementDownAfterMissingUp(){
+        InputState s=new InputState();
+        require(s.hidKey(7,96,100,true,0,false,A)&&s.frame()==A,"old gesture reached its first frame");
+        require(s.hidKey(7,96,200,true,0,false,A),"new zero-repeat DOWN replaces gesture whose UP never arrived");
+        require(!s.hidKey(7,96,100,false,0,true,A)&&s.held()==A,"late canceled UP cannot retire replacement");
+        require(s.hidKey(7,96,200,false,0,false,A)&&s.held()==0,"replacement completes before next frame");
+        require(s.frame()==A&&s.frame()==0,"replacement tap reaches exactly one frame despite same binding");
+
+        s.hidKey(7,96,300,true,0,false,A);s.frame();
+        s.hidKey(7,96,400,true,0,false,A);
+        s.hidKey(7,96,400,false,0,true,A);
+        require(s.frame()==0,"replacement's provisional tap remains revocable");
+        s.hidKey(7,96,500,true,0,false,LEFT);s.frame();
+        s.hidKey(7,96,600,true,0,false,LEFT);
+        s.hidKey(7,96,600,false,0,false,LEFT);
+        s.hidKey(8,97,601,true,0,false,RIGHT);
+        require(s.frame()==RIGHT,"replacement does not manufacture an opposing direction");
     }
     private static void touchAfterPadDetach(){
         InputState s=new InputState();

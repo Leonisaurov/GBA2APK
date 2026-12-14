@@ -110,8 +110,12 @@ public final class InputState {
             // source is removed before the next frame. Direction arbitration
             // is still purely aggregate so a former direction cannot cancel
             // a new opposite direction.
-            set(pendingHidActive,identity,pendingHidActive.getOrDefault(identity,0)&bit);
-            latch(pendingHidActive,identity,bit&held&~(H|V)&~key.getOrDefault(identity,0));
+            // A fresh zero-repeat DOWN replaces any incomplete gesture
+            // for this physical key (e.g. its UP was lost). Its button
+            // remains a new provisional edge even if its predecessor was
+            // still holding the same mapping.
+            pendingHidActive.remove(identity);
+            latch(pendingHidActive,identity,bit&held&~(H|V));
             heldHidGesture.put(identity,downTime);
             set(key,identity,bit);
         }else{
