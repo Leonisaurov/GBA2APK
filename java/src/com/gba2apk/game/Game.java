@@ -3680,6 +3680,10 @@ public final class Game {
         return raster==null||(raster[line+DISPLAY_SAMPLE]&3)==0?
             (ctrl>>>8)&15:raster[line+BG_ENABLE_SAMPLE]&15;
     }
+    private static int backgroundMode(int ctrl,int[] raster,int line){
+        return raster==null||(raster[line+DISPLAY_SAMPLE]&3)==0?
+            ctrl&7:raster[line+BG_ENABLE_SAMPLE]>>>4;
+    }
     private static boolean forcedBlank(int ctrl,int[] raster,int y){
         int sample=raster==null?0:raster[y*RASTER_FIELDS+DISPLAY_SAMPLE]&3;
         return sample==0?(ctrl&128)!=0:sample==2;
@@ -3721,16 +3725,21 @@ public final class Game {
         if(raster!=null)for(int y=0;y<H&&!effects;y++)effects=usesColorEffects(raster[y*RASTER_FIELDS+BLEND_SAMPLE]);
         Arrays.fill(drawPixels,back);Arrays.fill(priority,99);
         if(effects){Arrays.fill(bottomPri,99);Arrays.fill(bottomColor,back);}
-        int backgrounds=0;
-        for(int y=0;y<H&&backgrounds!=15;y++)
-            backgrounds|=backgroundMask(ctrl,raster,y*RASTER_FIELDS);
-        if(mode>=3 && mode<=5 && (backgrounds&4)!=0)bitmap(ctrl,mode,raster);
-        else if(mode<3){
-            for(int bg=0;bg<(mode==0?4:mode==1?2:0);bg++)
-                if((backgrounds&(1<<bg))!=0)tiles(ctrl,bg,raster);
-            if(mode!=0&&(backgrounds&4)!=0)affine(ctrl,2,raster);
-            if(mode==2&&(backgrounds&8)!=0)affine(ctrl,3,raster);
+        // Decode each row using its own sampled mode, not the mode at
+        // the end of the frame. One BG can change renderer (e.g. BG2
+        // text to bitmap) with its enable and priority bits unchanged.
+        int text=0,tiledAffine=0,bitmapLayers=0;
+        for(int y=0;y<H;y++){
+            int line=y*RASTER_FIELDS,enabled=backgroundMask(ctrl,raster,line);
+            int rowMode=backgroundMode(ctrl,raster,line);
+            if(rowMode<=1)text|=enabled&(rowMode==0?15:3);
+            if(rowMode==1||rowMode==2)tiledAffine|=enabled&(rowMode==1?4:12);
+            if(rowMode>=3&&rowMode<=5)bitmapLayers|=enabled&4;
         }
+        for(int bg=0;bg<4;bg++)if((text&(1<<bg))!=0)tiles(ctrl,bg,raster);
+        if((tiledAffine&4)!=0)affine(ctrl,2,raster);
+        if((tiledAffine&8)!=0)affine(ctrl,3,raster);
+        if(bitmapLayers!=0)bitmap(ctrl,raster);
         if(sprites){Arrays.fill(objPri,99);Arrays.fill(objColor,0);objects(ctrl,mode,false,raster);}
         int fixedMosaic=io[0x4d]&15;
         for(int y=0;y<H;y++){
@@ -3798,19 +3807,15 @@ public final class Game {
         int priority=(display&3)==0?cfg&3:(display>>>(18+2*bg))&3;
         return (priority<<4)+bg+1;
     }
-    private void bitmap(int ctrl,int mode,int[] raster){
+    private void bitmap(int ctrl,int[] raster){
         int dx=raw16(io,0x20)|(raw16(io,0x24)<<16),pb=(short)raw16(io,0x22),pd=(short)raw16(io,0x26);
         int cfg=raw16(io,12),ox=affineReference(0x28),oy=affineReference(0x2c);
         for(int y=0;y<H;y++){
-            if((backgroundMask(ctrl,raster,y*RASTER_FIELDS)&4)==0)continue;
+            int row=y*RASTER_FIELDS,rowMode=backgroundMode(ctrl,raster,row);
+            if(rowMode<3||rowMode>5||(backgroundMask(ctrl,raster,row)&4)==0)continue;
             int mh=bgMosaicSize(cfg,2,raster,y,false),mv=bgMosaicSize(cfg,2,raster,y,true);
-            int row=y*RASTER_FIELDS;
             int display=raster==null?0:raster[row+DISPLAY_SAMPLE];
             boolean secondPage=(display&3)==0?(ctrl&16)!=0:(display&BITMAP_PAGE_BIT)!=0;
-            int sampledMode=(display&3)==0?mode:raster[row+BG_ENABLE_SAMPLE]>>>4;
-            // Switch among bitmap layouts without guessing a tile↔bitmap
-            // transition in the shared compositor.
-            int rowMode=sampledMode>=3&&sampledMode<=5?sampledMode:mode;
             int width=rowMode==5?160:240,height=rowMode==5?128:160;
             int page=rowMode!=3&&secondPage?0xa000:0,p=bgRenderPriority(cfg,2,raster,y);
             int sy=mosaicAnchor(y,mv),line=sy*RASTER_FIELDS+AFFINE_SAMPLE;
@@ -3855,6 +3860,8 @@ public final class Game {
         int cfg=raw16(io,8+2*bg);
         int h=raw16(io,16+4*bg)&511,v=raw16(io,18+4*bg)&511;
         for(int y=0;y<H;y++){
+            int rowMode=backgroundMode(ctrl,raster,y*RASTER_FIELDS);
+            if(rowMode!=0&&(rowMode!=1||bg>=2))continue;
             if((backgroundMask(ctrl,raster,y*RASTER_FIELDS)&(1<<bg))==0)continue;
             int mh=bgMosaicSize(cfg,bg,raster,y,false),mv=bgMosaicSize(cfg,bg,raster,y,true);
             int line=y*RASTER_FIELDS,size=bgSizeField(cfg,bg,raster,y);
@@ -3882,6 +3889,8 @@ public final class Game {
         int dx=raw16(io,off)|(raw16(io,off+4)<<16),pb=(short)raw16(io,off+2),pd=(short)raw16(io,off+6);
         int ox=affineReference(off+8),oy=affineReference(off+12),sample=AFFINE_SAMPLE+(bg-2)*3;
         for(int y=0;y<H;y++){
+            int rowMode=backgroundMode(ctrl,raster,y*RASTER_FIELDS);
+            if(rowMode!=2&&(rowMode!=1||bg!=2))continue;
             if((backgroundMask(ctrl,raster,y*RASTER_FIELDS)&(1<<bg))==0)continue;
             int display=raster==null?0:raster[y*RASTER_FIELDS+DISPLAY_SAMPLE];
             boolean wrap=(display&3)==0?(cfg&0x2000)!=0:(display&(AFFINE_WRAP_BIT<<(bg-2)))!=0;

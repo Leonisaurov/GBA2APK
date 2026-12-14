@@ -84,7 +84,10 @@ estructura y emisión, no reemplaza la comparación con mGBA.
   La activación de fondos a mitad de cuadro se verifica en modo 0
   (texto) y 3 (mapa de bits): se respeta el retraso de tres y dos
   líneas, respectivamente, y el apagado no cambia líneas ya dibujadas.
-  La comparación no certifica todos los cambios de modo ni el
+  La ruta de BG2 cambia por línea entre texto (modo 0) y mapa de
+  bits (modo 5), en ambos sentidos, con referencias afines fijas,
+  ambas páginas y escrituras ARM/Thumb visibles o en HBlank. La
+  comparación no certifica todos los cambios de modo ni el
   comportamiento dentro de una línea.
 - **Entrada/salida:** puerto desconectado, audio y DMA con datos
   sintéticos. Las pruebas de Timer0 de esta matriz verifican deltas
