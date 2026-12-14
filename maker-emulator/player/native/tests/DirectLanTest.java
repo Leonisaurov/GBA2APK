@@ -174,6 +174,29 @@ public final class DirectLanTest {
         }
         System.out.println("PASS discovery decline leaves the same TCP listener available for another explicit choice");
     }
+    private static void withdrawnDiscoveryRequestCannotBeAccepted(InetAddress loop)throws Exception {
+        String id="0123456789abcdef0123456789abcdef";
+        CountDownLatch prompting=new CountDownLatch(1),respond=new CountDownLatch(1),finished=new CountDownLatch(1);
+        java.util.concurrent.atomic.AtomicReference<Boolean> outcome=new java.util.concurrent.atomic.AtomicReference<>();
+        try(DirectLanRequest.Host host=new DirectLanRequest.Host(loop,id,loop::equals,()->{
+                prompting.countDown();
+                return respond.await(3,TimeUnit.SECONDS);
+            },ok->{outcome.set(ok);finished.countDown();});
+            Socket peer=new Socket(loop,host.port())){
+            peer.setSoTimeout(3000);
+            DataOutputStream send=new DataOutputStream(peer.getOutputStream());
+            send.writeInt(DirectLanRequest.VERSION);send.write(DirectLanRequest.id(id));send.write(new byte[16]);send.flush();
+            ok(prompting.await(2,TimeUnit.SECONDS));
+            // Peer stops speaking while the host prompt is open. Keep the
+            // read side open to detect any spurious acceptance deterministically.
+            peer.shutdownOutput();
+            respond.countDown();
+            ok(finished.await(2,TimeUnit.SECONDS));
+            if(!Boolean.FALSE.equals(outcome.get()))throw new AssertionError("withdrawn discovery request was accepted");
+            ok(peer.getInputStream().read()==-1);
+        }
+        System.out.println("PASS withdrawn LAN request cannot publish acceptance after peer FIN");
+    }
     public static void main(String[] args) throws Exception {
         KeyStore store=KeyStore.getInstance("PKCS12");char[] pass="lab-only-password".toCharArray();
         try(InputStream in=Files.newInputStream(Paths.get(args[0]))){store.load(in,pass);}
@@ -181,6 +204,7 @@ public final class DirectLanTest {
         X509Certificate cert=(X509Certificate)store.getCertificate("test");
         InetAddress localhost=InetAddress.getByAddress(new byte[]{127,0,0,1});
         optInAndSubnet();
+        withdrawnDiscoveryRequestCannotBeAccepted(localhost);
         declineOneDiscoveryRequestKeepsOriginalListener(localhost);
         completeInvitationHasOneDeadline(localhost);
         cancelAndRetry(localhost,km.getKeyManagers(),cert);

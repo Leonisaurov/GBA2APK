@@ -88,7 +88,7 @@ final class DirectLanRequest {
                 if(!MessageDigest.isEqual(expected,target)||!active())return;
                 ownsPrompt=beginPrompt();
                 boolean allow=ownsPrompt&&consent.ask();
-                if(!active())return;
+                if(!active()||(allow&&!waitingForAnswer(s)))return;
                 out.writeInt(VERSION);out.write(serial);out.writeByte(ownsPrompt?(allow?ACCEPT:DECLINE):BUSY);out.flush();
                 if(ownsPrompt){endPrompt(allow);ownsPrompt=false;if(active())finish.accept(allow);}
             }catch(IOException ignored){}
@@ -98,6 +98,14 @@ final class DirectLanRequest {
                 quiet(s);
                 synchronized(this){sockets.remove(s);}
             }
+        }
+        // The requester sends exactly one frame and then waits silently.
+        // An observable FIN while the human was deciding retires this
+        // request as a decline instead of advertising false acceptance.
+        private static boolean waitingForAnswer(Socket peer)throws IOException{
+            peer.setSoTimeout(1);
+            try{peer.getInputStream().read();return false;}
+            catch(SocketTimeoutException stillWaiting){return true;}
         }
         @Override public void close(){
             synchronized(this){

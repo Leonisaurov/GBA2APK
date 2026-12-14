@@ -71,9 +71,18 @@ public final class InputState {
         k&=ALL;
         if(k==0)m.remove(id);else m.put(id,k);
     }
-    public synchronized void touch(int id,int k){set(touch,id,k);changed();}
+    private void latchOverlappingTouch(int id,int bits){
+        // A short touch belongs to its pointer even when hardware already
+        // holds that virtual button. Leave gamepad direction arbitration alone.
+        pendingTouch|=bits&held&~(H|V)&~touch.getOrDefault(id,0);
+    }
+    public synchronized void touch(int id,int k){
+        latchOverlappingTouch(id,k);
+        set(touch,id,k);changed();
+    }
     /** Replace all touch positions atomically (Android batches pointer changes). */
     public synchronized void touches(Map<Integer,Integer> points) {
+        for(Map.Entry<Integer,Integer> entry:points.entrySet())latchOverlappingTouch(entry.getKey(),entry.getValue());
         touch.clear();
         for(Map.Entry<Integer,Integer> entry:points.entrySet())set(touch,entry.getKey(),entry.getValue());
         changed();

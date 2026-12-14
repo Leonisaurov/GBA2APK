@@ -35,6 +35,7 @@ public final class GamepadHeldGestureTest {
         canceledHidEdge();
         staleInitialDownAfterDetach();
         repeatedCompletedDown();
+        touchAfterPadDetach();
         System.out.println("PASS gamepad held gesture ownership on logically recycled IDs");
     }
     private static void sharedButtonAtDisconnect(){
@@ -143,5 +144,28 @@ public final class GamepadHeldGestureTest {
         s.clear();
         require(!s.hidKey(7,96,100,true,0,false,A)&&s.frame()==0,"older press after UI clear cannot regress completion");
         require(s.hidKey(7,96,102,true,0,false,A)&&s.frame()==A,"genuinely newer press remains usable");
+    }
+    private static void touchAfterPadDetach(){
+        InputState s=new InputState();
+        s.hidKey(7,96,100,true,0,false,A);
+        require(s.frame()==A,"physical A held in prior frame");
+        s.touch(12,A);s.touch(12,0);
+        s.disconnect(7);
+        require(s.held()==0&&s.frame()==A&&s.frame()==0,"touch tap must survive overlap with disconnected pad");
+        s.hidKey(7,97,110,true,0,false,B);
+        s.frame();
+        s.touches(java.util.Collections.singletonMap(12,B));
+        s.touches(java.util.Collections.emptyMap());
+        s.disconnect(7);
+        require(s.frame()==B&&s.frame()==0,"atomic pointer batch preserves same short touch tap");
+        s.hidKey(7,96,120,true,0,false,A);
+        s.touches(java.util.Collections.singletonMap(12,A));
+        s.frame();
+        s.touches(java.util.Collections.singletonMap(12,A));
+        s.touches(java.util.Collections.emptyMap());
+        s.disconnect(7);
+        require(s.frame()==0,"unchanged pointer frame cannot invent a new tap");
+        s.hidKey(7,96,130,true,0,false,A);s.frame();s.touch(12,A);s.cancelTouch();s.disconnect(7);
+        require(s.frame()==0,"explicit touch cancellation revokes its overlapping pulse");
     }
 }
