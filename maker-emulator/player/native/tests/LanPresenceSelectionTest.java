@@ -17,7 +17,7 @@ public final class LanPresenceSelectionTest {
         check(presence.selected(chosen),"selection authorizes current appearance");
         presence.heardUntilLost(first,ID,"Jugador A");
         check(presence.selected(chosen),"duplicate notice must not replace a selection");
-        presence.lost(first,ID);
+        presence.lost(first,ID,"Jugador A");
         check(!presence.selected(chosen),"discovery loss must retire a pending resolution");
         presence.heardUntilLost(first,ID,"Jugador A");
         check(!presence.selected(chosen),"same ID reappearance must not revive a retired selection");
@@ -26,9 +26,17 @@ public final class LanPresenceSelectionTest {
         presence.heardUntilLost(first,ID,"Jugador B");
         check(!presence.selected(reappeared),"display label changed during consent");
         LanPresence.Row renamed=presence.select(ID);
+        check(!presence.lost(first,ID,"Jugador A")&&presence.selected(renamed),
+            "delayed loss of old alias retired the current discovery target");
+        check(!presence.heardUntilLost(first,ID,"invalid/alias")&&presence.selected(renamed),
+            "unaccepted discovery must not replace the valid endpoint");
+        check(presence.lost(first,ID,"Jugador B")&&!presence.selected(renamed),
+            "loss of the exact alias does retire its selection");
+        check(presence.heardUntilLost(first,ID,"Jugador B"),"same alias can reappear");
+        check(!presence.selected(renamed),"retired selection does not revive on a valid reappearance");
         check(presence.consent(LanPresence.Mode.SEARCH,true,true,true),"replacement search starts");
         presence.heardUntilLost(epoch[0],ID,"Jugador B");
-        presence.lost(first,ID);
+        presence.lost(first,ID,"Jugador B");
         check(!presence.selected(renamed)&&presence.select(ID)!=null,
             "old search selection/loss cannot affect fresh search");
         LanPresence.Row last=presence.select(ID);
@@ -41,6 +49,6 @@ public final class LanPresenceSelectionTest {
         check(!presence.available(first),"delayed decline cannot affect the replacement availability");
         now[0]++;
         check(!presence.available(available),"decline cannot renew availability past the original deadline");
-        System.out.println("PASS Link LAN presence selection: duplicate notices, loss and reappearance, alias change, old epoch, expiration");
+        System.out.println("PASS Link LAN presence selection: duplicate notices, exact alias loss, and invalid endpoints, old epoch, expiration");
     }
 }

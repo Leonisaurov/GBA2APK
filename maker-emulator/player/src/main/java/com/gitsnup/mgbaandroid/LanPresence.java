@@ -58,21 +58,27 @@ final class LanPresence {
     void heard(long callbackEpoch,String id,String alias) {
         add(callbackEpoch,id,alias,false);
     }
-    void heardUntilLost(long callbackEpoch,String id,String alias) {
-        add(callbackEpoch,id,alias,true);
+    boolean heardUntilLost(long callbackEpoch,String id,String alias) {
+        return add(callbackEpoch,id,alias,true);
     }
-    private void add(long callbackEpoch,String id,String alias,boolean untilLost) {
+    private boolean add(long callbackEpoch,String id,String alias,boolean untilLost) {
         tick();
-        if (mode!=Mode.SEARCH || epoch!=callbackEpoch || !validId(id) || !validAlias(alias)) return;
+        if (mode!=Mode.SEARCH || epoch!=callbackEpoch || !validId(id) || !validAlias(alias)) return false;
         Row previous=rows.get(id);
-        if (previous==null && rows.size()>=LIMIT) return;
+        if (previous==null && rows.size()>=LIMIT) return false;
         // Repeated notifications of the same appearance do not retire a
         // selection; losing it or changing its displayed alias does.
-        if (untilLost && previous!=null && previous.deadline==deadline && previous.alias.equals(alias)) return;
+        if (untilLost && previous!=null && previous.deadline==deadline && previous.alias.equals(alias)) return true;
         rows.put(id,new Row(id,alias,untilLost?deadline:clock.getAsLong()+PEER_MS));
+        return true;
     }
-    void lost(long callbackEpoch,String id) {
-        if (mode==Mode.SEARCH && epoch==callbackEpoch) rows.remove(id);
+    boolean lost(long callbackEpoch,String id,String alias) {
+        if (mode!=Mode.SEARCH || epoch!=callbackEpoch) return false;
+        Row expected=rows.get(id);
+        // A loss names one advertised appearance, not every use of its ID.
+        if(expected==null || !expected.alias.equals(alias))return false;
+        rows.remove(id);
+        return true;
     }
     List<Row> visible() { tick(); return new ArrayList<>(rows.values()); }
     Row select(String id) { tick(); return rows.get(id); }

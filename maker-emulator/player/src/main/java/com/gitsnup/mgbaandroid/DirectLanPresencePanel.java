@@ -293,16 +293,20 @@ final class DirectLanPresencePanel {
                         String name=s.getServiceName();
                         if(name==null||name.length()<38||!name.startsWith("p1-")||name.charAt(35)!='-')return;
                         String id=name.substring(3,35);
-                        presence.heardUntilLost(epoch,id,name.substring(36));
-                        if(presence.select(id)!=null)services.put(id,new EndPoint(s));
-                        redraw(presence.visible());
+                        if(presence.heardUntilLost(epoch,id,name.substring(36))){
+                            services.put(id,new EndPoint(s));
+                            redraw(presence.visible());
+                        }
                     }
                     @Override public void onServiceLost(NsdServiceInfo s){
                         if(!live()||!network.equals(s.getNetwork())||!DirectLanRequest.isOwnServiceType(s.getServiceType()))return;
                         String name=s.getServiceName();
                         if(name==null||name.length()<38||!name.startsWith("p1-")||name.charAt(35)!='-')return;
                         String id=name.substring(3,35);
-                        services.remove(id);presence.lost(epoch,id);redraw(presence.visible());
+                        if(presence.lost(epoch,id,name.substring(36))){
+                            services.remove(id);
+                            redraw(presence.visible());
+                        }
                     }
                 };
                 nsd.discoverServices(TYPE,NsdManager.PROTOCOL_DNS_SD,network,handler::post,discovery);
