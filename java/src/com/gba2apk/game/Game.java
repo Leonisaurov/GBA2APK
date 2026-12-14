@@ -1366,10 +1366,16 @@ public final class Game {
         // BIOS pointers stay virtual; the feedback buffer follows physical
         // ownership. Do not admit a window wrap or widen VRAM writers.
         boolean mirroredByteRam=Program.NO_CARTRIDGE&&!halfword&&sourcePhysicalEnd!=0&&destPhysicalEnd!=0;
-        int packedEnd=mirroredByteRam?src+(sourcePhysicalEnd-sourcePhysical):packedWorkRamEnd(src);
+        int vramEnd=0x06018000;
+        // SWI 12/15: only the read span may be a WRAM mirror. A full
+        // VRAM store must still fit the canonical output window.
+        boolean mirroredVramSource=Program.NO_CARTRIDGE&&halfword&&sourcePhysicalEnd!=0&&
+                dst>=0x06000000&&dst<vramEnd;
+        boolean mirroredSource=mirroredByteRam||mirroredVramSource;
+        int packedEnd=mirroredSource?src+(sourcePhysicalEnd-sourcePhysical):packedWorkRamEnd(src);
         int byteDestEnd=mirroredByteRam?dst+(destPhysicalEnd-destPhysical):packedWorkRamEnd(dst);
         if(Program.NO_CARTRIDGE){
-            sourceEnd=mirroredByteRam?packedEnd:packedBufferEnd(src,true);
+            sourceEnd=mirroredSource?packedEnd:packedBufferEnd(src,true);
             if((src&3)!=0||sourceEnd-src<4)unsupported("cabecera de compresión BIOS fuera de búfer");
         }
         int header=rw(src);
@@ -1380,9 +1386,9 @@ public final class Game {
         // complete VRAM pairs. A final unpaired byte consumes input and
         // advances R1, even just beyond the canonical destination window.
         // For SWI 12 neither a physical mirror write nor a mirror entry is allowed.
-        int vramEnd=0x06018000, pairedBytes=size&~1;
+        int pairedBytes=size&~1;
         boolean pairedRamLz=halfword&&!rle&&size>0&&(src&3)==0&&(dst&1)==0&&
-                (src>=0x02000000&&src<0x02040000||src>=0x03000000&&src<0x03007f00)&&
+                packedEnd!=0&&packedEnd-src>=4&&
                 dst>=0x06000000&&dst<vramEnd&&pairedBytes<=vramEnd-dst;
         if(Program.NO_CARTRIDGE&&size!=0){
             int destEnd=mirroredByteRam?byteDestEnd:packedBufferEnd(dst,false);
