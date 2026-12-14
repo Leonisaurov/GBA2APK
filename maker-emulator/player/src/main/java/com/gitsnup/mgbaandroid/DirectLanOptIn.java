@@ -12,6 +12,13 @@ final class DirectLanOptIn {
     void setEnabled(boolean value) { enabled=value; }
     boolean permits(boolean foreground) { return enabled&&foreground; }
 
+    static boolean sameEndpoint(Object selectedNetwork,InetAddress selectedAddress,int selectedPrefix,
+                                Object currentNetwork,InetAddress currentAddress,int currentPrefix){
+        return selectedNetwork!=null&&selectedNetwork.equals(currentNetwork)&&
+            selectedAddress!=null&&selectedAddress.equals(currentAddress)&&
+            selectedPrefix>0&&selectedPrefix<=32&&selectedPrefix==currentPrefix;
+    }
+
     static boolean sameSubnet(InetAddress ours,int prefix,InetAddress peer){
         if(!(ours instanceof Inet4Address)||!(peer instanceof Inet4Address)||
            !ours.isSiteLocalAddress()||!peer.isSiteLocalAddress()||prefix<=0||prefix>32||

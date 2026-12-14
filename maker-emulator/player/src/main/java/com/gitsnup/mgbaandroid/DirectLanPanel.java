@@ -86,6 +86,19 @@ final class DirectLanPanel {
         }
         return list;
     }
+    private boolean networkStillSelected(Local selected){
+        for(Local now:networks())
+            if(DirectLanOptIn.sameEndpoint(selected.net,selected.address,selected.prefix,
+                                           now.net,now.address,now.prefix))return true;
+        return false;
+    }
+    private void networkChanged(){toast("Cambió la red Wi‑Fi. Vuelve a elegirla.");}
+    // Check scope before looking at a network, so a late callback never stops its replacement.
+    private boolean currentOnNetwork(Attempt p,Local local){
+        if(!current(p))return false;
+        if(networkStillSelected(local))return true;
+        stop();networkChanged();return false;
+    }
     void showMenu(){
         if(!permitted.getAsBoolean())return;
         if(channel!=null&&channel.isClosed())stop();
@@ -126,8 +139,7 @@ final class DirectLanPanel {
         if(presencePanel!=null)presencePanel.stop();
         presencePanel=new DirectLanPresencePanel(activity,local.net,local.address,local::reaches,()->{
             if(!permitted.getAsBoolean()||activity.isDestroyed()||activity.isFinishing())return false;
-            for(Local current:networks())if(current.net.equals(local.net)&&current.address.equals(local.address)&&current.prefix==local.prefix)return true;
-            return false;
+            return networkStillSelected(local);
         },()->selectNetwork(false),()->selectNetwork(true));
         presencePanel.show(available);
     }
@@ -170,6 +182,7 @@ final class DirectLanPanel {
         if(!permitted.getAsBoolean())return;
         if(invite!=null&&!local.reaches(invite.addr)){toast("La invitación apunta a otra red local");return;}
         if(attempt!=null||channel!=null)return;
+        if(!networkStillSelected(local)){networkChanged();return;}
         Attempt p=new Attempt(work);attempt=p;
         show(new AlertDialog.Builder(activity).setTitle("Preparando Link local")
             .setMessage("Mantén esta aplicación abierta.")
@@ -184,7 +197,7 @@ final class DirectLanPanel {
                     p.wire=new DirectLanWire(stream);
                     if(p.cancelled){p.wire.close();return;}
                     activity.runOnUiThread(()->{
-                        if(!current(p)){p.wire.close();return;}
+                        if(!currentOnNetwork(p,local)){p.wire.close();return;}
                         p.guest.release();attempt=null;channel=p.wire;dismiss();
                         DirectLanAdmissionReceipt receipt=new DirectLanAdmissionReceipt(p.wire);
                         admission=receipt;
@@ -227,7 +240,7 @@ final class DirectLanPanel {
             p.host=host;
             if(p.cancelled)throw new IllegalStateException();
             activity.runOnUiThread(()->{
-                if(current(p)){
+                if(currentOnNetwork(p,local)){
                     String code=host.invite.encode();
                     AlertDialog invitation=new AlertDialog.Builder(activity).setTitle("Tu invitación de un solo uso")
                         .setMessage(code).setNegativeButton("Cancelar",(d,w)->cancelHostInvitation(d,p))
@@ -236,18 +249,20 @@ final class DirectLanPanel {
                     invitation.getButton(AlertDialog.BUTTON_POSITIVE).setOnClickListener(v->{
                         android.view.Window window=invitation.getWindow();
                         DirectLanInvitationActions.run(dialog==invitation,
-                            current(p)&&invitation.isShowing()&&window!=null&&window.getDecorView().hasWindowFocus(),
+                            invitation.isShowing()&&window!=null&&window.getDecorView().hasWindowFocus()&&currentOnNetwork(p,local),
                             ()->copyHostInvitation(code));
                     });
                 }
             });
             return host.acceptChannel(local::reaches,()->{
                 activity.runOnUiThread(()->{
-                    if(!current(p)){p.approval.cancel();return;}
+                    if(!currentOnNetwork(p,local)){p.approval.cancel();return;}
                     show(new AlertDialog.Builder(activity).setTitle("¿Aceptar al invitado?")
                         .setMessage("Tiene tu invitación de esta sesión. Acepta solo si esperabas a esta persona.")
                         .setNegativeButton("Rechazar",(d,w)->p.approval.respond(dialog==d,current(p),false))
-                        .setPositiveButton("Aceptar",(d,w)->p.approval.respond(dialog==d,current(p),true))
+                        .setPositiveButton("Aceptar",(d,w)->{
+                            if(dialog==d&&currentOnNetwork(p,local))p.approval.respond(true,true,true);
+                        })
                         .setOnCancelListener(d->p.approval.respond(dialog==d,current(p),false)).create());
                 });
                 try{return p.approval.await(20,TimeUnit.SECONDS)&&!p.cancelled;}

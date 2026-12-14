@@ -67,6 +67,13 @@ public final class DirectLanTest {
         ok(!DirectLanOptIn.sameSubnet(us,33,other));
         ok(!DirectLanOptIn.sameSubnet(us,1,InetAddress.getByName("8.8.8.8")));
         ok(!DirectLanOptIn.sameSubnet(us,1,InetAddress.getByName("::1")));
+        Object wifi=new Object(),replacement=new Object();
+        ok(DirectLanOptIn.sameEndpoint(wifi,us,24,wifi,us,24));
+        ok(!DirectLanOptIn.sameEndpoint(wifi,us,24,replacement,us,24));
+        ok(!DirectLanOptIn.sameEndpoint(wifi,us,24,wifi,close,24));
+        ok(!DirectLanOptIn.sameEndpoint(wifi,us,24,wifi,us,25));
+        ok(!DirectLanOptIn.sameEndpoint(wifi,us,24,null,null,0));
+        ok(!DirectLanOptIn.sameEndpoint(wifi,us,0,wifi,us,0));
     }
     private static void cancelAndRetry(InetAddress localhost,KeyManager[] km,X509Certificate cert)
             throws Exception {
