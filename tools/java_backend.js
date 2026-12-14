@@ -377,7 +377,7 @@ function workramBeatOperation(rom,off,thumb){
   return kind&&((op>>>16)&15)<13&&((op>>>12)&15)<13&&(op&15)<13?kind:null;
 }
 
-module.exports = function emit(dir, rom, entry, blocks, noCartridge, cartFetchTiming, stackFlashLoops=false,strings=[],stringCopies=[],cpuCheckpoints=false,irqScalarBoundaries=false,irqTimerMmioBoundaries=false,experimentalLeaf=null,mixedTimerPrefix=false,fragmentedThumbEntry=false,workramBeatAccounting=false,strictHighCpuReads=false,observeHalfwordBoundaries=false,observeHalfwordBusTiming=false,observeThumbBranchRefill=false) {
+module.exports = function emit(dir, rom, entry, blocks, noCartridge, cartFetchTiming, stackFlashLoops=false,strings=[],stringCopies=[],cpuCheckpoints=false,irqScalarBoundaries=false,irqTimerMmioBoundaries=false,experimentalLeaf=null,mixedTimerPrefix=false,fragmentedThumbEntry=false,workramBeatAccounting=false,strictHighCpuReads=false,observeHalfwordBoundaries=false,observeHalfwordBusTiming=false,observeThumbBranchRefill=false,observeArmBranchRefill=false) {
   if(fragmentedThumbEntry&&(!noCartridge||experimentalLeaf))throw Error("Registro WRAM requiere Java ordinario sin cartucho");
   if(mixedTimerPrefix&&!irqTimerMmioBoundaries)throw Error("Prefijo mixto requiere límites de temporizador");
   if(experimentalLeaf&&irqTimerMmioBoundaries)throw Error("No se pueden combinar ambos modos experimentales");
@@ -387,8 +387,8 @@ module.exports = function emit(dir, rom, entry, blocks, noCartridge, cartFetchTi
     throw Error("Límites de media palabra requieren Java sin cartucho y una partición independiente");
   if(observeHalfwordBusTiming&&(!observeHalfwordBoundaries||workramBeatAccounting||strictHighCpuReads))
     throw Error("Costo observado requiere límites de media palabra, sin otro modelo de bus");
-  if(observeThumbBranchRefill&&!observeHalfwordBusTiming)
-    throw Error("Refill Thumb requiere el experimento de bus de media palabra");
+  if((observeThumbBranchRefill||observeArmBranchRefill)&&!observeHalfwordBusTiming)
+    throw Error("Refill ARM/Thumb requiere el experimento de bus de media palabra");
   fs.mkdirSync(dir, {recursive:true});
   if (fs.readdirSync(dir).some(n => n === "Program.java" || /^JavaBlock\d+\.java$/.test(n)))
     throw Error("Use an empty directory for --java-dir");
@@ -463,10 +463,11 @@ module.exports = function emit(dir, rom, entry, blocks, noCartridge, cartFetchTi
         let statement=lower(line,b.key,strictHighCpuReads?strictSite:null);
         if(observeHalfwordBusTiming&&b.observedHalfwordSlice)
           statement=statement.replace(/g\.(ldrh|wh)\(/,(_,op)=>`g.observed_bus_${op}(`);
-        if(observeThumbBranchRefill&&b.observedHalfwordSlice&&(b.key&1)!==0&&
+        const refill=(b.key&1)!==0?"Thumb":"Arm";
+        if((refill==="Thumb"?observeThumbBranchRefill:observeArmBranchRefill)&&b.observedHalfwordSlice&&
             sourcePc>=0x08000000&&sourcePc<0x0a000000){
           const branch=/^\s*R\[15\] = (0x[0-9a-f]+); if\(g\.endBlock\(\)\)return;$/.exec(statement);
-          if(branch)statement=`g.observedThumbBranch(${hex(sourcePc)}, ${branch[1]});`+statement;
+          if(branch)statement=`g.observed${refill}Branch(${hex(sourcePc)}, ${branch[1]});`+statement;
         }
         if(beat&&statement.includes(`g.${beat}(`)){
           statement=statement.replace(`g.${beat}(`,`g.beat_${beat}(`);

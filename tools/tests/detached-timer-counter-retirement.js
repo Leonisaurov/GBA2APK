@@ -77,11 +77,14 @@ final class TimerCounterRetirement {
         if(q[0]!=p[0]+4||q[1]!=p[1])throw new AssertionError("proved timer read positive missing");
     }
     private static int refillGate(boolean observed,int wait,int ime,int source,int target,int width){
+        return refillGate(observed,wait,ime,source,target,width,false);
+    }
+    private static int refillGate(boolean observed,int wait,int ime,int source,int target,int width,boolean arm){
         Game g=new Game(new byte[0]);
         g.CPSR=width==2?0xff:0xdf;
         g.wh(0x04000204,wait);g.wh(0x04000208,ime);
         g.startFetchBlock();g.fetchTick(source,width);
-        if(observed)g.observedThumbBranch(source,target);
+        if(observed){if(arm)g.observedArmBranch(source,target);else g.observedThumbBranch(source,target);}
         g.fetchTick(target,width);
         return g.endFetchBlock();
     }
@@ -95,7 +98,19 @@ final class TimerCounterRetirement {
         if(refillGate(true,0,0,0x08000600,0x08000800,2)-refillGate(false,0,0,0x08000600,0x08000800,2)!=6)
             throw new AssertionError("expected N+S charge with N-S credit");
     }
+    private static void armRefillGuards(){
+        int[][] deny={{0,0,0x08000600,0x08020008,4},{0,0,0x08000600,0x08000000,4},
+            {0,0,0x0801fff0,0x0801fffc,4},{0x4000,0,0x08000600,0x08000800,4},
+            {0,1,0x08000600,0x08000800,4},{0,0,0x08000600,0x08000800,2},
+            {0,0,0x08000600,0x08000802,4},{0,0,0x08000600,0x02000800,4}};
+        for(int[] row:deny)if(refillGate(false,row[0],row[1],row[2],row[3],row[4],true)!=
+            refillGate(true,row[0],row[1],row[2],row[3],row[4],true))
+            throw new AssertionError("ARM branch timing gate not quiet "+java.util.Arrays.toString(row));
+        if(refillGate(true,0,0,0x08000600,0x08000800,4,true)-refillGate(false,0,0,0x08000600,0x08000800,4,true)!=12)
+            throw new AssertionError("ARM expected N+S charge with N-S credit");
+    }
     public static void main(String[] a)throws Exception{
+        if(a.length>1&&a[1].equals("arm-refill-control")){guards();refillGuards();armRefillGuards();}
         if(a.length>1&&(a[1].equals("timed-control")||a[1].equals("refill-control")))guards();
         if(a.length>1&&a[1].equals("refill-control"))refillGuards();
         if(!Program.NO_CARTRIDGE)throw new AssertionError("not detached");
@@ -142,7 +157,9 @@ final class TimerCounterRetirement {
         ["halfword-boundaries",["--cart-fetch-timing","--observe-halfword-boundaries"]],
         ["halfword-bus-timing",["--cart-fetch-timing","--observe-halfword-boundaries","--observe-halfword-bus-timing"]],
         ["thumb-branch-refill",["--cart-fetch-timing","--observe-halfword-boundaries","--observe-halfword-bus-timing",
-            "--observe-thumb-branch-refill"]]];
+            "--observe-thumb-branch-refill"]],
+        ["arm-thumb-branch-refill",["--cart-fetch-timing","--observe-halfword-boundaries","--observe-halfword-bus-timing",
+            "--observe-thumb-branch-refill","--observe-arm-branch-refill"]]];
     if(busMatrix.length)builds.splice(0,builds.length-3);
     for(let i=0;i<builds.length;i++){
         const gen=path.join(tmp,"gen"+i);
@@ -158,7 +175,8 @@ final class TimerCounterRetirement {
         fs.mkdirSync(classes);
         run(java,["-Xmx260m","-XX:ActiveProcessorCount=2","-m","jdk.compiler/com.sun.tools.javac.Main",
             "-source","8","-target","8","-d",classes,...src(gen),...src(path.join(root,"java/src/com/gba2apk/game")),probe]);
-        const refill=builds[i][0]==="thumb-branch-refill";
+        const armRefill=builds[i][0]==="arm-thumb-branch-refill";
+        const refill=armRefill||builds[i][0]==="thumb-branch-refill";
         const timed=refill||builds[i][0]==="halfword-bus-timing";
         const observed=timed||builds[i][0]==="halfword-boundaries";
         if(observed){
@@ -167,7 +185,7 @@ final class TimerCounterRetirement {
                 assert(!code.includes("case 0x"+key.toString(16)+":"),"unsafe continuation emitted");
         }
         const guest=parse(run(java,["-Xmx96m","-cp",classes,"com.gba2apk.game.TimerCounterRetirement",vectors,
-            ...(observed?[refill?"refill-control":timed?"timed-control":"ewram-control"]:[])]));
+            ...(observed?[armRefill?"arm-refill-control":refill?"refill-control":timed?"timed-control":"ewram-control"]:[])]));
         assert.equal(guest.length,cases.length);
         let flat=0;
         for(let j=0;j<cases.length;j++){
@@ -184,7 +202,7 @@ final class TimerCounterRetirement {
             const residual=new Set(),branchResiduals=new Set();
             for(const {wait,dest,args,native} of busMatrix){
                 const jrows=parse(run(java,["-Xmx96m","-cp",classes,
-                    "com.gba2apk.game.TimerCounterRetirement",vectors,refill?"refill-control":timed?"timed-control":"ewram-control",...args]));
+                    "com.gba2apk.game.TimerCounterRetirement",vectors,armRefill?"arm-refill-control":refill?"refill-control":timed?"timed-control":"ewram-control",...args]));
                 assert.equal(jrows.length,cases.length);
                 for(let j=0;j<cases.length;j++){
                     const c=cases[j],nd=delta(native[j]),jd=delta(jrows[j]);
@@ -216,7 +234,8 @@ final class TimerCounterRetirement {
                         const key=wait+":"+dest+":"+c.key;
                         if(!c.thumb){
                             if(timed&&!refill)armBranchBaseline.set(key,jd);
-                            if(refill)assert.deepEqual(jd,armBranchBaseline.get(key),"ARM branch behavior changed");
+                            if(armRefill)assert.deepEqual(jd,nd,"ARM B refill parity");
+                            else if(refill)assert.deepEqual(jd,armBranchBaseline.get(key),"ARM branch behavior changed");
                         }else if(refill)assert.deepEqual(jd,nd,"Thumb B refill parity");
                         branchResiduals.add(mismatch.join("/"));
                     }

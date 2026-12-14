@@ -657,16 +657,18 @@ public final class Game {
         wh(a,v);
         finishWorkramBeat(n,false);
     }
-    // Only admitted direct Thumb B in the quiet ROM0 experiment. Charge
+    // Only admitted direct B in the quiet ROM0 experiment. Charge
     // both target slots now, then do not charge the next first fetch twice.
-    void observedThumbBranch(int source,int target){
-        if((CPSR&CPSR_T)==0||fetchWidth!=2||fetchNext!=source+2||
-            target<0x08000000||target>=0x0a000000||(target&0x1ffff)==0||
-            ((source^target)&~0x1ffff)!=0||((target^(target+2))&~0x1ffff)!=0||
+    void observedThumbBranch(int source,int target){observedBranch(source,target,2);}
+    void observedArmBranch(int source,int target){observedBranch(source,target,4);}
+    private void observedBranch(int source,int target,int width){
+        if(((CPSR&CPSR_T)!=0)!=(width==2)||fetchWidth!=width||fetchNext!=source+width||
+            (target&(width-1))!=0||target<0x08000000||target>=0x0a000000||(target&0x1ffff)==0||
+            ((source^target)&~0x1ffff)!=0||((target^(target+width))&~0x1ffff)!=0||
             !observedHalfwordBus(target))return;
         int wait=raw16(io,0x204);
-        fetchCycles+=unbufferedCartCycles(target,2,false,wait)+
-                     unbufferedCartCycles(target+2,2,true,wait);
+        fetchCycles+=unbufferedCartCycles(target,width,false,wait)+
+                     unbufferedCartCycles(target+width,width,true,wait);
         fetchNext=target;
     }
     boolean endBlock(){return true;}

@@ -88,3 +88,12 @@ prefetch and master IRQ. The authored branch matrix asserts exact Timer0
 read-to-read deltas for the 36 Thumb branch paths, while all 72 straight
 paths remain exact and ARM branch timing is intentionally not extended.
 No absolute fetch phase or IRQ delivery has been validated.
+
+`--observe-arm-branch-refill` separately enables the same quiet ROM0
+model for an admitted unconditional ARM B, with aligned word fetches. It
+uses the first and sequential costs for a word (not Thumb halfword costs);
+cross-window, page-boundary, misaligned, non-ROM0, wrong-ISA and busy
+contexts receive no added timing. With both refill flags, the authored
+matrix asserts exact read-to-read deltas for all 72 branch and 72
+straight-line paths. Conditional branches, BX, BL, exception entry, absolute
+phase and IRQ delivery are not covered.
