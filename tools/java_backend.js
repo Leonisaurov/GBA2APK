@@ -305,7 +305,7 @@ function irqTimerMmioCuts(blocks,rom,mixedTimerPrefix=false){
 // Opt-in cuts around ordinary immediate LDRH, where a live base may resolve
 // to the timer bank. No address speculation: the original read still uses
 // its guest register. Restrict the whole block to recognized scalar forms.
-function observedHalfwordCuts(blocks,rom){
+function observedHalfwordCuts(blocks,rom,observeArmCallRefill){
   const keys=new Set(blocks.map(b=>b.key)),out=[],ROM=0x08000000;
   for(const b of blocks){
     const isa=b.key&1,width=isa?2:4,base=b.key&~1,parts=[];
@@ -328,10 +328,12 @@ function observedHalfwordCuts(blocks,rom){
       if(code.length!==1){ok=false;break;}
       const actual=code[0];
       if(j===parts.length-1){
-        const isBranch=isa?(w&0xf800)===0xe000:(w>>>24)===0xea;
+        const linked=observeArmCallRefill&&!isa&&(w>>>24)===0xeb;
+        const isBranch=isa?(w&0xf800)===0xe000:(w>>>24)===0xea||linked;
         const target=p.at+(isa?4+((w<<21)>>20):8+((w<<8)>>6));
-        const branch=/^R\[15\] = (0x[0-9a-f]+); if\(g\.endBlock\(\)\)return;$/.exec(actual);
-        ok=isBranch&&branch!==null&&Number(branch[1])===target;
+        const branch=/^(?:R\[14\] = (0x[0-9a-f]+); )?R\[15\] = (0x[0-9a-f]+); if\(g\.endBlock\(\)\)return;$/.exec(actual);
+        ok=isBranch&&branch!==null&&Number(branch[2])===target&&
+            (linked?Number(branch[1])===p.at+4:branch[1]===undefined);
       }else if(isa){
         if(w===0x46c0){ok=actual==="R[8] = R[8];";continue;}
         if((w&0xf000)!==0x8000){ok=false;break;}
@@ -377,7 +379,7 @@ function workramBeatOperation(rom,off,thumb){
   return kind&&((op>>>16)&15)<13&&((op>>>12)&15)<13&&(op&15)<13?kind:null;
 }
 
-module.exports = function emit(dir, rom, entry, blocks, noCartridge, cartFetchTiming, stackFlashLoops=false,strings=[],stringCopies=[],cpuCheckpoints=false,irqScalarBoundaries=false,irqTimerMmioBoundaries=false,experimentalLeaf=null,mixedTimerPrefix=false,fragmentedThumbEntry=false,workramBeatAccounting=false,strictHighCpuReads=false,observeHalfwordBoundaries=false,observeHalfwordBusTiming=false,observeThumbBranchRefill=false,observeArmBranchRefill=false) {
+module.exports = function emit(dir, rom, entry, blocks, noCartridge, cartFetchTiming, stackFlashLoops=false,strings=[],stringCopies=[],cpuCheckpoints=false,irqScalarBoundaries=false,irqTimerMmioBoundaries=false,experimentalLeaf=null,mixedTimerPrefix=false,fragmentedThumbEntry=false,workramBeatAccounting=false,strictHighCpuReads=false,observeHalfwordBoundaries=false,observeHalfwordBusTiming=false,observeThumbBranchRefill=false,observeArmBranchRefill=false,observeArmCallRefill=false) {
   if(fragmentedThumbEntry&&(!noCartridge||experimentalLeaf))throw Error("Registro WRAM requiere Java ordinario sin cartucho");
   if(mixedTimerPrefix&&!irqTimerMmioBoundaries)throw Error("Prefijo mixto requiere límites de temporizador");
   if(experimentalLeaf&&irqTimerMmioBoundaries)throw Error("No se pueden combinar ambos modos experimentales");
@@ -387,12 +389,14 @@ module.exports = function emit(dir, rom, entry, blocks, noCartridge, cartFetchTi
     throw Error("Límites de media palabra requieren Java sin cartucho y una partición independiente");
   if(observeHalfwordBusTiming&&(!observeHalfwordBoundaries||workramBeatAccounting||strictHighCpuReads))
     throw Error("Costo observado requiere límites de media palabra, sin otro modelo de bus");
+  if(observeArmCallRefill&&!observeArmBranchRefill)
+    throw Error("Refill BL requiere refill de rama ARM");
   if((observeThumbBranchRefill||observeArmBranchRefill)&&!observeHalfwordBusTiming)
     throw Error("Refill ARM/Thumb requiere el experimento de bus de media palabra");
   fs.mkdirSync(dir, {recursive:true});
   if (fs.readdirSync(dir).some(n => n === "Program.java" || /^JavaBlock\d+\.java$/.test(n)))
     throw Error("Use an empty directory for --java-dir");
-  const sorted = (observeHalfwordBoundaries?observedHalfwordCuts(blocks,rom):irqTimerMmioBoundaries?irqTimerMmioCuts(blocks,rom,mixedTimerPrefix):irqScalarBoundaries?irqScalarCuts(blocks,rom):blocks.slice()).sort((a,b) => (a.key>>>0) - (b.key>>>0));
+  const sorted = (observeHalfwordBoundaries?observedHalfwordCuts(blocks,rom,observeArmCallRefill):irqTimerMmioBoundaries?irqTimerMmioCuts(blocks,rom,mixedTimerPrefix):irqScalarBoundaries?irqScalarCuts(blocks,rom):blocks.slice()).sort((a,b) => (a.key>>>0) - (b.key>>>0));
   const groups = [];
   for (let i=0;i<sorted.length;i+=128) groups.push(sorted.slice(i,i+128));
   let privateShard=null;
@@ -466,8 +470,9 @@ module.exports = function emit(dir, rom, entry, blocks, noCartridge, cartFetchTi
         const refill=(b.key&1)!==0?"Thumb":"Arm";
         if((refill==="Thumb"?observeThumbBranchRefill:observeArmBranchRefill)&&b.observedHalfwordSlice&&
             sourcePc>=0x08000000&&sourcePc<0x0a000000){
-          const branch=/^\s*R\[15\] = (0x[0-9a-f]+); if\(g\.endBlock\(\)\)return;$/.exec(statement);
-          if(branch)statement=`g.observed${refill}Branch(${hex(sourcePc)}, ${branch[1]});`+statement;
+          const branch=/^\s*(?:R\[14\] = (0x[0-9a-f]+); )?R\[15\] = (0x[0-9a-f]+); if\(g\.endBlock\(\)\)return;$/.exec(statement);
+          if(branch&&(!branch[1]||(observeArmCallRefill&&refill==="Arm")))
+            statement=`g.observed${refill}Branch(${hex(sourcePc)}, ${branch[2]});`+statement;
         }
         if(beat&&statement.includes(`g.${beat}(`)){
           statement=statement.replace(`g.${beat}(`,`g.beat_${beat}(`);

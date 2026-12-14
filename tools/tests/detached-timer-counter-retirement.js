@@ -9,10 +9,10 @@ const run=(bin,args)=>execFileSync(bin,args,{encoding:"utf8",cwd:root,timeout:90
 const src=d=>fs.readdirSync(d).filter(x=>x.endsWith(".java")).map(x=>path.join(d,x));
 const cases=[],rom=Buffer.alloc(0x4000,255),B=0x08000000;
 rom[0xb2]=0x96;rom.writeUInt32LE(0xea00002e,0);rom.writeUInt32LE(0xeafffffe,0xc0);
-for(const site of [0x400,0x1800])for(const thumb of [0,1])
-for(const work of [2,6,10])for(const split of [0,1]){
-    let p=site+((thumb*3+[2,6,10].indexOf(work))*2+split)*0x100;
-    cases.push({key:B+p+thumb,work,thumb,split});
+const callMatrix=process.env.TIMER_COUNTER_CALL_MATRIX==="1",sentinelLr=0x12345678;
+function sequence(p,work,thumb,split,link=0){
+    const c={key:B+p+thumb,work,thumb,split,link,lr:sentinelLr};
+    cases.push(c);
     const emit=(arm,t)=>{
         if(thumb){rom.writeUInt16LE(t,p);p+=2;}
         else{rom.writeUInt32LE(arm,p);p+=4;}
@@ -24,12 +24,20 @@ for(const work of [2,6,10])for(const split of [0,1]){
         emit(0xe1c020b0+2*i,0x8002+(i<<6)); // STRH r2, [r0,#2*i]
         if(i<2){
             for(let n=0;n<work;n++)nop();
-            if(split){emit(0xea000000,0xe000);nop();}
+            if(split){
+                if(link)c.lr=B+p+4;
+                emit(link?0xeb000000:0xea000000,0xe000);nop();
+            }
         }
     }
     emit(0xe1c030b6,0x80c3); // completion marker
     emit(0xeafffffe,0xe7fe);
 }
+for(const site of [0x400,0x1800])for(const thumb of [0,1])
+for(const work of [2,6,10])for(const split of [0,1])
+    sequence(site+((thumb*3+[2,6,10].indexOf(work))*2+split)*0x100,work,thumb,split);
+if(callMatrix)for(const site of [0x2800,0x3000])for(const [i,work] of [2,6,10].entries())
+    sequence(site+i*0x100,work,0,1,1);
 // These PC-dependent moves are valid instructions, but not approved
 // by this recognizer. A valid LDRH later in the block must not cause a cut.
 rom.writeUInt32LE(0xe1a0800f,0x2600); // MOV r8, pc
@@ -118,12 +126,12 @@ final class TimerCounterRetirement {
             int k=Integer.parseUnsignedInt(s.split(" ")[0],16),out=a.length==4?Integer.decode(a[3]):0x02000000,timer=0x04000100;
             Game g=new Game(new byte[0]);
             g.R[15]=k&~1;g.CPSR=0xdf|((k&1)<<5);
-            g.R[0]=out;g.R[1]=timer;g.R[3]=0x1234;
+            g.R[0]=out;g.R[1]=timer;g.R[3]=0x1234;g.R[14]=0x12345678;
             if(a.length==4)g.wh(0x04000204,Integer.decode(a[2]));
             g.wh(timer,0x4000);g.wh(timer+2,0x80);
             g.stepLogicFrame(400000);
             if(g.rh(out+6)!=0x1234)throw new AssertionError("incomplete "+s);
-            System.out.printf("%d %d %d%n",g.rh(out),g.rh(out+2),g.rh(out+4));
+            System.out.printf("%d %d %d %d%n",g.rh(out),g.rh(out+2),g.rh(out+4),g.R[14]);
             if(a.length>=2){
                 // The very same dynamic halfword instructions must still
                 // read real EWRAM when given a non-MMIO base.
@@ -149,7 +157,8 @@ final class TimerCounterRetirement {
 
     assert.equal(stock.length,cases.length);
     cases.forEach((c,i)=>{
-        assert(stock[i].every(n=>n>=0x4000&&n<0x4100),"stock sampled cold epoch "+c.key.toString(16)+" "+stock[i]);
+        assert(stock[i].slice(0,3).every(n=>n>=0x4000&&n<0x4100),"stock sampled cold epoch "+c.key.toString(16)+" "+stock[i]);
+        assert.equal(stock[i][3],c.lr,"native final LR");
         assert(delta(stock[i]).every(d=>d>c.work),"stock advances through each executed sequence");
     });
     const builds=[["ordinary",[]],["cart-fetch",["--cart-fetch-timing"]],
@@ -161,6 +170,7 @@ final class TimerCounterRetirement {
         ["arm-thumb-branch-refill",["--cart-fetch-timing","--observe-halfword-boundaries","--observe-halfword-bus-timing",
             "--observe-thumb-branch-refill","--observe-arm-branch-refill"]]];
     if(busMatrix.length)builds.splice(0,builds.length-3);
+    if(callMatrix)builds.push(["arm-call-refill",[...builds.at(-1)[1],"--observe-arm-call-refill"]]);
     for(let i=0;i<builds.length;i++){
         const gen=path.join(tmp,"gen"+i);
         run(process.execPath,["tools/recompiler.js",cart,"2048","--profile",profile,"--java-dir",gen,
@@ -175,7 +185,8 @@ final class TimerCounterRetirement {
         fs.mkdirSync(classes);
         run(java,["-Xmx260m","-XX:ActiveProcessorCount=2","-m","jdk.compiler/com.sun.tools.javac.Main",
             "-source","8","-target","8","-d",classes,...src(gen),...src(path.join(root,"java/src/com/gba2apk/game")),probe]);
-        const armRefill=builds[i][0]==="arm-thumb-branch-refill";
+        const callRefill=builds[i][0]==="arm-call-refill";
+        const armRefill=callRefill||builds[i][0]==="arm-thumb-branch-refill";
         const refill=armRefill||builds[i][0]==="thumb-branch-refill";
         const timed=refill||builds[i][0]==="halfword-bus-timing";
         const observed=timed||builds[i][0]==="halfword-boundaries";
@@ -190,7 +201,8 @@ final class TimerCounterRetirement {
         let flat=0;
         for(let j=0;j<cases.length;j++){
             const c=cases[j],jd=delta(guest[j]);
-            assert(guest[j].every(n=>n>=0x4000&&n<0x4100),"Java sampled cold epoch");
+            assert(guest[j].slice(0,3).every(n=>n>=0x4000&&n<0x4100),"Java sampled cold epoch");
+            assert.equal(guest[j][3],c.lr,"Java final LR");
             // In known-gap mode preserve a positive process exit but explicitly report the
             // mismatch. Strict mode requires positive deltas, not exact hardware-cycle parity.
             if(!c.split&&jd.every(d=>d===0))flat++;
@@ -206,7 +218,9 @@ final class TimerCounterRetirement {
                 assert.equal(jrows.length,cases.length);
                 for(let j=0;j<cases.length;j++){
                     const c=cases[j],nd=delta(native[j]),jd=delta(jrows[j]);
-                    const [load,store,scalar,b0,b1]=native[j].slice(3);
+                    const [load,store,scalar,b0,b1,lr]=native[j].slice(3);
+                    assert.equal(lr,c.lr,"native final LR (matrix)");
+                    assert.equal(jrows[j][3],c.lr,"Java final LR (matrix)");
                     assert(load>0&&store>0&&scalar>0&&nd.every(d=>d>0)&&jd.every(d=>d>0),"cold bus phase");
                     // Independent unbuffered ROM0 cost model: each memory
                     // access exchanges one sequential halfword fetch for a
@@ -234,13 +248,14 @@ final class TimerCounterRetirement {
                         const key=wait+":"+dest+":"+c.key;
                         if(!c.thumb){
                             if(timed&&!refill)armBranchBaseline.set(key,jd);
-                            if(armRefill)assert.deepEqual(jd,nd,"ARM B refill parity");
-                            else if(refill)assert.deepEqual(jd,armBranchBaseline.get(key),"ARM branch behavior changed");
+                            if(c.link&&callRefill)assert.deepEqual(jd,nd,"ARM BL refill parity");
+                            else if(!c.link&&armRefill)assert.deepEqual(jd,nd,"ARM B refill parity");
+                            else if(!armRefill&&refill)assert.deepEqual(jd,armBranchBaseline.get(key),"ARM branch behavior changed");
                         }else if(refill)assert.deepEqual(jd,nd,"Thumb B refill parity");
                         branchResiduals.add(mismatch.join("/"));
                     }
                     console.log(JSON.stringify({build:builds[i][0]+"-matrix",wait,dest,...c,
-                        nativeInstructionCosts:{load,store,scalar,branch:[b0,b1]},stock:nd,java:jd,mismatch}));
+                        nativeInstructionCosts:{load,store,scalar,branch:[b0,b1]},stock:nd,java:jd,lr,mismatch}));
                 }
             }
             if(busMatrix.length)console.log("APKC_GBA_TIMER_COUNTER_BUS_DIAGNOSTIC "+(cases.length*busMatrix.length)+
@@ -248,7 +263,7 @@ final class TimerCounterRetirement {
                 "; branch residual pairs "+[...branchResiduals].sort().join(","));
         }
         totalCollapsed+=flat;
-        console.log(`APKC_GBA_TIMER_COUNTER_RETIREMENT_DIAGNOSTIC ${builds[i][0]} ${flat}/${cases.length/2} merged paths collapsed`);
+        console.log(`APKC_GBA_TIMER_COUNTER_RETIREMENT_DIAGNOSTIC ${builds[i][0]} ${flat}/${cases.filter(c=>!c.split).length} merged paths collapsed`);
     }
     if(process.env.REQUIRE_TIMER_COUNTER_RETIREMENT==="1")assert.equal(totalCollapsed,0,"merged timer reads collapsed");
 }finally{fs.rmSync(tmp,{recursive:true,force:true});}

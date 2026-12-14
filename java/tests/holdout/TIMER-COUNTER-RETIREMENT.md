@@ -97,3 +97,13 @@ contexts receive no added timing. With both refill flags, the authored
 matrix asserts exact read-to-read deltas for all 72 branch and 72
 straight-line paths. Conditional branches, BX, BL, exception entry, absolute
 phase and IRQ delivery are not covered.
+
+`--observe-arm-call-refill` additionally admits an unconditional ARM BL
+when both its emitted target and link register assignment match the decoded
+instruction. It inherits the guarded ARM B word-fetch model and does not
+alter the original link-register write. Use
+`TIMER_COUNTER_CALL_MATRIX=1 TIMER_COUNTER_BUS_MATRIX=1` to add 36 BL paths
+(two calls per path) to the earlier 144 comparisons. The test checks both
+read-to-read Timer0 deltas and the final architectural LR, including the
+untouched sentinel LR for non-call paths. It does not model BX/return,
+conditional calls, interrupts, or changes to default output.
