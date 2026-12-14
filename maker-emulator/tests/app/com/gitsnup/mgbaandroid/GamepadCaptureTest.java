@@ -63,7 +63,63 @@ public final class GamepadCaptureTest {
         digitalGestureReplay();
         independentTriggerChronology();
         triggerCancelChronology();
+        mixedTransportChords();
         System.out.println("PASS remap cancellation, orphan release, exact downTime, focus reset and one-shot; checks="+checks);
+    }
+    private static void mixedTransportChords(){
+        final int A=96,B=97,L2=104,R2=105;
+        final float absent=Float.NaN;
+        GamepadCapture.Mixed m=new GamepadCapture.Mixed(100,L2,R2);
+        m.sample(101,0,absent);
+        m.down(A,102,0,false);
+        m.sample(103,1,absent);
+        check(m.up(A,102,false)<0,"digital release during analog chord cannot assign");
+        check(m.sample(104,0,absent)<0,"last analog release of canceled chord cannot assign");
+        m.down(B,105,0,false);
+        check(m.up(B,105,false)==B,"next isolated key is captured");
+        check(m.sample(106,1,0)<0&&m.sample(107,0,0)<0,"one-shot across both streams");
+
+        m=new GamepadCapture.Mixed(200,L2,R2);
+        m.sample(201,absent,0);m.sample(202,absent,1);
+        m.down(A,203,0,false);
+        check(m.sample(204,absent,.43f)<0&&m.sample(205,absent,0)<0,
+            "analog released first and the low hysteresis point cannot assign");
+        check(m.up(A,203,false)<0,"remaining digital release of rejected chord cannot assign");
+        m.sample(206,absent,1);
+        check(m.sample(207,absent,0)==R2,"next isolated analog trigger is captured");
+
+        m=new GamepadCapture.Mixed(300,L2,R2);
+        m.sample(301,0,0);m.down(L2,302,0,false);m.sample(303,1,0);
+        check(m.up(L2,302,false)==L2,"digital and analog aliases for the same physical trigger are not a chord");
+        check(m.sample(304,0,0)<0,"alias cannot commit again");
+
+        m=new GamepadCapture.Mixed(400,L2,R2);
+        m.sample(401,0,0);m.down(R2,402,0,false);m.sample(403,1,0);
+        check(m.up(R2,402,false)<0&&m.sample(404,0,0)<0,"opposite physical trigger is an ambiguous chord");
+        m.sample(405,1,0);m.down(L2,406,0,false);
+        check(m.sample(407,0,0)==L2&&m.up(L2,406,false)<0,"analog alias may also be released first");
+
+        m=new GamepadCapture.Mixed(500,L2,R2);
+        m.sample(501,0,0);m.sample(502,1,0);m.down(A,503,0,false);
+        m.cancelMotion(504);
+        check(m.up(A,503,false)<0,"canceling motion does not authorize last key in rejected chord");
+        m.down(B,505,0,false);
+        check(m.up(B,505,false)==B,"motion cancellation plus release retires the chord");
+
+        m=new GamepadCapture.Mixed(600,L2,R2);
+        m.sample(601,0,0);m.sample(602,1,0);m.down(A,603,0,false);m.reset(604);
+        check(m.up(A,603,false)<0&&m.sample(605,0,0)<0,"focus reset disarms both lanes");
+        m.down(B,606,0,false);
+        check(m.up(B,606,false)==B,"fresh post-focus gesture is usable");
+
+        m=new GamepadCapture.Mixed(700,L2,R2);
+        m.sample(701,0,0);m.down(A,702,0,false);
+        m.sample(703,1,1);m.sample(704,.43f,.43f);
+        check(m.up(A,702,false)<0,"the analog chord is still held between its thresholds");
+        m.down(B,705,0,false);
+        check(m.up(B,705,false)<0,"cannot assign a different button before the analog chord is neutral");
+        m.sample(706,0,0);m.down(B,707,0,false);
+        check(m.up(B,707,false)==B,"neutral analog chord fully retires without discarding next press");
     }
     private static void analogCapture(){
         // Before the motion arm, a pad with no digital event could never commit.

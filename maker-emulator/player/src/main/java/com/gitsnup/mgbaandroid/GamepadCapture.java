@@ -56,16 +56,75 @@ final class GamepadCapture {
         clear();
         notBefore=Math.max(notBefore,uptimeMillis);
     }
+    private boolean held(){return key>=0||chord!=null;}
+    private boolean holdsOther(int code){
+        if(chord==null)return key>=0&&key!=code;
+        for(int member:chord.keySet())if(member!=code)return true;
+        return false;
+    }
+
+    /** Reject chords across Android's key and motion streams, not aliases of one trigger. */
+    static final class Mixed {
+        private final GamepadCapture keys=new GamepadCapture();
+        private final Trigger triggers;
+        private final int leftKey,rightKey;
+        private boolean ambiguous,committed;
+        Mixed(long cutoff,int leftKey,int rightKey){
+            this.leftKey=leftKey;this.rightKey=rightKey;
+            keys.reset(cutoff);
+            triggers=new Trigger(cutoff);
+        }
+        void reset(long cutoff){
+            keys.reset(cutoff);triggers.reset(cutoff);ambiguous=false;
+        }
+        private void inspect(){
+            int held=triggers.held();
+            if(((held&Trigger.LEFT)!=0&&keys.holdsOther(leftKey))
+                ||((held&Trigger.RIGHT)!=0&&keys.holdsOther(rightKey)))ambiguous=true;
+        }
+        private int result(int code){
+            if(ambiguous){
+                // Continue processing releases for the entire rejected chord.
+                keys.committed=false;triggers.committed=false;
+                if(!keys.held()&&triggers.held()==0)ambiguous=false;
+                return -1;
+            }
+            if(code>=0)committed=true;
+            return code;
+        }
+        void down(int code,long time,int repeats,boolean canceled){
+            if(committed)return;
+            keys.down(code,time,repeats,canceled);
+            inspect();result(-1);
+        }
+        int up(int code,long time,boolean canceled){
+            if(committed)return -1;
+            inspect();
+            return result(keys.up(code,time,canceled)?code:-1);
+        }
+        int sample(long time,float left,float right){
+            if(committed)return -1;
+            inspect();
+            int side=triggers.sample(time,left,right);
+            inspect();
+            return result(side==Trigger.LEFT?leftKey:side==Trigger.RIGHT?rightKey:-1);
+        }
+        void cancelMotion(long time){
+            if(committed)return;
+            triggers.cancel(time);result(-1);
+        }
+    }
+
     /** Requires neutral, press and release; a trigger held at open is not captured. */
     static final class Trigger {
         static final int LEFT=1,RIGHT=2;
-        private int ready,active;
+        private int ready,active,physicalHeld;
         private long leftTime,rightTime,canceledAt=Long.MIN_VALUE;
         private float leftLevel,rightLevel;
         private boolean blocked,committed;
         Trigger(long cutoff){reset(cutoff);}
         void reset(long cutoff){
-            ready=active=0;blocked=false;leftTime=rightTime=cutoff;
+            ready=active=physicalHeld=0;blocked=false;leftTime=rightTime=cutoff;
             leftLevel=rightLevel=Float.NaN;
         }
         void cancel(long eventTime){
@@ -75,6 +134,7 @@ final class GamepadCapture {
             canceledAt=eventTime;
             reset(eventTime);
         }
+        private int held(){return physicalHeld;}
         int sample(long time,float left,float right){
             if(committed||time<=canceledAt)return 0;
             // Sources can arrive in different order. Reject stale data only
@@ -86,6 +146,7 @@ final class GamepadCapture {
             if(freshRight){rightLevel=right;rightTime=time;}
             int neutral=(leftLevel<=.35f?LEFT:0)|(rightLevel<=.35f?RIGHT:0);
             int high=(leftLevel>=.55f?LEFT:0)|(rightLevel>=.55f?RIGHT:0);
+            physicalHeld=(physicalHeld|high)&~neutral;
             if(blocked){
                 if(high==0&&(neutral&ready)==ready){blocked=false;ready=neutral;}
                 return 0;
@@ -98,7 +159,9 @@ final class GamepadCapture {
             }
             if(active!=0&&(active&neutral)!=0){
                 committed=true;
-                return active;
+                int selected=active;
+                active=0;
+                return selected;
             }
             if(active==0)active=high&ready;
             return 0;

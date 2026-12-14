@@ -196,9 +196,8 @@ final class GamepadBindings {
     private void capture(PadRegistry.Pad pad,int pos) {
         if(!live(pad)){closeEditor();drawList();return;}
         long opening=SystemClock.uptimeMillis();
-        GamepadCapture press=new GamepadCapture();
-        press.reset(opening);
-        GamepadCapture.Trigger trigger=new GamepadCapture.Trigger(opening);
+        GamepadCapture.Mixed gesture=new GamepadCapture.Mixed(opening,
+            KeyEvent.KEYCODE_BUTTON_L2,KeyEvent.KEYCODE_BUTTON_R2);
         AlertDialog chooser=new AlertDialog(activity){
             @Override public boolean dispatchGenericMotionEvent(MotionEvent e){
                 if(!e.isFromSource(InputDevice.SOURCE_JOYSTICK)||
@@ -206,7 +205,7 @@ final class GamepadBindings {
                     return super.dispatchGenericMotionEvent(e);
                 if(!captureReady(this,pad))return super.dispatchGenericMotionEvent(e);
                 if(e.getActionMasked()==MotionEvent.ACTION_CANCEL){
-                    trigger.cancel(e.getEventTime());
+                    gesture.cancelMotion(e.getEventTime());
                     return true;
                 }
                 if(e.getActionMasked()!=MotionEvent.ACTION_MOVE)return super.dispatchGenericMotionEvent(e);
@@ -214,11 +213,10 @@ final class GamepadBindings {
                 InputDevice.MotionRange right=triggerRange(e.getDevice(),e.getSource(),false);
                 int history=e.getHistorySize();
                 for(int i=0;i<=history;i++){
-                    int side=trigger.sample(i<history?e.getHistoricalEventTime(i):e.getEventTime(),
+                    int key=gesture.sample(i<history?e.getHistoricalEventTime(i):e.getEventTime(),
                         triggerSample(e,left,i,history),triggerSample(e,right,i,history));
-                    if(side!=0){
-                        finishCapture(this,pad,pos,side==GamepadCapture.Trigger.LEFT?
-                            KeyEvent.KEYCODE_BUTTON_L2:KeyEvent.KEYCODE_BUTTON_R2);
+                    if(key>=0){
+                        finishCapture(this,pad,pos,key);
                         break;
                     }
                 }
@@ -229,11 +227,13 @@ final class GamepadBindings {
         chooser.setMessage("Pulsa y suelta un solo botón o gatillo del mando seleccionado. El stick sigue moviendo la cruceta.");
         chooser.setButton(DialogInterface.BUTTON_NEGATIVE,"Cancelar",(DialogInterface.OnClickListener)null);
         chooser.setOnKeyListener((dialog,key,e)->{
-            if(!captureReady(chooser,pad)){press.reset(SystemClock.uptimeMillis());return false;}
+            if(!captureReady(chooser,pad)){gesture.reset(SystemClock.uptimeMillis());return false;}
             if(!eligible(e)||!ownsEvent(pad,e.getDevice(),e.getDeviceId()))return false;
-            if(e.getAction()==KeyEvent.ACTION_DOWN)press.down(key,e.getDownTime(),e.getRepeatCount(),e.isCanceled());
-            if(e.getAction()==KeyEvent.ACTION_UP&&press.up(key,e.getDownTime(),e.isCanceled()))
-                finishCapture(chooser,pad,pos,key);
+            if(e.getAction()==KeyEvent.ACTION_DOWN)gesture.down(key,e.getDownTime(),e.getRepeatCount(),e.isCanceled());
+            if(e.getAction()==KeyEvent.ACTION_UP){
+                int accepted=gesture.up(key,e.getDownTime(),e.isCanceled());
+                if(accepted>=0)finishCapture(chooser,pad,pos,accepted);
+            }
             return true;
         });
         track(pad,chooser);
@@ -241,8 +241,7 @@ final class GamepadBindings {
         if(chooser.getWindow()!=null)chooser.getWindow().getDecorView().getViewTreeObserver()
             .addOnWindowFocusChangeListener(focused->{
                 long boundary=SystemClock.uptimeMillis();
-                press.reset(boundary);
-                trigger.reset(boundary);
+                gesture.reset(boundary);
             });
     }
 }

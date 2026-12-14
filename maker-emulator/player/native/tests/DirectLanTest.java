@@ -393,6 +393,40 @@ public final class DirectLanTest {
         }
         System.out.println("PASS same TCP consent admitted before, rejected at original discovery deadline");
     }
+    private static void delayedDeclineCannotOvertakeNextPrompt(InetAddress loop)throws Exception {
+        String id="0123456789abcdef0123456789abcdef";
+        CountDownLatch finishing=new CountDownLatch(1), release=new CountDownLatch(1), published=new CountDownLatch(1);
+        AtomicInteger prompts=new AtomicInteger(), completions=new AtomicInteger();
+        try(DirectLanRequest.Host host=new DirectLanRequest.Host(loop,id,loop::equals,
+                peer->prompts.incrementAndGet()!=1, allow->{
+                    if(completions.incrementAndGet()!=1)return;
+                    finishing.countDown();
+                    try{
+                        if(release.await(8,TimeUnit.SECONDS))published.countDown();
+                    }catch(InterruptedException interrupted){Thread.currentThread().interrupt();}
+                })){
+            Callable<Integer> knock=()->DirectLanRequest.send(loop,host.port(),id,SocketFactory.getDefault(),
+                    loop::equals,new DirectLanTls.AttemptSocket());
+            try{
+                ok(knock.call()==DirectLanRequest.DECLINE&&finishing.await(2,TimeUnit.SECONDS));
+                // Go beyond the old host's throttle while its result is still
+                // unposted. Another genuine socket may not own a fresh prompt.
+                Thread.sleep(2150);
+                if(knock.call()!=DirectLanRequest.BUSY||prompts.get()!=1||completions.get()!=1)
+                    throw new AssertionError("new prompt overtook unpublished decline");
+            }finally{release.countDown();}
+            ok(published.await(2,TimeUnit.SECONDS));
+            long deadline=System.nanoTime()+TimeUnit.SECONDS.toNanos(5);
+            int response;
+            do{
+                response=knock.call();
+                if(response==DirectLanRequest.BUSY)Thread.sleep(75);
+            }while(response==DirectLanRequest.BUSY&&System.nanoTime()<deadline);
+            ok(response==DirectLanRequest.ACCEPT&&prompts.get()==2);
+            waitFor(()->completions.get()==2);
+        }
+        System.out.println("PASS delayed localhost decline can't displace a newer prompt; same listener remains usable");
+    }
     private static void completedDiscoveryRetiresOldWindow(InetAddress loop)throws Exception {
         String id="0123456789abcdef0123456789abcdef";
         DirectLanRequest.Host[] listener={null};
@@ -478,6 +512,7 @@ public final class DirectLanTest {
         expirationWhileDiscoveryPromptIsOpen(localhost);
         withdrawnDiscoveryRequestCannotBeAccepted(localhost);
         withdrawnDiscoveryRequestDismissesUnansweredPrompt(localhost);
+        delayedDeclineCannotOvertakeNextPrompt(localhost);
         declineOneDiscoveryRequestKeepsOriginalListener(localhost);
         completeInvitationHasOneDeadline(localhost);
         completedDiscoveryRetiresOldWindow(localhost);

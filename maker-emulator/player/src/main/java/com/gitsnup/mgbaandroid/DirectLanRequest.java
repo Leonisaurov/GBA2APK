@@ -90,9 +90,18 @@ final class DirectLanRequest {
             if(closed||!windowOpen.getAsBoolean()||pending||approved||(nextPromptNs!=0&&now-nextPromptNs<0))return false;
             pending=true;return true;
         }
-        private synchronized void endPrompt(boolean allow){
-            if(allow&&!closed)approved=true;
-            pending=false;nextPromptNs=System.nanoTime()+TimeUnit.SECONDS.toNanos(2);
+        private void completePrompt(boolean allow){
+            // Keep this prompt reserved until its outcome is dispatched.
+            // The UI queues that outcome; a later request must not queue a
+            // new dialog first and have it dismissed by the old decline.
+            // Do not call into the completion sink with the host lock held.
+            try{if(active())finish.accept(allow);}
+            finally{
+                synchronized(this){
+                    if(allow&&!closed)approved=true;
+                    pending=false;nextPromptNs=System.nanoTime()+TimeUnit.SECONDS.toNanos(2);
+                }
+            }
         }
         private synchronized boolean active(){return !closed;}
         private void serve(Socket s){
@@ -114,13 +123,15 @@ final class DirectLanRequest {
                 // callback may extend the initial opt-in advertisement.
                 if(!windowOpen.getAsBoolean())return;
                 out.writeInt(VERSION);out.write(serial);out.writeByte(ownsPrompt?(allow?ACCEPT:DECLINE):BUSY);out.flush();
-                if(ownsPrompt){endPrompt(allow);ownsPrompt=false;if(active())finish.accept(allow);}
+                if(ownsPrompt){ownsPrompt=false;completePrompt(allow);}
             }catch(IOException ignored){}
             catch(InterruptedException interrupted){Thread.currentThread().interrupt();}
             finally{
-                if(ownsPrompt){endPrompt(false);if(active())finish.accept(false);}
-                quiet(s);
-                synchronized(this){sockets.remove(s);}
+                try{if(ownsPrompt)completePrompt(false);}
+                finally{
+                    quiet(s);
+                    synchronized(this){sockets.remove(s);}
+                }
             }
         }
         // The requester sends exactly one frame and then waits silently.
