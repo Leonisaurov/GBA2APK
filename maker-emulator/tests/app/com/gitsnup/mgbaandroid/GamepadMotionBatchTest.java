@@ -21,6 +21,7 @@ public final class GamepadMotionBatchTest {
         retiredIdMotion();
         duplicateCancel();
         delayedFirstCancel();
+        resumedWindowRejectsOldGestures();
         sequentialReversal();
         InputState s=new InputState();
         float[] center={0,0,0,0},right={100,0,0,0},upRight={100,-100,0,0},hatLeft={0,0,-100,0};
@@ -95,6 +96,24 @@ public final class GamepadMotionBatchTest {
             "recycled device ID never retains an old timestamp admission fence");
         System.out.println("PASS joystick batch historical nonzero, final state, normalization, conflict and disconnect checks="+checks);
     }
+    private static void resumedWindowRejectsOldGestures(){
+        InputState s=new InputState();
+        s.motionBatch(3,1,i->98,(i,c)->1,1,L,R);
+        check(s.hidKey(3,96,99,true,0,false,A),"button before focus change");
+        s.clearAt(100);
+        s.clearAt(200); // focus regained after dialog
+        check(s.held()==0&&s.frame()==0,"old held input and edges were retired");
+        check(!s.hidKey(3,96,99,true,0,false,A)&&!s.hidKey(3,96,199,true,0,false,A)
+            &&!s.hidKey(3,96,200,true,0,false,A),"old gamepad button must not reach resumed game");
+        check(!s.motionBatch(3,4,i->new long[]{99,199,200,201}[i],
+            (i,c)->i<3?1:0,1,L,R)&&s.frame()==0,"old history must not latch left by a neutral fresh sample");
+        check(s.hidKey(3,96,201,true,0,false,A)&&s.frame()==A,"new gesture reaches resumed game");
+        check(!s.hidKey(3,96,99,false,0,false,A)&&s.held()==A,"old release cannot cancel fresh press");
+        s.motionBatch(3,2,i->202+i,(i,ch)->i==0?1:0,16,B,R);
+        s.cancelMotion(3,199);
+        check(s.frame()==(A|B)&&s.frame()==A,"fresh trigger tap stays single-frame and old cancel cannot erase it");
+    }
+
     private static void analogShoulders(){
         InputState input=new InputState();
         float[] released={0,0,0,0,10,10},left={0,0,0,0,110,10},both={0,0,0,0,110,110};

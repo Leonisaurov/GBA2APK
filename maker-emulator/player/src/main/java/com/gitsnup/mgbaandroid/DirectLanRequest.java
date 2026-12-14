@@ -24,7 +24,20 @@ final class DirectLanRequest {
     static final int VERSION=0x47425231; // GBR1
     static final int ACCEPT=1, DECLINE=0, BUSY=2;
     private static final int MS=2500, ANSWER_MS=22000, NONCE=16;
-    interface Consent { boolean ask() throws InterruptedException; }
+    interface PendingPeer { void check() throws IOException; }
+    interface Consent { boolean ask(PendingPeer peer) throws InterruptedException,IOException; }
+
+    static boolean awaitConsent(CountDownLatch answer,PendingPeer peer,long timeoutMs)
+            throws InterruptedException,IOException {
+        long deadline=System.nanoTime()+TimeUnit.MILLISECONDS.toNanos(timeoutMs);
+        while(answer.getCount()!=0){
+            peer.check();
+            long left=deadline-System.nanoTime();
+            if(left<=0)return false;
+            if(answer.await(Math.min(left,TimeUnit.MILLISECONDS.toNanos(100)),TimeUnit.NANOSECONDS))return true;
+        }
+        return true;
+    }
 
     // Each advertisement has a fresh 128-bit id. It identifies a window, not a person.
     static byte[] id(String hex) throws IOException {
@@ -93,7 +106,9 @@ final class DirectLanRequest {
                 wire.get(target);wire.get(serial);
                 if(!MessageDigest.isEqual(expected,target)||!active()||!windowOpen.getAsBoolean())return;
                 ownsPrompt=beginPrompt();
-                boolean allow=ownsPrompt&&consent.ask();
+                boolean allow=ownsPrompt&&consent.ask(()->{
+                    if(!active()||!windowOpen.getAsBoolean()||!waitingForAnswer(s))throw new EOFException();
+                });
                 if(!active()||!windowOpen.getAsBoolean()||(allow&&!waitingForAnswer(s)))return;
                 // The FIN check waits briefly; neither it nor a delayed UI
                 // callback may extend the initial opt-in advertisement.

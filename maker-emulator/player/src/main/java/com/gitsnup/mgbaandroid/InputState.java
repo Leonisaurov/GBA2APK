@@ -24,6 +24,8 @@ public final class InputState {
     private final Map<Integer,Long> canceledMotionAt=new HashMap<>();
     private final Map<Integer,long[]> lastMotionTimes=new HashMap<>();
     private int held,pendingTouch;
+    // Android batches samples stamped before a dialog, remap or pause into future delivery.
+    private long hidWindowSince=-1;
     private static int normalize(int k){
         if((k&H)==H) k&=~H;
         if((k&V)==V) k&=~V;
@@ -94,6 +96,7 @@ public final class InputState {
 
     /** A retired release/repeat cannot act on a fresh gamepad press with the same Android handle. */
     synchronized boolean hidKey(int device,int code,long downTime,boolean down,int repeat,boolean canceled,int bit){
+        if(downTime<=hidWindowSince)return false;
         long identity=keyIdentity(device,code);
         Long live=heldHidGesture.get(identity);
         if(down&&!canceled){
@@ -198,7 +201,7 @@ public final class InputState {
             int present=channels;
             long time=last==null?0:times.uptimeMillis(i);
             if(last!=null){
-                if((cutoff!=null&&time<=cutoff)||(retired!=null&&time<retired))continue;
+                if(time<=hidWindowSince||(cutoff!=null&&time<=cutoff)||(retired!=null&&time<retired))continue;
                 // Histories from different sources may overlap. Do not
                 // roll back a shared axis or drop previously unseen axes.
                 for(int ch=0;ch<last.length;ch++){
@@ -230,6 +233,7 @@ public final class InputState {
         changed();
     }
     synchronized void cancelMotion(int device,long uptimeMillis) {
+        if(uptimeMillis<=hidWindowSince)return;
         Long retired=retiredHidBefore.get(device);
         if(retired!=null&&uptimeMillis<retired)return;
         Long previous=canceledMotionAt.get(device);
@@ -262,6 +266,10 @@ public final class InputState {
     }
     public synchronized void cancelTouch(){
         touch.clear();pendingTouch=0;changed();
+    }
+    synchronized void clearAt(long uptimeMillis){
+        hidWindowSince=Math.max(hidWindowSince,uptimeMillis);
+        clear();
     }
     public synchronized void clear(){
         touch.clear();key.clear();heldHidGesture.clear();canceledMotionAt.clear();lastMotionTimes.clear();axis.clear();hat.clear();physicalTriggers.clear();mappedTriggers.clear();pendingDevices.clear();pendingMotion.clear();pendingHidActive.clear();pendingHidReleased.clear();held=pendingTouch=0;

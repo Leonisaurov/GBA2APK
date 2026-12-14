@@ -166,7 +166,7 @@ public final class DirectLanTest {
         AtomicInteger prompts=new AtomicInteger();
         CountDownLatch answers=new CountDownLatch(2);
         try(DirectLanRequest.Host host=new DirectLanRequest.Host(loop,id,loop::equals,
-                ()->prompts.incrementAndGet()==2,ok->answers.countDown())){
+                ignored->prompts.incrementAndGet()==2,ok->answers.countDown())){
             int oldPort=host.port();
             int first=DirectLanRequest.send(loop,oldPort,id,SocketFactory.getDefault(),loop::equals,new DirectLanTls.AttemptSocket());
             ok(first==DirectLanRequest.DECLINE);
@@ -185,7 +185,7 @@ public final class DirectLanTest {
         String id="0123456789abcdef0123456789abcdef";
         CountDownLatch prompting=new CountDownLatch(1),respond=new CountDownLatch(1),finished=new CountDownLatch(1);
         java.util.concurrent.atomic.AtomicReference<Boolean> outcome=new java.util.concurrent.atomic.AtomicReference<>();
-        try(DirectLanRequest.Host host=new DirectLanRequest.Host(loop,id,loop::equals,()->{
+        try(DirectLanRequest.Host host=new DirectLanRequest.Host(loop,id,loop::equals,ignored->{
                 prompting.countDown();
                 return respond.await(3,TimeUnit.SECONDS);
             },ok->{outcome.set(ok);finished.countDown();});
@@ -204,13 +204,41 @@ public final class DirectLanTest {
         }
         System.out.println("PASS withdrawn LAN request cannot publish acceptance after peer FIN");
     }
+    private static void withdrawnDiscoveryRequestDismissesUnansweredPrompt(InetAddress loop)throws Exception {
+        String id="0123456789abcdef0123456789abcdef";
+        CountDownLatch prompting=new CountDownLatch(1),noDecision=new CountDownLatch(1),finished=new CountDownLatch(1);
+        AtomicInteger prompts=new AtomicInteger(),declines=new AtomicInteger();
+        try(DirectLanRequest.Host host=new DirectLanRequest.Host(loop,id,loop::equals,peer->{
+                if(prompts.incrementAndGet()!=1)return true;
+                prompting.countDown();
+                return DirectLanRequest.awaitConsent(noDecision,peer,18000);
+            },ok->{if(!ok){declines.incrementAndGet();finished.countDown();}});
+            Socket withdrawn=new Socket(loop,host.port())){
+            withdrawn.setSoTimeout(2000);
+            DataOutputStream out=new DataOutputStream(withdrawn.getOutputStream());
+            out.writeInt(DirectLanRequest.VERSION);out.write(DirectLanRequest.id(id));out.write(new byte[16]);out.flush();
+            ok(prompting.await(2,TimeUnit.SECONDS));
+            withdrawn.shutdownOutput();
+            if(!finished.await(1,TimeUnit.SECONDS))
+                throw new AssertionError("withdrawal left the unanswered prompt occupied");
+            ok(noDecision.getCount()==1&&withdrawn.getInputStream().read()==-1&&declines.get()==1);
+            long end=System.nanoTime()+TimeUnit.SECONDS.toNanos(4);
+            int next;
+            do{
+                Thread.sleep(75);
+                next=DirectLanRequest.send(loop,host.port(),id,SocketFactory.getDefault(),loop::equals,new DirectLanTls.AttemptSocket());
+            }while(next==DirectLanRequest.BUSY&&System.nanoTime()<end);
+            ok(next==DirectLanRequest.ACCEPT&&prompts.get()==2);
+        }
+        System.out.println("PASS peer FIN retires unanswered LAN prompt and leaves original listener available");
+    }
     private static void expirationWhileDiscoveryPromptIsOpen(InetAddress loop)throws Exception{
         String id="0123456789abcdef0123456789abcdef";
         for(boolean expire:new boolean[]{false,true}){
             AtomicInteger elapsed=new AtomicInteger(59999);
             CountDownLatch prompting=new CountDownLatch(1),respond=new CountDownLatch(1),finished=new CountDownLatch(1);
             java.util.concurrent.atomic.AtomicReference<Boolean> published=new java.util.concurrent.atomic.AtomicReference<>();
-            try(DirectLanRequest.Host host=new DirectLanRequest.Host(loop,id,loop::equals,()->elapsed.get()<60000,()->{
+            try(DirectLanRequest.Host host=new DirectLanRequest.Host(loop,id,loop::equals,()->elapsed.get()<60000,ignored->{
                     prompting.countDown();return respond.await(3,TimeUnit.SECONDS);
                 },choice->{published.set(choice);finished.countDown();});
                 Socket peer=new Socket(loop,host.port())){
@@ -233,7 +261,7 @@ public final class DirectLanTest {
             }
         }
         AtomicInteger prompts=new AtomicInteger();
-        try(DirectLanRequest.Host host=new DirectLanRequest.Host(loop,id,loop::equals,()->false,()->{
+        try(DirectLanRequest.Host host=new DirectLanRequest.Host(loop,id,loop::equals,()->false,ignored->{
                 prompts.incrementAndGet();return true;
             },choice->{throw new AssertionError("expired window published a choice");});
             Socket peer=new Socket(loop,host.port())){
@@ -253,6 +281,7 @@ public final class DirectLanTest {
         optInAndSubnet();
         expirationWhileDiscoveryPromptIsOpen(localhost);
         withdrawnDiscoveryRequestCannotBeAccepted(localhost);
+        withdrawnDiscoveryRequestDismissesUnansweredPrompt(localhost);
         declineOneDiscoveryRequestKeepsOriginalListener(localhost);
         completeInvitationHasOneDeadline(localhost);
         cancelAndRetry(localhost,km.getKeyManagers(),cert);

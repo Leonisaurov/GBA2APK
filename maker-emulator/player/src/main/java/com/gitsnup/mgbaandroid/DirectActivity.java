@@ -441,7 +441,7 @@ public final class DirectActivity extends Activity implements InputManager.Input
         motion.running(false);
         queue.post(()->{stopCoop();rumble.ownerFrame(core);motion.ownerFrame(core);});
         setSoundActive(false);
-        active=false; input.clear(); queue.removeCallbacks(tick);
+        active=false; input.clearAt(SystemClock.uptimeMillis()); queue.removeCallbacks(tick);
         if(inputManager!=null)inputManager.unregisterInputDeviceListener(this);
         if(gamepad!=null)gamepad.pause();
         if(lanPanel!=null)lanPanel.stop();
@@ -461,7 +461,7 @@ public final class DirectActivity extends Activity implements InputManager.Input
         rumble.close();
         motion.running(false);
         audio.close();
-        closed=true;active=false;input.clear();
+        closed=true;active=false;input.clearAt(SystemClock.uptimeMillis());
         if(inputManager!=null)inputManager.unregisterInputDeviceListener(this);
         queue.post(()->{stopCoop();cable.stop();if(core!=0)nativeClose(core);core=0;owner.quitSafely();});
         super.onDestroy();
@@ -470,7 +470,8 @@ public final class DirectActivity extends Activity implements InputManager.Input
         super.onWindowFocusChanged(focused);
         if(focused && bluetoothPanel!=null)bluetoothPanel.resume();
         if(focused)refreshChatPresentation();else clearChatPresentation();
-        if(!focused){input.clear();if(display!=null){display.cancelSpeed();display.clearStick();display.invalidate();}}
+        input.clearAt(SystemClock.uptimeMillis());
+        if(!focused){if(display!=null){display.cancelSpeed();display.clearStick();display.invalidate();}}
     }
     @Override public void onInputDeviceAdded(int id){
         // An input event may have already recognized this exact pad.
@@ -508,6 +509,7 @@ public final class DirectActivity extends Activity implements InputManager.Input
         boolean hid=e.isFromSource(InputDevice.SOURCE_GAMEPAD)||e.isFromSource(InputDevice.SOURCE_JOYSTICK)
             ||GamepadBindings.eligible(e);
         if(hid){
+            if(!active||!hasWindowFocus())return super.dispatchKeyEvent(e);
             boolean accepted=input.hidKey(e.getDeviceId(),e.getKeyCode(),e.getDownTime(),down,
                     e.getRepeatCount(),e.isCanceled(),bit);
             if(accepted&&down&&!e.isCanceled()&&gamepad!=null)gamepad.used(e.getDevice());
@@ -520,6 +522,8 @@ public final class DirectActivity extends Activity implements InputManager.Input
         MotionEvent.AXIS_LTRIGGER,MotionEvent.AXIS_RTRIGGER
     };
     @Override public boolean dispatchGenericMotionEvent(MotionEvent e){
+        if(e.isFromSource(InputDevice.SOURCE_JOYSTICK)&&(!active||!hasWindowFocus()))
+            return super.dispatchGenericMotionEvent(e);
         if(e.isFromSource(InputDevice.SOURCE_JOYSTICK)&&e.getActionMasked()==MotionEvent.ACTION_CANCEL){
             input.cancelMotion(e.getDeviceId(),e.getEventTime());
             if(display!=null)display.invalidate();
@@ -1338,7 +1342,7 @@ public final class DirectActivity extends Activity implements InputManager.Input
             new CompactPlayerDialog.Section("Cómo jugar",
                 new CompactPlayerDialog.Action("Controles táctiles","En pantalla",true,this::showTouchMenu),
                 new CompactPlayerDialog.Action("Mando físico",gamepad==null?"Botones y ejes":gamepad.summary(),true,
-                    ()->{if(gamepad!=null)gamepad.show(()->{input.clear();display.invalidate();});})),
+                    ()->{if(gamepad!=null)gamepad.show(()->{input.clearAt(SystemClock.uptimeMillis());display.invalidate();});})),
             new CompactPlayerDialog.Section("Accesorios del cartucho",
                 new CompactPlayerDialog.Action("Sensor solar","",true,()->DirectSolar.offer(this,queue,()->core)),
                 new CompactPlayerDialog.Action("Vibración","",true,()->rumble.offer(this,queue,()->core)),

@@ -17,7 +17,6 @@ import java.security.SecureRandom;
 import java.net.Inet4Address;
 import java.net.InetAddress;
 import java.util.concurrent.CountDownLatch;
-import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.function.Predicate;
 import java.util.List;
@@ -189,7 +188,8 @@ final class DirectLanPresencePanel {
         if(stillLocal.getAsBoolean()&&presence.available(receiver.epoch))return true;
         stop();return false;
     }
-    private boolean receive(Lease receiver) throws InterruptedException {
+    private boolean receive(Lease receiver,DirectLanRequest.PendingPeer peer)
+            throws java.io.IOException,InterruptedException {
         CountDownLatch answer=new CountDownLatch(1);
         AtomicBoolean allow=new AtomicBoolean();
         handler.post(()->{
@@ -204,7 +204,7 @@ final class DirectLanPresencePanel {
             ask.setOnDismissListener(d->answer.countDown());
             ask.show();
         });
-        try{return answer.await(18000,TimeUnit.MILLISECONDS)&&allow.get();}
+        try{return DirectLanRequest.awaitConsent(answer,peer,18000)&&allow.get();}
         finally{answer.countDown();}
     }
     private static AlertDialog askHolder(Lease receiver){return receiver.requestDialog;}
@@ -271,7 +271,7 @@ final class DirectLanPresencePanel {
                 try{
                     long end=presence.deadline();
                     host=new DirectLanRequest.Host(address,id,subnet,()->SystemClock.elapsedRealtime()<end,
-                        ()->receive(this),ok->handler.post(()->completed(this,ok)));
+                        peer->receive(this,peer),ok->handler.post(()->completed(this,ok)));
                 }catch(java.io.IOException e){throw new IllegalStateException(e);}
                 NsdServiceInfo info=new NsdServiceInfo();info.setNetwork(network);
                 info.setServiceType(TYPE); info.setServiceName("p1-"+id+"-"+alias);info.setPort(host.port());
