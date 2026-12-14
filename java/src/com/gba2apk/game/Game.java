@@ -3180,6 +3180,13 @@ public final class Game {
         put16(io,0x64,(raw16(io,0x64)&0x4000)|next);
         if(nextSweep(params)>2047){squareOn[0]=false;updatePsgStatus();}
     }
+    private boolean standaloneLengthEnableClock(int off,int value){
+        // The sequencer field names the next step. If the previous step
+        // clocked length, its odd successor is the extra-clock window.
+        // This narrow rule excludes writes that also retrigger the voice.
+        return psgStream&&(psgSequencer&1)!=0&&(value&0xc000)==0x4000&&
+            (raw16(io,off)&0x4000)==0;
+    }
     private void squareWrite(int ch,int off,int val,boolean lowLaneWritten){
         if((raw16(io,0x84)&0x80)==0)return;
         if(off==SQUARE_PARAMS[ch]){
@@ -3188,6 +3195,9 @@ public final class Game {
             if(lowLaneWritten)squareLength[ch]=64-(val&63);
             if((val&0xf800)==0){squareOn[ch]=false;updatePsgStatus();}
             return;
+        }
+        if(standaloneLengthEnableClock(off,val)&&squareLength[ch]>0&&--squareLength[ch]==0){
+            squareOn[ch]=false;updatePsgStatus();
         }
         put16(io,off,val&0x47ff);
         if((val&0x8000)==0)return;
@@ -3214,6 +3224,9 @@ public final class Game {
             if(lowLaneWritten)noiseLength=64-(val&63);
             if((val&0xf800)==0){noiseOn=false;updatePsgStatus();}
             return;
+        }
+        if(standaloneLengthEnableClock(off,val)&&noiseLength>0&&--noiseLength==0){
+            noiseOn=false;updatePsgStatus();
         }
         put16(io,off,val&0x40ff);
         if((val&0x8000)==0)return;
@@ -3270,6 +3283,9 @@ public final class Game {
             put16(io,off,val&0xe0ff);
             if(lowLaneWritten)waveLength=256-(val&255);
             return;
+        }
+        if(standaloneLengthEnableClock(off,val)&&waveLength>0&&--waveLength==0){
+            waveOn=false;updatePsgStatus();
         }
         put16(io,off,val&0x47ff);
         if((val&0x8000)==0)return;
