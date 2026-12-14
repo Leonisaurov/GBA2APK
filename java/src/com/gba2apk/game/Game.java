@@ -42,7 +42,8 @@ public final class Game {
     final byte[] rom, ewram=new byte[0x40000], iwram=new byte[0x8000], io=new byte[0x400],
         palette=new byte[1024], vram=new byte[0x18000], oam=new byte[1024], save;
     private final boolean flash,serialEeprom,sram32;
-    private int eepromBytes,eepromReadPage=-1,eepromPreferredBytes=512;
+    private static final int EEPROM_SETTLE_CYCLES=115000; // stock mGBA program window
+    private int eepromBytes,eepromReadPage=-1,eepromPreferredBytes=512,eepromBusyCycles;
     private int flashBank, flashUnlock, flashNext;
     private boolean flashId, flashErase;
     final int[] sp=new int[32], lr=new int[32], spsr=new int[32], fiq=new int[5], nonFiq=new int[5];
@@ -186,7 +187,7 @@ public final class Game {
             System.arraycopy(bytes,0,save,0,bytes.length);
             eepromPreferredBytes=bytes.length;eepromBytes=0;
             for(byte b:bytes)if(b!=(byte)255){eepromBytes=bytes.length;break;}
-            eepromReadPage=-1;
+            eepromReadPage=-1;eepromBusyCycles=0;
             return;
         }
         if(sram32&&bytes.length==0x10000){
@@ -1924,7 +1925,7 @@ public final class Game {
             default:throw new AssertionError("strict CPU read kind");
         }
     }
-    int rh(int a){if(eepromPort(a))return 1;if(cartSave(a))return saveRead(a)*0x101;a&=~1;return rb(a)|(rb(a+1)<<8);}
+    int rh(int a){if(eepromPort(a))return eepromBusyCycles==0?1:0;if(cartSave(a))return saveRead(a)*0x101;a&=~1;return rb(a)|(rb(a+1)<<8);}
     int ldrh(int a){int v=rh(a);return (a&1)==0 ? v : Integer.rotateRight(v,8);}
     int ldrsh(int a){return (a&1)==0 ? (short)rh(a) : (byte)rb(a);}
     // A real guest word can be all ones; availability is independent
@@ -2785,6 +2786,9 @@ public final class Game {
                 save[page*8+byteIndex]=(byte)v;
             }
             eepromReadPage=-1;
+            // The page is admitted atomically, but busy polls cannot
+            // report ready until the program window has elapsed.
+            eepromBusyCycles=EEPROM_SETTLE_CYCLES;
         }else eepromReadPage=page*8;
         eepromBytes=size;
     }
@@ -3422,6 +3426,7 @@ public final class Game {
     private void advanceDevices(int n,int[] raster,int initialFrame){
         int old=cycle,after=old+n;
         cycle=after%FRAME;
+        if(eepromBusyCycles!=0)eepromBusyCycles=Math.max(0,eepromBusyCycles-n);
         for(int i=0;i<4;i++) {
             int ctl=io[0x102+4*i]&255;if((ctl&128)==0||(i>0&&(ctl&4)!=0))continue;
             int div=timerDivider(ctl);
