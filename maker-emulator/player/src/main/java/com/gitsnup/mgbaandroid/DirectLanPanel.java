@@ -46,8 +46,10 @@ final class DirectLanPanel {
         volatile DirectLanWire wire;
         final DirectLanTls.AttemptSocket guest=new DirectLanTls.AttemptSocket();
         final DirectLanInvitationActions.Approval approval=new DirectLanInvitationActions.Approval();
+        final DirectLanInvitationActions.WorkSlot work;
+        Attempt(ThreadPoolExecutor executor){work=new DirectLanInvitationActions.WorkSlot(executor);}
         void stop(){
-            cancelled=true;approval.cancel();guest.stop();
+            cancelled=true;work.cancel();approval.cancel();guest.stop();
             DirectLanWire w=wire;
             if(w!=null)w.close();
             DirectLanTls.Host h=host;
@@ -168,13 +170,13 @@ final class DirectLanPanel {
         if(!permitted.getAsBoolean())return;
         if(invite!=null&&!local.reaches(invite.addr)){toast("La invitación apunta a otra red local");return;}
         if(attempt!=null||channel!=null)return;
-        Attempt p=new Attempt();attempt=p;
+        Attempt p=new Attempt(work);attempt=p;
         show(new AlertDialog.Builder(activity).setTitle("Preparando Link local")
             .setMessage("Mantén esta aplicación abierta.")
             .setNegativeButton("Cancelar",(d,w)->cancelPreparing(d,p))
             .setOnCancelListener(d->cancelPreparing(d,p)).create());
         try{
-            work.execute(()->{
+            p.work.submit(()->{
                 int role=invite==null?0:1;
                 try{
                     if(p.cancelled)return;

@@ -4,6 +4,7 @@ import java.io.*;
 import java.lang.reflect.Constructor;
 import java.net.*;
 import java.util.concurrent.TimeUnit;
+import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.BlockingQueue;
 
 /** Real TCP half-close, production wire/owner, synthetic core; no TLS authentication claim. */
@@ -642,7 +643,33 @@ public final class DirectLinkLoopbackCutTest {
         live.respond(true,true,false);
         check(live.await(0,TimeUnit.MILLISECONDS),"current first approval was lost or reversed");
     }
+    private static void canceledLanWorkDoesNotOccupyTheOnlyWaitingSlot()throws Exception{
+        java.util.concurrent.ThreadPoolExecutor worker=new java.util.concurrent.ThreadPoolExecutor(1,1,0,
+            TimeUnit.MILLISECONDS,new java.util.concurrent.ArrayBlockingQueue<>(1));
+        CountDownLatch active=new CountDownLatch(1),release=new CountDownLatch(1),freshRan=new CountDownLatch(1);
+        java.util.concurrent.atomic.AtomicBoolean abandonedRan=new java.util.concurrent.atomic.AtomicBoolean();
+        DirectLanInvitationActions.WorkSlot old=new DirectLanInvitationActions.WorkSlot(worker);
+        DirectLanInvitationActions.WorkSlot middle=new DirectLanInvitationActions.WorkSlot(worker);
+        DirectLanInvitationActions.WorkSlot next=new DirectLanInvitationActions.WorkSlot(worker);
+        try{
+            old.submit(()->{active.countDown();try{release.await();}catch(InterruptedException e){Thread.currentThread().interrupt();}});
+            if(!active.await(2,TimeUnit.SECONDS))throw new AssertionError("first worker never ran");
+            old.cancel(); // First attempt is still unwinding a running call.
+            middle.submit(()->abandonedRan.set(true));
+            middle.cancel();
+            try{next.submit(freshRan::countDown);}
+            catch(java.util.concurrent.RejectedExecutionException e){
+                throw new AssertionError("canceled LAN attempt occupied the only waiting slot",e);
+            }
+            middle.cancel(); // Late cleanup must not discard the replacement.
+            if(worker.getQueue().size()!=1)throw new AssertionError("replacement did not retain its sole slot");
+            release.countDown();
+            if(!freshRan.await(2,TimeUnit.SECONDS)||abandonedRan.get())throw new AssertionError("wrong LAN work executed");
+        }finally{release.countDown();worker.shutdownNow();}
+    }
+
     public static void main(String[] args)throws Exception{
+        canceledLanWorkDoesNotOccupyTheOnlyWaitingSlot();
         Core core=new Core();
         DirectLinkOwner link=new DirectLinkOwner(core);
         try(Pair first=new Pair();Pair second=new Pair()){
