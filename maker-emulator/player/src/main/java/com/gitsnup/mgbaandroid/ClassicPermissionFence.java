@@ -31,6 +31,21 @@ final class ClassicPermissionFence {
     static boolean mustCancelOnResume(boolean hasBluetoothLease,boolean granted) {
         return hasBluetoothLease && !granted;
     }
+    /** The selected Android device belongs to this channel, never to a later channel. */
+    static final class BondLease<T> {
+        final T channel;
+        final Admission admission;
+        final java.util.function.BooleanSupplier bonded;
+        BondLease(T channel,java.util.function.BooleanSupplier closed,java.util.function.BooleanSupplier bonded){
+            this.channel=channel;this.admission=new Admission(closed);this.bonded=bonded;
+        }
+        void revalidate(java.util.function.Supplier<BondLease<T>> current,boolean foreground,
+                        java.util.function.BooleanSupplier granted,java.util.function.Consumer<BondLease<T>> retire){
+            if(!foreground||current.get()!=this)return;
+            boolean valid=stillBonded(()->granted.getAsBoolean()&&bonded.getAsBoolean());
+            if(!valid&&current.get()==this)retire.accept(this);
+        }
+    }
     /** UI-thread receipt for one authenticated Bluetooth wire, not just its TLS handshake. */
     static final class Admission {
         private final java.util.function.BooleanSupplier closed;

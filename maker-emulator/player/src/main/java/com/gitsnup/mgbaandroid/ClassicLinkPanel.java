@@ -37,8 +37,7 @@ final class ClassicLinkPanel {
     private boolean copiedHost, deferredClipboardClear;
     private int clipboardRetryEpoch;
     private Attempt pending;
-    private ClassicAsyncChannel current;
-    private ClassicPermissionFence.Admission admission;
+    private ClassicPermissionFence.BondLease<ClassicAsyncChannel> current;
     private AlertDialog dialog;
     private boolean retired;
     ClassicLinkPanel(Activity activity,BooleanSupplier live,Peer peer,BooleanSupplier leaveByUser){
@@ -48,20 +47,20 @@ final class ClassicLinkPanel {
     }
     private boolean usable(){return !retired && live.getAsBoolean() && !activity.isDestroyed();}
     private boolean allowed(){return activity.checkSelfPermission(Manifest.permission.BLUETOOTH_CONNECT)==PackageManager.PERMISSION_GRANTED;}
-    boolean ownsCable(){return current!=null&&!current.isClosed();}
+    boolean ownsCable(){return current!=null&&!current.channel.isClosed();}
     void show(){
         if(!usable())return;
-        forgetClosedCable();
+        if(revalidateCurrentCable())return;
         if(current!=null){
-            ClassicAsyncChannel shown=current;
+            ClassicPermissionFence.BondLease<ClassicAsyncChannel> shown=current;
             showDialog(new AlertDialog.Builder(activity).setTitle("Link Bluetooth")
-                .setMessage(admission!=null&&admission.ready()?
+                .setMessage(shown.admission.ready()?
                     "Cable conectado. Abre el multijugador por cable dentro del juego.":"Emparejamiento Bluetooth pendiente.")
                 .setNegativeButton("Volver",null).setPositiveButton("Desconectar",(d,w)->{
-                    if(!ClassicPermissionFence.voluntaryDeparture(dialog!=null&&dialog==d&&dialog.isShowing(),current==shown,usable(),shown::isClosed))
+                    if(!ClassicPermissionFence.voluntaryDeparture(dialog!=null&&dialog==d&&dialog.isShowing(),current==shown,usable(),shown.channel::isClosed))
                         return;
-                    current=null;admission=null;
-                    if(!leaveByUser.getAsBoolean())shown.close();
+                    current=null;
+                    if(!leaveByUser.getAsBoolean())shown.channel.close();
                 }).create());
             return;
         }
@@ -138,7 +137,7 @@ final class ClassicLinkPanel {
         });
     }
     private void start(BluetoothDevice selected,boolean host,String code){
-        forgetClosedCable();
+        if(revalidateCurrentCable())return;
         if(!usable()||!allowed()||pending!=null||current!=null)return;
         BluetoothManager manager=activity.getSystemService(BluetoothManager.class);
         BluetoothAdapter bt=manager==null?null:manager.getAdapter();
@@ -184,10 +183,11 @@ final class ClassicLinkPanel {
                         if(usable())message("Ya no está disponible el emparejamiento de Link Bluetooth.");
                         return;
                     }
-                    current=accepted;
-                    ClassicPermissionFence.Admission receipt=new ClassicPermissionFence.Admission(accepted::isClosed);
-                    admission=receipt;
-                    peer.paired(host?0:1,accepted,failure->admissionResult(accepted,receipt,selected,failure));
+                    ClassicPermissionFence.BondLease<ClassicAsyncChannel> lease=
+                        new ClassicPermissionFence.BondLease<>(accepted,accepted::isClosed,
+                            ()->selected.getBondState()==BluetoothDevice.BOND_BONDED);
+                    current=lease;
+                    peer.paired(host?0:1,accepted,failure->admissionResult(lease,failure));
                 },()->{
                     accepted.close();
                     if(pending==a){
@@ -201,23 +201,28 @@ final class ClassicLinkPanel {
             }
         }).start();
     }
-    private void forgetClosedCable(){
-        if(current!=null&&current.isClosed()){
-            current=null;admission=null;
-        }
+    private boolean revalidateCurrentCable(){
+        ClassicPermissionFence.BondLease<ClassicAsyncChannel> lease=current;
+        if(lease==null)return false;
+        if(lease.channel.isClosed()){current=null;return false;}
+        lease.revalidate(()->current,usable(),this::allowed,expected->{
+            if(current!=expected)return;
+            current=null;expected.channel.close();hideDialog();
+            if(usable())message("Ya no está disponible el emparejamiento de Link Bluetooth.");
+        });
+        return current!=lease;
     }
-    private void admissionResult(ClassicAsyncChannel expected,ClassicPermissionFence.Admission receipt,
-                                 BluetoothDevice selected,String failure){
-        if(current!=expected||admission!=receipt)return;
-        boolean permitted=usable()&&allowed();
-        boolean bonded=permitted&&stillBonded(selected);
-        if(!receipt.complete(true,bonded,failure==null))return;
-        if(receipt.ready()){
+    private void admissionResult(ClassicPermissionFence.BondLease<ClassicAsyncChannel> expected,String failure){
+        if(current!=expected)return;
+        boolean permitted=usable()&&ClassicPermissionFence.stillBonded(this::allowed);
+        boolean bonded=permitted&&ClassicPermissionFence.stillBonded(expected.bonded);
+        if(current!=expected||!expected.admission.complete(true,bonded,failure==null))return;
+        if(expected.admission.ready()){
             if(dialog!=null&&dialog.isShowing())
                 dialog.setMessage("Cable conectado. Abre el multijugador por cable dentro del juego.");
             Toast.makeText(activity,"Bluetooth autorizado. Abre Link dentro del juego.",Toast.LENGTH_SHORT).show();
         }else{
-            current=null;admission=null;expected.close();hideDialog();
+            current=null;expected.channel.close();hideDialog();
             if(permitted)message(!bonded?"Ya no está disponible el emparejamiento de Link Bluetooth.":
                 failure!=null?failure:"Se perdió la conexión Bluetooth antes de iniciar Link.");
         }
@@ -311,7 +316,8 @@ final class ClassicLinkPanel {
         // A copied pre-approval attempt may survive a brief background
         // switch. Restore it only while Android still grants this access.
         if(pending!=null&&!keepFresh(pending))return;
-        if(ClassicPermissionFence.mustCancelOnResume(pending!=null||ownsCable(),allowed())){pause();return;}
+        if(pending!=null&&ClassicPermissionFence.mustCancelOnResume(true,ClassicPermissionFence.stillBonded(this::allowed))){pause();return;}
+        revalidateCurrentCable();
         if(deferredClipboardClear)retryClipboardClear(++clipboardRetryEpoch,5);
     }
     private boolean keepFresh(Attempt a){
@@ -328,8 +334,7 @@ final class ClassicLinkPanel {
     }
     void pause(){
         cancel();
-        if(current!=null){current.close();current=null;}
-        admission=null;
+        if(current!=null){current.channel.close();current=null;}
     }
     void destroy(){
         retired=true;pause();

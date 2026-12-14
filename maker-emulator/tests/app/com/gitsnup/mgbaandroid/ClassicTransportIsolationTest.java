@@ -80,6 +80,51 @@ final class ClassicTransportIsolationTest {
         check(paths[0]==1&&paths[1]==2);
         System.out.println("PASS Bluetooth bond rechecked at approval and delayed handoff");
     }
+    private static void exactAdmittedBondOnResume(){
+        java.util.concurrent.atomic.AtomicReference<ClassicPermissionFence.BondLease<Socket>> current=
+            new java.util.concurrent.atomic.AtomicReference<>();
+        java.util.concurrent.atomic.AtomicBoolean bondA=new java.util.concurrent.atomic.AtomicBoolean(true);
+        java.util.concurrent.atomic.AtomicBoolean bondB=new java.util.concurrent.atomic.AtomicBoolean(true);
+        int[] looked={0,0};
+        Socket a=new Socket(true),b=new Socket(true),racing=new Socket(true);
+        ClassicPermissionFence.BondLease<Socket> leaseA=new ClassicPermissionFence.BondLease<>(
+            a,()->a.closes!=0,()->{looked[0]++;return bondA.get();});
+        ClassicPermissionFence.BondLease<Socket> leaseB=new ClassicPermissionFence.BondLease<>(
+            b,()->b.closes!=0,()->{looked[1]++;return bondB.get();});
+        java.util.function.Consumer<ClassicPermissionFence.BondLease<Socket>> retire=expected->{
+            check(current.compareAndSet(expected,null));
+            expected.channel.close();
+        };
+        current.set(leaseA);
+        check(leaseA.admission.complete(true,true,true)&&leaseA.admission.ready());
+        bondA.set(false);
+        leaseA.revalidate(current::get,false,()->{throw new AssertionError("background queried");},retire);
+        check(looked[0]==0&&a.closes==0);
+        leaseA.revalidate(current::get,true,()->true,retire);
+        leaseA.revalidate(current::get,true,()->{throw new AssertionError("retired queried");},retire);
+        check(looked[0]==1&&a.closes==1&&current.get()==null&&!leaseA.admission.ready());
+
+        current.set(leaseB);
+        check(leaseB.admission.complete(true,true,true));
+        leaseA.revalidate(current::get,true,()->{throw new AssertionError("stale A queried");},retire);
+        leaseB.revalidate(current::get,true,()->true,retire);
+        check(looked[0]==1&&looked[1]==1&&b.closes==0&&leaseB.admission.ready()&&current.get()==leaseB);
+        ClassicPermissionFence.BondLease<Socket> switching=new ClassicPermissionFence.BondLease<>(
+            racing,()->racing.closes!=0,()->{current.set(leaseB);throw new SecurityException("changed during recheck");});
+        current.set(switching);
+        switching.revalidate(current::get,true,()->true,retire);
+        check(current.get()==leaseB&&b.closes==0&&racing.closes==0);
+        leaseB.revalidate(current::get,true,()->false,retire);
+        check(looked[1]==1&&b.closes==1&&current.get()==null&&!leaseB.admission.ready());
+
+        Socket denied=new Socket(true);
+        ClassicPermissionFence.BondLease<Socket> unreadable=new ClassicPermissionFence.BondLease<>(
+            denied,()->denied.closes!=0,()->{throw new SecurityException("bond unavailable");});
+        current.set(unreadable);
+        unreadable.revalidate(current::get,true,()->true,retire);
+        check(denied.closes==1&&current.get()==null);
+        System.out.println("PASS exact admitted Bluetooth bond on resume/focus; forgotten A, live B and denied lookup");
+    }
     private static void authenticatedBluetoothWaitsForTheExactCoreReceipt(){
         java.util.concurrent.atomic.AtomicBoolean closed=new java.util.concurrent.atomic.AtomicBoolean();
         ClassicPermissionFence.Admission rejected=new ClassicPermissionFence.Admission(closed::get);
@@ -148,6 +193,7 @@ final class ClassicTransportIsolationTest {
     }
     public static void main(String[] args){
         selectBondedTransportUnderOriginalDeadline();
+        exactAdmittedBondOnResume();
         authenticatedBluetoothWaitsForTheExactCoreReceipt();
         rejectDeadTransportBeforePublication();
         rejectRevokedBluetooth();
