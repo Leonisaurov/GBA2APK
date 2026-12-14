@@ -1810,7 +1810,7 @@ public final class Game {
                 // This also hides bytes left by older checkpoints.
                 if(off==0x206||off==0x207)return 0;
                 if(off==0x208)return io[off]&1;
-                if(off==0x209)return 0;
+                if(off>=0x209&&off<=0x20b)return 0; // IME high byte and silent IRQ-library port.
                 // This runtime enters the cartridge after skipping BIOS. No
                 // translated guest runs as BIOS, so the boot-completed byte
                 // stays set; do not expose stale bytes from old checkpoints.
@@ -2619,6 +2619,7 @@ public final class Game {
         if(off==0x204){put16(io,off,val&0x5fff);return;}
         if(off==0x206)return;
         if(off==0x208){put16(io,off,val&1);return;}
+        if(off==0x20a)return;
         // POSTFLG/HALTCNT are firmware-owned in the stock boot-skip
         // profile. Cartridge writes don't sleep or latch into readback.
         // 0x302 is the adjacent explicitly unused halfword.
