@@ -113,7 +113,30 @@ public final class ClassicInvitationPromptTest {
         f.peer(f.peer,true);f.peer(f.peer,false);
         need(f.choices==1&&f.hosts==1&&f.guests==1,"valid peer choices suppressed or retired role reused");
     }
-    public static void main(String[] ignored){
+    private static void checkApproval()throws InterruptedException {
+        java.util.concurrent.TimeUnit never=java.util.concurrent.TimeUnit.MILLISECONDS;
+        ClassicPermissionFence.HostApproval rejected=new ClassicPermissionFence.HostApproval();
+        rejected.answer(true,false);
+        rejected.answer(true,true);
+        need(!rejected.await(0,never),"late approval replaced rejection");
+        ClassicPermissionFence.HostApproval dismissed=new ClassicPermissionFence.HostApproval();
+        dismissed.dismiss();
+        dismissed.answer(true,true);
+        need(!dismissed.await(0,never),"late approval replaced dismissal");
+        ClassicPermissionFence.HostApproval stale=new ClassicPermissionFence.HostApproval();
+        stale.answer(false,true);
+        need(!stale.await(0,never),"retired dialog approved connection");
+        stale.answer(true,true);
+        need(!stale.await(0,never),"expired approval was resurrected");
+        ClassicPermissionFence.HostApproval accepted=new ClassicPermissionFence.HostApproval();
+        accepted.answer(false,false);
+        accepted.answer(true,true);
+        accepted.dismiss();
+        accepted.answer(true,false);
+        need(accepted.await(0,never),"dismissal or late duplicate overrode valid approval");
+    }
+    public static void main(String[] ignored)throws InterruptedException {
+        checkApproval();
         checkCancel();
         checkSubmit();
         checkSelect();

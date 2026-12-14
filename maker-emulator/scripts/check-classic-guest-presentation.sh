@@ -13,4 +13,4 @@ P=player/src/main/java/com/gitsnup/mgbaandroid
 "$JAVA" -m jdk.compiler/com.sun.tools.javac.Main -source 8 -target 8 -cp "$SDK" -d "$OUT" \
   "$P"/{ClassicInvitationDeadline,ClassicPermissionFence,ClassicPeerTls,ClassicTlsStream,ClassicAsyncChannel,DirectLanKeys,DirectLinkOwner,DirectLinkNative,DirectLanWire,DirectLanTls}.java \
   tests/app/com/gitsnup/mgbaandroid/ClassicGuestPresentationTest.java
-"$JAVA" -cp "$OUT:$SDK" com.gitsnup.mgbaandroid.ClassicGuestPresentationTest "$OUT/keys.p12"
+"$JAVA" -cp "$OUT:$SDK" com.gitsnup.mgbaandroid.ClassicGuestPresentationTest "$OUT/keys.p12" "${@:2}"

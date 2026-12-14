@@ -9,8 +9,17 @@ final class GamepadCapture {
     private long notBefore;
     private boolean committed;
     private HashMap<Integer,Long> chord;
+    // The chooser admits only Android's gamepad/D-pad key set. Remember
+    // delivered initial gestures for its lifetime, even across focus resets.
+    private final HashMap<Integer,Long> lastDown=new HashMap<>();
     void down(int code,long time,int repeats,boolean canceled){
         if(committed||time<notBefore)return;
+        if(canceled)lastDown.merge(code,time,Math::max);
+        else if(repeats==0){
+            Long prior=lastDown.get(code);
+            if(prior!=null&&time<=prior)return;
+            lastDown.put(code,time);
+        }
         if(chord!=null){
             if(canceled)releaseChord(code,time);
             else if(repeats==0)chord.merge(code,time,Math::max);

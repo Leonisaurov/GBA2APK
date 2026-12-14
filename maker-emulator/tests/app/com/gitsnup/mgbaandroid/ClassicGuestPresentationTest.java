@@ -70,6 +70,51 @@ final class ClassicGuestPresentationTest {
             check(checkpoints.get()==((valid||mode.equals("after-hello"))?2:1),"unexpected guest checkpoint count "+mode);
         }finally{workers.shutdownNow();Arrays.fill(key,(byte)0);}
     }
+    static void hostApproval(SSLContext hostTls,Certificate cert,String mode)throws Exception {
+        byte[] token=new byte[24];new SecureRandom().nextBytes(token);
+        Base64.Encoder b64=Base64.getUrlEncoder().withoutPadding();
+        String invite="CB1."+b64.encodeToString(MessageDigest.getInstance("SHA-256").digest(cert.getEncoded()))
+            +"."+b64.encodeToString(token);
+        InetAddress loop=InetAddress.getByAddress(new byte[]{127,0,0,1});
+        ExecutorService host=Executors.newSingleThreadExecutor();
+        boolean valid=mode.equals("accept");
+        try(ServerSocket listener=new ServerSocket(0,1,loop);Socket local=new Socket(loop,listener.getLocalPort());
+            Socket remote=listener.accept()) {
+            local.setSoTimeout(3000);remote.setSoTimeout(3000);
+            Future<Boolean> admitted=host.submit(()->{
+                SSLEngine engine=hostTls.createSSLEngine();engine.setUseClientMode(false);
+                try(ClassicTlsStream wire=new ClassicTlsStream(engine,remote.getInputStream(),remote.getOutputStream(),remote)) {
+                    wire.handshake();
+                    try {
+                        wire.host(token,()->{
+                            ClassicPermissionFence.HostApproval decision=new ClassicPermissionFence.HostApproval();
+                            switch(mode){
+                                case "accept": decision.answer(true,true);decision.dismiss();break;
+                                case "reject": decision.answer(true,false);decision.answer(true,true);break;
+                                case "dismiss": decision.dismiss();decision.answer(true,true);break;
+                                case "stale": decision.answer(false,true);decision.dismiss();break;
+                                default: throw new AssertionError(mode);
+                            }
+                            try{return decision.await(0,TimeUnit.MILLISECONDS);}
+                            catch(InterruptedException interrupted){Thread.currentThread().interrupt();return false;}
+                        });
+                        return true;
+                    }catch(SSLException denied){
+                        check("not approved".equals(denied.getMessage()),"unexpected host error "+denied);
+                        return false;
+                    }
+                }
+            });
+            try{
+                ClassicAsyncChannel channel=ClassicPeerTls.guest(invite,local.getInputStream(),local.getOutputStream(),local,()->true);
+                channel.close();
+                check(valid,"declined or stale dialog reached real TLS admission: "+mode);
+            }catch(SSLException denied){
+                check(!valid&&"host did not approve".equals(denied.getMessage()),"unexpected guest error "+denied);
+            }
+            check(admitted.get(6,TimeUnit.SECONDS)==valid,"host and guest did not agree: "+mode);
+        }finally{host.shutdownNow();Arrays.fill(token,(byte)0);}
+    }
     public static void main(String[] args)throws Exception{
         KeyStore store=KeyStore.getInstance("PKCS12");
         char[] password="temporary-test".toCharArray();
@@ -77,6 +122,10 @@ final class ClassicGuestPresentationTest {
         KeyManagerFactory keys=KeyManagerFactory.getInstance(KeyManagerFactory.getDefaultAlgorithm());
         keys.init(store,password);Arrays.fill(password,'\0');
         SSLContext host=SSLContext.getInstance("TLS");host.init(keys.getKeyManagers(),null,null);
+        for(String mode:new String[]{"accept","reject","dismiss","stale"})
+            hostApproval(host,store.getCertificate("test"),mode);
+        System.out.println("PASS Classic TLS host: current acceptance succeeds; reject, dismiss and stale callbacks cannot admit");
+        if(args.length>1&&args[1].equals("--host-approval-only"))return;
         for(String mode:new String[]{"valid","after-connect","after-hello","slow-bond","cancel-in-bond",
                 "permission","unpaired","bond-exception"})
             trial(host,store.getCertificate("test"),mode);

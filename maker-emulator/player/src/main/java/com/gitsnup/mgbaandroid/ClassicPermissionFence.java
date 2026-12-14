@@ -46,6 +46,20 @@ final class ClassicPermissionFence {
             if(!valid&&current.get()==this)retire.accept(this);
         }
     }
+    /** Exactly one explicit decision for the consent prompt owned by a TLS attempt. */
+    static final class HostApproval {
+        private final java.util.concurrent.atomic.AtomicReference<Boolean> decision=
+            new java.util.concurrent.atomic.AtomicReference<>();
+        private final java.util.concurrent.CountDownLatch completed=new java.util.concurrent.CountDownLatch(1);
+        void answer(boolean currentPrompt,boolean approved) {
+            if(currentPrompt&&decision.compareAndSet(null,approved))completed.countDown();
+        }
+        void dismiss(){answer(true,false);}
+        boolean await(long timeout,java.util.concurrent.TimeUnit unit) throws InterruptedException {
+            try{return completed.await(timeout,unit)&&Boolean.TRUE.equals(decision.get());}
+            finally{dismiss();}
+        }
+    }
     /** UI-thread receipt for one authenticated Bluetooth wire, not just its TLS handshake. */
     static final class Admission {
         private final java.util.function.BooleanSupplier closed;

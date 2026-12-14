@@ -273,22 +273,25 @@ final class ClassicLinkPanel {
             ()->selected.getBondState()==BluetoothDevice.BOND_BONDED);
     }
     private boolean approve(Attempt a,BluetoothDevice selected){
-        CountDownLatch completed=new CountDownLatch(1);
-        AtomicBoolean yes=new AtomicBoolean();
+        ClassicPermissionFence.HostApproval approval=new ClassicPermissionFence.HostApproval();
         ui.post(()->{
-            if(!canApprove(a,selected)){completed.countDown();return;}
+            if(!canApprove(a,selected)){approval.dismiss();return;}
             final String name;
             try{name=label(selected);}
-            catch(SecurityException changed){completed.countDown();return;}
+            catch(SecurityException changed){approval.dismiss();return;}
             clearInvitationCopy();
             AlertDialog popup=new AlertDialog.Builder(activity).setTitle("Autorizar Link Bluetooth")
                 .setMessage("¿Conectar con "+name+"?")
-                .setNegativeButton("Rechazar",null)
-                .setPositiveButton("Autorizar",(d,w)->
-                    yes.set(canApprove(a,selected))).create();
-            popup.setOnDismissListener(d->completed.countDown());showDialog(popup);
+                .setNegativeButton("Rechazar",(d,w)->approval.answer(dialog==d,false))
+                .setPositiveButton("Autorizar",(d,w)->{
+                    if(dialog==d){
+                        boolean permitted=canApprove(a,selected);
+                        approval.answer(dialog==d,permitted);
+                    }
+                }).create();
+            popup.setOnDismissListener(d->approval.dismiss());showDialog(popup);
         });
-        try{return completed.await(20,TimeUnit.SECONDS)&&yes.get()&&!a.closed.get()&&a.fresh();}
+        try{return approval.await(20,TimeUnit.SECONDS)&&!a.closed.get()&&a.fresh();}
         catch(InterruptedException e){Thread.currentThread().interrupt();return false;}
     }
     private void message(String detail){

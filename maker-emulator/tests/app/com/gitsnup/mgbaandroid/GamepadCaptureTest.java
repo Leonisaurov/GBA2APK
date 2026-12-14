@@ -60,6 +60,7 @@ public final class GamepadCaptureTest {
         analogCapture();
         dialogEpoch();
         overlappingDigital();
+        digitalGestureReplay();
         independentTriggerChronology();
         triggerCancelChronology();
         System.out.println("PASS remap cancellation, orphan release, exact downTime, focus reset and one-shot; checks="+checks);
@@ -156,6 +157,43 @@ public final class GamepadCaptureTest {
         c.down(96,505,0,false);c.down(97,506,0,false);c.reset(510);
         c.down(98,511,0,false);
         check(c.up(98,511,false),"focus reset clears held chord");
+    }
+    private static void digitalGestureReplay(){
+        GamepadCapture c=new GamepadCapture();
+        c.down(96,800,0,false);
+        c.down(96,800,1,true);
+        c.down(96,800,0,false);
+        check(!c.up(96,800,false),"duplicate DOWN revived an explicitly canceled remap gesture");
+        c.down(96,799,0,false);
+        check(!c.up(96,799,false),"older DOWN revived a retired gesture");
+        c.down(96,801,0,false);
+        check(c.up(96,801,false),"fresh press after cancellation still remaps");
+
+        c=new GamepadCapture();
+        c.down(96,820,0,false);
+        c.down(97,821,0,false);
+        check(!c.up(96,820,false)&&!c.up(97,821,false),"overlap is ambiguous");
+        c.down(97,821,0,false);
+        check(!c.up(97,821,false),"duplicate replayed a completed chord member");
+        c.down(98,822,0,false);
+        check(c.up(98,822,false),"fresh unrelated button remains assignable");
+
+        c=new GamepadCapture();
+        c.down(96,840,0,false);
+        c.down(97,841,0,false);
+        c.up(96,840,false);
+        c.down(96,840,0,false);
+        c.up(97,841,false);
+        c.down(98,842,0,false);
+        check(c.up(98,842,false),"duplicate DOWN reblocked a released member of a chord");
+
+        c=new GamepadCapture();
+        c.down(96,860,0,false);
+        c.reset(860);
+        c.down(96,860,0,false);
+        check(!c.up(96,860,false),"equal-millisecond focus change rearmed a delivered gesture");
+        c.down(97,860,0,false);
+        check(c.up(97,860,false),"fresh different button at current cutoff remains valid");
     }
     private static void independentTriggerChronology(){
         GamepadCapture.Trigger t=new GamepadCapture.Trigger(600);
