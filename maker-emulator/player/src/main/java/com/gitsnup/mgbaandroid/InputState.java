@@ -215,7 +215,10 @@ public final class InputState {
     synchronized void cancelMotion(int device,long uptimeMillis) {
         Long retired=retiredHidBefore.get(device);
         if(retired!=null&&uptimeMillis<retired)return;
-        canceledMotionAt.merge(device,uptimeMillis,Math::max);
+        Long previous=canceledMotionAt.get(device);
+        // Replaying a retired cancellation must not erase a newer press.
+        if(previous!=null&&uptimeMillis<=previous)return;
+        canceledMotionAt.put(device,uptimeMillis);
         cancelMotion(device);
     }
     private void clearMotion(int device) {

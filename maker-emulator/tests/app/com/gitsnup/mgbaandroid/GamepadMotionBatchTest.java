@@ -19,6 +19,7 @@ public final class GamepadMotionBatchTest {
         crossSourceHistory();
         malformedHistory();
         retiredIdMotion();
+        duplicateCancel();
         sequentialReversal();
         InputState s=new InputState();
         float[] center={0,0,0,0},right={100,0,0,0},upRight={100,-100,0,0},hatLeft={0,0,-100,0};
@@ -229,5 +230,20 @@ public final class GamepadMotionBatchTest {
         s.motionBatch(7,1,i->130,(sample,channel)->1,16,L,R);
         s.cancelMotion(7,131);
         check(s.frame()==0,"fresh cancel still clears replacement's pending trigger");
+    }
+    private static void duplicateCancel(){
+        InputState s=new InputState();
+        s.motionBatch(7,1,i->100,(sample,channel)->1,1,L,R);
+        s.cancelMotion(7,110);
+        check(s.frame()==0,"genuine cancellation retires original stick pulse");
+        s.motionBatch(7,1,i->120,(sample,channel)->1,16,L,R);
+        s.hidKey(7,96,118,true,0,false,A);
+        s.cancelMotion(7,110);
+        s.cancelMotion(7,109);
+        check(s.held()==(A|L)&&s.frame()==(A|L),
+            "duplicate or older cancellation must not release motion started after it");
+        s.motionBatch(8,1,i->121,(sample,channel)->1,1,L,R);
+        s.cancelMotion(7,122);
+        check(s.frame()==(A|RIGHT),"fresh cancellation is still local to that pad's motion");
     }
 }

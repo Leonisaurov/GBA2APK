@@ -30,7 +30,13 @@ final class DirectLanWire implements Closeable {
     }
     boolean send(Event p){
         if(p==null||closed.get())return false;
-        if(outgoing.offer(p))return !closed.get();
+        if(outgoing.offer(p)){
+            if(!closed.get())return true;
+            // close may have cleared the queue just before this offer.
+            // A rejected payload must not remain on an already dead wire.
+            outgoing.clear();
+            return false;
+        }
         close();return false;
     }
     Event poll(){
@@ -58,7 +64,9 @@ final class DirectLanWire implements Closeable {
         try{
             DataOutputStream out=new DataOutputStream(new BufferedOutputStream(stream.output()));
             while(!closed.get()){
-                writeEvent(out,outgoing.take());out.flush();
+                Event p=outgoing.take();
+                if(closed.get())break;
+                writeEvent(out,p);out.flush();
             }
         }catch(IOException|InterruptedException ignored){}finally{close();}
     }

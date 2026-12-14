@@ -560,6 +560,38 @@ public final class DirectLinkLoopbackCutTest {
             }
         }
     }
+    private static final class PausedSendQueue extends java.util.concurrent.ArrayBlockingQueue<DirectLanWire.Event> {
+        final java.util.concurrent.CountDownLatch entered=new java.util.concurrent.CountDownLatch(1);
+        final java.util.concurrent.CountDownLatch resume=new java.util.concurrent.CountDownLatch(1);
+        PausedSendQueue(){super(16);}
+        @Override public boolean offer(DirectLanWire.Event event){
+            entered.countDown();
+            try{
+                if(!resume.await(2,TimeUnit.SECONDS))throw new AssertionError("paused send was never released");
+            }catch(InterruptedException ex){Thread.currentThread().interrupt();throw new AssertionError(ex);}
+            return super.offer(event);
+        }
+    }
+    static void closeRetiresLateEnqueueOnRealWire()throws Exception{
+        try(Pair p=new Pair();Pair replacement=new Pair()){
+            PausedSendQueue queue=new PausedSendQueue();
+            java.lang.reflect.Field field=DirectLanWire.class.getDeclaredField("outgoing");
+            field.setAccessible(true);field.set(p.wire,queue);
+            java.util.concurrent.FutureTask<Boolean> send=new java.util.concurrent.FutureTask<>(()->
+                p.channel.send(new DirectLinkOwner.Packet(DirectLinkOwner.MODE,1,0,1,0)));
+            Thread worker=new Thread(send,"PausedLinkOfferTest");worker.setDaemon(true);worker.start();
+            try{
+                check(queue.entered.await(2,TimeUnit.SECONDS),"send did not pass its pre-enqueue open check");
+                p.channel.close();
+                check(p.channel.isClosed()&&p.in.read()==-1,"local teardown did not close actual old peer");
+            }finally{queue.resume.countDown();}
+            check(!send.get(2,TimeUnit.SECONDS)&&queue.isEmpty(),
+                    "a send that reports failure retained a late packet on the retired wire");
+            check(replacement.channel.send(new DirectLinkOwner.Packet(DirectLinkOwner.MODE,1,0,1,0)),
+                    "late retired enqueue interfered with the new wire");
+            expect(replacement,DirectLinkOwner.MODE,1,1);
+        }
+    }
     public static void main(String[] args)throws Exception{
         Core core=new Core();
         DirectLinkOwner link=new DirectLinkOwner(core);
@@ -608,6 +640,8 @@ public final class DirectLinkLoopbackCutTest {
         System.out.println("PASS rejected Link preserves solo rate; admitted replacement changes rate exactly once");
         wifiUiReadyRequiresLiveAdmissionReceipt();
         System.out.println("PASS LAN readiness waits for live core admission; rejection and EOF are not ready");
+        closeRetiresLateEnqueueOnRealWire();
+        System.out.println("PASS closed LAN wire discards late enqueue and leaves replacement independent");
         System.out.println("PASS Link RX backpressure preserves 35 TCP events in order and closes while saturated");
         System.out.println("PASS Link checks the full buffered receive batch before expiring, but notices do not extend the deadline");
         System.out.println("PASS Link back-to-back host clocks have independent timeouts; refused answers cannot extend wait");
