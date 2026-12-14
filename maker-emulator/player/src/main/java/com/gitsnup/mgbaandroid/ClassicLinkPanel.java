@@ -164,7 +164,9 @@ final class ClassicLinkPanel {
                     BluetoothSocket transport=a.add(selected.createRfcommSocketToServiceRecord(SERVICE));
                     transport.connect();
                     verify(transport,selected);
-                    channel=ClassicPeerTls.guest(code,transport.getInputStream(),transport.getOutputStream(),transport);
+                    channel=ClassicPeerTls.guest(code,transport.getInputStream(),transport.getOutputStream(),transport,
+                        ()->a.deadline.mayPresent(SystemClock::elapsedRealtime,a.closed::get,
+                            this::allowed,()->stillBonded(selected)));
                 }
                 final ClassicAsyncChannel accepted=channel;
                 ui.post(()->ClassicPermissionFence.handoff(usable(),allowed(),keepFresh(a),a.closed.get(),
@@ -328,9 +330,10 @@ final class ClassicLinkPanel {
         return false;
     }
     private void cancel(){
-        Attempt a=pending;pending=null;hideDialog();
-        clearInvitationCopy();
+        Attempt a=pending;pending=null;
         if(a!=null)a.cancel();
+        hideDialog();
+        clearInvitationCopy();
     }
     void pause(){
         cancel();

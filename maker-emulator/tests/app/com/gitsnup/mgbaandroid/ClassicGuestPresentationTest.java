@@ -1,0 +1,85 @@
+package com.gitsnup.mgbaandroid;
+
+import java.io.*;
+import java.net.*;
+import java.nio.file.*;
+import java.security.*;
+import java.security.cert.Certificate;
+import java.util.*;
+import java.util.concurrent.*;
+import java.util.concurrent.atomic.*;
+import javax.net.ssl.*;
+
+final class ClassicGuestPresentationTest {
+    private static final long START=122;
+    private static final long EDGE=START+ClassicInvitationDeadline.TTL_MS;
+
+    static void check(boolean it,String label) {
+        if(!it)throw new AssertionError(label);
+    }
+
+    static void trial(SSLContext hostTls,Certificate cert,String mode)throws Exception {
+        AtomicInteger approvals=new AtomicInteger(),checkpoints=new AtomicInteger();
+        AtomicLong now=new AtomicLong(EDGE-1);
+        AtomicBoolean canceled=new AtomicBoolean();
+        ClassicInvitationDeadline deadline=new ClassicInvitationDeadline(START);
+        byte[] key=new byte[24];new SecureRandom().nextBytes(key);
+        Base64.Encoder b64=Base64.getUrlEncoder().withoutPadding();
+        String invite="CB1."+b64.encodeToString(MessageDigest.getInstance("SHA-256").digest(cert.getEncoded()))
+            +"."+b64.encodeToString(key);
+        boolean valid=mode.equals("valid");
+        InetAddress loop=InetAddress.getByAddress(new byte[]{127,0,0,1});
+        ExecutorService workers=Executors.newSingleThreadExecutor();
+        try(ServerSocket listener=new ServerSocket(0,1,loop);Socket local=new Socket(loop,listener.getLocalPort());
+            Socket remote=listener.accept()){
+            local.setSoTimeout(3000);remote.setSoTimeout(3000);
+            Future<Boolean> admitted=workers.submit(()->{
+                SSLEngine engine=hostTls.createSSLEngine();engine.setUseClientMode(false);
+                try(ClassicTlsStream wire=new ClassicTlsStream(engine,remote.getInputStream(),remote.getOutputStream(),remote)){
+                    try{
+                        wire.handshake();
+                        wire.host(key,()->{approvals.incrementAndGet();return true;});
+                        return true;
+                    }catch(EOFException rejected){return false;}
+                }
+            });
+            OutputStream out=new FilterOutputStream(local.getOutputStream()){
+                @Override public void write(byte[] b,int at,int len)throws IOException{
+                    super.out.write(b,at,len);
+                    if(checkpoints.get()==1&&mode.equals("after-hello"))now.set(EDGE);
+                }
+            };
+            try{
+                ClassicAsyncChannel wire=ClassicPeerTls.guest(invite,local.getInputStream(),out,local,()->{
+                    checkpoints.incrementAndGet();
+                    if(mode.equals("after-connect"))now.set(EDGE);
+                    return deadline.mayPresent(now::get,canceled::get,()->!mode.equals("permission"),()->{
+                        if(mode.equals("slow-bond"))now.set(EDGE);
+                        if(mode.equals("cancel-in-bond"))canceled.set(true);
+                        if(mode.equals("bond-exception"))throw new SecurityException("revoked");
+                        return !mode.equals("unpaired");
+                    });
+                });
+                wire.close();
+                check(valid,"expired/retired guest admitted: "+mode);
+            }catch(SSLException rejected){
+                check(!valid&&"Bluetooth invitation unavailable".equals(rejected.getMessage()),"unexpected rejection: "+rejected);
+            }
+            check(admitted.get(6,TimeUnit.SECONDS)==valid,"host admission mismatch "+mode);
+            check(approvals.get()==(valid?1:0),"stale token crossed TLS in "+mode);
+            check(checkpoints.get()==((valid||mode.equals("after-hello"))?2:1),"unexpected guest checkpoint count "+mode);
+        }finally{workers.shutdownNow();Arrays.fill(key,(byte)0);}
+    }
+    public static void main(String[] args)throws Exception{
+        KeyStore store=KeyStore.getInstance("PKCS12");
+        char[] password="temporary-test".toCharArray();
+        try(InputStream in=Files.newInputStream(Paths.get(args[0]))){store.load(in,password);}
+        KeyManagerFactory keys=KeyManagerFactory.getInstance(KeyManagerFactory.getDefaultAlgorithm());
+        keys.init(store,password);Arrays.fill(password,'\0');
+        SSLContext host=SSLContext.getInstance("TLS");host.init(keys.getKeyManagers(),null,null);
+        for(String mode:new String[]{"valid","after-connect","after-hello","slow-bond","cancel-in-bond",
+                "permission","unpaired","bond-exception"})
+            trial(host,store.getCertificate("test"),mode);
+        System.out.println("PASS Classic TLS guest: valid admission at TTL-1; seven retired cases never presented the token");
+    }
+}

@@ -14,6 +14,14 @@ final class ClassicInvitationDeadline {
     boolean fresh(long now){
         return remaining(now)>0;
     }
+    boolean mayPresent(LongSupplier clock,BooleanSupplier canceled,
+            BooleanSupplier permitted,BooleanSupplier bonded){
+        if(canceled.getAsBoolean()||!fresh(clock.getAsLong()))return false;
+        boolean eligible=ClassicPermissionFence.stillBonded(
+            ()->permitted.getAsBoolean()&&bonded.getAsBoolean());
+        // Permission and bond lookup can outlast the same local deadline.
+        return eligible&&!canceled.getAsBoolean()&&fresh(clock.getAsLong());
+    }
     private int remaining(long now){
         if(started<0||now<started||now-started>=TTL_MS)return 0;
         return TTL_MS-(int)(now-started);

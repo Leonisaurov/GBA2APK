@@ -64,7 +64,8 @@ final class ClassicPeerTls {
            !OUT.encodeToString(token).equals(parts[2]))throw new IllegalArgumentException("Malformed lab invite");
         return new byte[][]{pin,token};
     }
-    static ClassicAsyncChannel guest(String invite, InputStream in,OutputStream out,Closeable socket) throws Exception {
+    static ClassicAsyncChannel guest(String invite, InputStream in,OutputStream out,Closeable socket,
+            BooleanSupplier mayPresent) throws Exception {
         byte[][] data=decode(invite);
         try{
             byte[] expected=data[0];
@@ -84,7 +85,7 @@ final class ClassicPeerTls {
             SSLEngine engine=ctx.createSSLEngine();engine.setUseClientMode(true);
             ClassicTlsStream channel=new ClassicTlsStream(engine,in,out,socket);
             try {
-                channel.handshake();channel.guest(data[1]);
+                channel.handshake();channel.guest(data[1],mayPresent);
                 return new ClassicAsyncChannel(channel);
             }catch(IOException | RuntimeException failed){try{channel.close();}catch(IOException e){failed.addSuppressed(e);}throw failed;}
         }finally{Arrays.fill(data[1],(byte)0);}

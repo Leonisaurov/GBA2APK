@@ -75,10 +75,13 @@ final class ClassicTlsStream implements Closeable {
             encrypted.flip();
         }
     }
-    private void send(byte[] data) throws IOException {
+    private void send(byte[] data) throws IOException {send(data,null);}
+    private void send(byte[] data,BooleanSupplier mayPresent) throws IOException {
         ByteBuffer b=ByteBuffer.wrap(data);
         while(b.hasRemaining()){
             handshakeLoop();
+            if(mayPresent!=null&&!mayPresent.getAsBoolean())
+                throw new SSLException("Bluetooth invitation unavailable");
             SSLEngineResult result=wrap(b);
             if(result.getStatus()==SSLEngineResult.Status.CLOSED)throw new EOFException("TLS closed while sending");
             if(result.bytesConsumed()==0 && result.bytesProduced()==0)throw new SSLException("TLS writer stalled");
@@ -114,9 +117,10 @@ final class ClassicTlsStream implements Closeable {
         send(new byte[]{1});
         authorized=true;
     }
-    void guest(byte[] token) throws IOException {
+    void guest(byte[] token,BooleanSupplier mayPresent) throws IOException {
         validToken(token);
-        send(HELLO);send(token);
+        java.util.Objects.requireNonNull(mayPresent);
+        send(HELLO,mayPresent);send(token,mayPresent);
         if(receive()!=1)throw new SSLException("host did not approve");
         authorized=true;
     }

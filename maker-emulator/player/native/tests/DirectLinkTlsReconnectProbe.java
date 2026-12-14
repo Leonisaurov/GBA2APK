@@ -405,7 +405,7 @@ public final class DirectLinkTlsReconnectProbe {
                 });
                 SSLEngine engine=guestContext.createSSLEngine();engine.setUseClientMode(true);
                 ClassicTlsStream stream=new ClassicTlsStream(engine,guest.getInputStream(),guest.getOutputStream(),guest);
-                stream.handshake();stream.guest(token);
+                stream.handshake();stream.guest(token,()->true);
                 guest.setSoTimeout(0);
                 ClassicAsyncChannel hostWire=admitted.get(5,TimeUnit.SECONDS),guestWire=new ClassicAsyncChannel(stream);
                 handedOff=true;
