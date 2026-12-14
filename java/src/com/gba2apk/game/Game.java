@@ -30,6 +30,8 @@ public final class Game {
         objPri=new int[W*H], objColor=new int[W*H];
     private final byte[] windows=new byte[W*H];
     private boolean windowed, effects;
+    private static final int EXT_WRAM_CONTROL=0x800;
+    private int extWramControlHigh=0x0d; // Stock boot-skipped high byte.
     private static final int SIO_DATA0=0x120,SIO_CONTROL=0x128,SIO_SEND=0x12a,SIO_RCNT=0x134,SIO_IRQ=7;
     private static final int JOYCNT=0x140, JOY_RECV_LO=0x150, JOY_RECV_HI=0x152;
     private static final int JOY_TRANS_LO=0x154, JOY_TRANS_HI=0x156, JOYSTAT=0x158;
@@ -1707,6 +1709,8 @@ public final class Game {
                 return iwram[a&0x7fff]&255;
             case 4:
                 off=a&0xffffff;
+                if(off>=EXT_WRAM_CONTROL&&off<=EXT_WRAM_CONTROL+3)
+                    return off==EXT_WRAM_CONTROL?0x20:off==EXT_WRAM_CONTROL+3?extWramControlHigh:0;
                 if(off==0)return io[0]&0xf7; // The GBA guest cannot set CGB mode.
                 if(off==4)return stat()&255;if(off==6)return row();if(off==7)return 0;
                 if(off>=0x90&&off<0xa0)return waveByte(off-0x90);
@@ -2028,7 +2032,15 @@ public final class Game {
         if((a>>>28)!=0)return;
         if(cartSave(a)){saveWrite(a,v>>>((a&1)*8));return;}
         a&=~1;
-        if((a>>>24&15)==4){int off=a&0xffffff;if(off<io.length)setIo(off,v);return;}
+        if((a>>>24&15)==4){
+            int off=a&0xffffff;
+            // Stock mGBA exposes this halfword outside the ordinary MMIO
+            // window. Byte stores above that window are ignored; word stores
+            // already split here. This latch does not model EWRAM timing.
+            if(off==EXT_WRAM_CONTROL+2)extWramControlHigh=(v>>>8)&255;
+            else if(off<io.length)setIo(off,v);
+            return;
+        }
         store(a,v);store(a+1,v>>>8);
     }
     void ww(int a,int v){

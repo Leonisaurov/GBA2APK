@@ -60,3 +60,20 @@ straight-line cases. The 72 branch controls still merely require progress;
 pipeline refill, absolute first-read phase, concurrent DMA, and IRQ ordering
 are not covered. Ordinary builds and the older cuts-only opt-in retain their
 prior timing.
+
+The same matrix also times both unconditional B instructions in the branch
+controls. The stock model compares the measured single-step interval against
+the cost of the ordinary sequential instruction fetch plus two target
+pipeline fills (one non-sequential and one sequential). The read-to-read
+stock count includes that entire extra B cost. The Java diagnostic reports
+the two residuals separately rather than applying a uniform correction;
+the two points are separated by potentially different emitted dispatch
+groups. Branch refills and branch-path parity remain unimplemented.
+
+On this exact baseline, all 72 branch controls using the bus-timing opt-in miss
+`N+S` cycles in the first interval and `2S` in the second (`N` and `S`
+are the first and sequential fetch costs for the instruction width and
+WAITCNT profile). The second interval already contains `N−S` more charged
+cycles, so applying an unconditional `N+S` correction would overcount it.
+These residual signatures are baseline observations, not assertions that
+must stay true after branch modeling improves.

@@ -9,10 +9,11 @@ const java=process.env.JAVA_HOME?path.join(process.env.JAVA_HOME,"bin/java"):"ja
 const run=(bin,args)=>execFileSync(bin,args,{cwd:root,timeout:90000,encoding:"utf8",stdio:["ignore","pipe","pipe"]}).trim();
 const src=d=>fs.readdirSync(d).filter(n=>n.endsWith(".java")).map(n=>path.join(d,n));
 const hex=n=>(n>>>0).toString(16).padStart(8,"0");
-function fixture(id,copy,wrapper,start,dst,scaled=false){
+function fixture(id,copy,wrapper,start,dst,schedule=0){
     const rom=Buffer.alloc(0x40100,255),h=(p,x)=>rom.writeUInt16LE(x,p),w=(p,x)=>rom.writeUInt32LE(x>>>0,p);
+    const scaled=schedule>0,late=schedule>=2,indexSrc=schedule===3?6:5;
     const load=id?24:0,site=load+(scaled?8:6),poolOff=id?44:40,reg=3,target=id?12:24,
-        mark=0x66+id,ret=copy+14,actual=dst+target+id,index=id?8:4,baseOff=poolOff-index,adr=load+(id?2:0),mov=load+(id?0:2);
+        mark=0x66+id,ret=copy+14,actual=dst+target+id,index=id?8:4,baseOff=poolOff-index,adr=load+(late?4:id?2:0),mov=load+(late||id?0:2),shiftAt=load+(late?2:4);
     const shift=scaled?(id?3:2):0, initial=index>>shift;
     let pool=copy+24;
     const literal=(p,rd,x)=>{h(p,0x4800|rd<<8|((pool-((p+4)&~3))>>2));w(pool,x);pool+=4;};
@@ -30,15 +31,15 @@ function fixture(id,copy,wrapper,start,dst,scaled=false){
     rom.fill(0xff,start,start+64);
     if(id)h(start,0xe000|((load-4)>>1));
     h(start+adr,0xa200|((baseOff-((adr+4)&~3))>>2)); // ADR r2,table
-    h(start+mov,0x2500|initial); // MOVS r5,#index or #element
-    if(scaled)h(start+site-4,shift<<6|5<<3|5); // LSLS r5,r5,#shift
+    h(start+mov,0x2000|indexSrc<<8|initial); // MOVS r5,#index or #element
+    if(scaled)h(start+shiftAt,shift<<6|indexSrc<<3|5); // LSLS r5,Rindex,#shift
     h(start+site-2,0x5953); // LDR r3,[r2,r5]
     h(start+site,0x4700|reg<<3); // BX r3
     h(start+site+2,0x24ee);
     if(id){h(start+target,0x2000|mark);h(start+target+2,0x4770);}
     else{w(start+target,0xe3a00000|mark);w(start+target+4,0xe12fff1e);}
     w(start+poolOff,actual);
-    return {rom,site,reg,target,mark,start,dst,load,actual,baseOff,poolOff,index,adr,mov,shift,scaled};
+    return {rom,site,reg,target,mark,start,dst,load,actual,baseOff,poolOff,index,adr,mov,shift,shiftAt,scaled,indexSrc,initial};
 
 }
 const probe=`
@@ -46,7 +47,7 @@ package com.gba2apk.game;
 final class CopiedThumbAdrIndexBxProbe {
     public static void main(String[] a){
         int base=Integer.parseUnsignedInt(a[0],16),delta=Integer.parseUnsignedInt(a[1],16),
-            site=Integer.parseInt(a[2]),reg=Integer.parseInt(a[3]),pool=base+Integer.parseInt(a[4]),tag=Integer.parseInt(a[5]),table=base+Integer.parseInt(a[6]),index=Integer.parseInt(a[7]),shift=Integer.parseInt(a[8]);
+            site=Integer.parseInt(a[2]),reg=Integer.parseInt(a[3]),pool=base+Integer.parseInt(a[4]),tag=Integer.parseInt(a[5]),table=base+Integer.parseInt(a[6]),index=Integer.parseInt(a[7]),shift=Integer.parseInt(a[8]),src=Integer.parseInt(a[9]);
         Game g=new Game(new byte[0]);
         if(!Program.NO_CARTRIDGE)throw new AssertionError("not a detached Java build");
         g.stepFrame(700000);
@@ -61,7 +62,7 @@ final class CopiedThumbAdrIndexBxProbe {
             g.ww(pool,value);reads.clear();g.CPSR=0xf000003f;g.R[15]=base+site-(shift==0?6:8);
             for(int n=0;g.R[15]!=base+site&&n<(shift==0?3:4);n++)if(Program.run(g,g.R[15]|1)<=0)
                 throw new AssertionError("missing literal or adjustment producer");
-            if(g.R[2]!=table||g.R[5]!=index||g.R[reg]!=value||g.CPSR!=flags||g.R[15]!=base+site||
+            if(g.R[2]!=table||g.R[5]!=index||(src!=5&&g.R[src]!=(index>>shift))||g.R[reg]!=value||g.CPSR!=flags||g.R[15]!=base+site||
                 !reads.equals(java.util.Arrays.asList(pool)))
                 throw new AssertionError("ADR/MOVS/LDR must retain base, index, live memory and flags");
             if(value==actual){
@@ -81,7 +82,7 @@ try{
     const check=path.join(tmp,"CopiedThumbAdrIndexBxProbe.java");fs.writeFileSync(check,probe);
     const baseline=!!process.env.BANK_BASELINE;
     const vectors=[[0,0x220,0x340,0x400,0x03002100],[1,0x280,0x200,0x580,0x02002c00]];
-    for(const loc of baseline?vectors.map(x=>[...x,true]):[...vectors,...vectors.map(x=>[...x,true])])
+    for(const loc of (baseline?[2,3]:[0,1,2,3]).flatMap(schedule=>vectors.map(v=>[...v,schedule])))
       {
         const f=fixture(...loc),bank={source:ROM+f.start,dest:f.dst,bytes:64,entryPoints:[f.dst|1]},
             p=installable(f.rom),expected=[f.mark,f.actual,f.dst+1,0x3f].map(hex).join(" ");
@@ -104,12 +105,21 @@ try{
             return image;
         };
         for(const image of [mutate(f.adr,0x4600),mutate(f.adr,0x4aff),mutate(f.mov,0x3205),
-                            mutate(f.mov,0x25ff),...(f.scaled?[mutate(f.site-4,0x08ad),mutate(f.site-4,0x0125),mutate(f.site-4,0x07ed)]:[mutate(f.mov,0x2505)]),mutate(f.site-2,0x5d53),mutate(f.site-2,0x58d3),
+                            mutate(f.mov,0x20ff|f.indexSrc<<8),...(f.scaled?[mutate(f.shiftAt,0x0800|f.shift<<6|f.indexSrc<<3|5),mutate(f.shiftAt,f.shift<<6|4<<3|5),mutate(f.shiftAt,31<<6|f.indexSrc<<3|5)]:[mutate(f.mov,0x2505)]),mutate(f.site-2,0x5d53),mutate(f.site-2,0x58d3),
                             mutate(f.site,0x4720),mutate(f.poolOff,f.dst+f.poolOff,4),
                             mutate(f.poolOff,f.dst+64,4),mutate(f.poolOff,f.dst+f.load+2,4),
                             mutate(f.poolOff,0x80000000,4)]){
             assert(classify(image,bank,true).findings.length);
             assert.equal(installable(image).length,0);
+        }
+        if(f.scaled){
+            const wraps=mutate(f.mov,0x2002|f.indexSrc<<8);
+            wraps.writeUInt16LE(31<<6|f.indexSrc<<3|5,f.start+f.shiftAt);
+            // Hardware wraps 2 << 31 to zero: even a valid-looking owned
+            // word at the resulting base is not evidence for an index proof.
+            wraps.writeUInt32LE(f.actual>>>0,f.start+f.baseOff);
+            assert(classify(wraps,bank,true).findings.length);
+            assert.equal(installable(wraps).length,0);
         }
         for(const offset of [...(f.scaled?[f.site-6]:[]),f.site-4,f.site-2,f.site]){
             const branchOff=56,branch=0xe000|(((offset-branchOff-4)>>1)&2047);
@@ -132,10 +142,10 @@ try{
         fs.unlinkSync(cart);fs.mkdirSync(classes);
         run(java,["-Xmx300m","-XX:ActiveProcessorCount=2","-m","jdk.compiler/com.sun.tools.javac.Main",
             "-source","8","-target","8","-d",classes,...src(gen),...src(path.join(root,"java/src/com/gba2apk/game")),check]);
-        const result=run(java,["-Xmx96m","-XX:-UsePerfData","-cp",classes,"com.gba2apk.game.CopiedThumbAdrIndexBxProbe",hex(f.dst),hex(f.target),String(f.site),String(f.reg),String(f.poolOff),String(loc[0]),String(f.baseOff),String(f.index),String(f.shift)]);
+        const result=run(java,["-Xmx96m","-XX:-UsePerfData","-cp",classes,"com.gba2apk.game.CopiedThumbAdrIndexBxProbe",hex(f.dst),hex(f.target),String(f.site),String(f.reg),String(f.poolOff),String(loc[0]),String(f.baseOff),String(f.index),String(f.shift),String(f.indexSrc)]);
         assert.equal(result,expected,"detached "+hex(f.dst));
         if(oracle)assert.equal(native,expected,"native "+hex(f.dst));
     }
-    console.log(baseline?"BASELINE rejects 2 scaled Thumb ADR-index BX banks executed by mGBA":
-        "PASS 4 cold copied Thumb ADR-index BX banks (2 scaled) in Java with structural and live mutation refusals"+(oracle?"; 4 native mGBA installs matched":""));
+    console.log(baseline?"BASELINE rejects 4 rescheduled scaled Thumb ADR-index BX banks executed by mGBA":
+        "PASS 8 cold copied Thumb ADR-index BX banks (6 scaled, 4 rescheduled) in Java with structural and live mutation refusals"+(oracle?"; 8 native mGBA installs matched":""));
 }finally{fs.rmSync(tmp,{recursive:true,force:true});}

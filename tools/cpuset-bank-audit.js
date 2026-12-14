@@ -209,24 +209,38 @@ function classify(rom,bank,details=false){
         if(rm>=8||prev!==p-2||p-6<start||((start^bank.dest)&3)!==0)return null;
         const load=h(prev),rn=(load>>>3)&7,ri=(load>>>6)&7;
         if((load&0xfe07)!==(0x5800|rm)||rn===rm||ri===rm||rn===ri)return null;
-        const scaledAt=p-4,scaledOp=h(scaledAt),shift=scaledOp>>>6&31;
-        // A compiler can load an element number and scale it with LSLS
-        // before the indexed word load. Require the same index register and
-        // a unique fall-through at every consumer, never a skipped producer.
-        const scaled=shift!==0&&(scaledOp&0xf83f)===((ri<<3)|ri),
-            producer=p-(scaled?8:6),second=producer+2;
-        if(producer<start)return null;
-        for(let node=second;node<=prev;node+=2){
+        const adrCode=0xa000|(rn<<8);
+        // Track the adjacent, unconditional producers in their actual order.
+        // ADR may precede or follow scaling; LSLS must read the exact MOVS
+        // definition, and not clobber the unrelated table base.
+        let producer=p-6,adrAt=-1,indexAt=-1,byteIndex=-1;
+        const a=h(producer),b=h(producer+2),movCode=0x2000|(ri<<8);
+        if((a&0xff00)===adrCode&&(b&0xff00)===movCode){adrAt=producer;indexAt=producer+2;}
+        else if((b&0xff00)===adrCode&&(a&0xff00)===movCode){adrAt=producer+2;indexAt=producer;}
+        if(adrAt>=0)byteIndex=h(indexAt)&255;
+        else{
+            producer-=2;
+            if(producer<start)return null;
+            let scaleAt=-1,source=-1,shift=0;
+            for(let pos=producer;pos<prev;pos+=2){
+                const op=h(pos);
+                if((op&0xff00)===adrCode&&adrAt<0)adrAt=pos;
+                else if((op&0xf800)===0x2000&&indexAt<0)indexAt=pos;
+                else if((op&0xf807)===ri&&scaleAt<0){
+                    scaleAt=pos;source=op>>>3&7;shift=op>>>6&31;
+                }else return null;
+            }
+            if(adrAt<0||indexAt<0||scaleAt<0||indexAt>=scaleAt||source===rn||source===rm||
+                ((h(indexAt)>>>8)&7)!==source||shift===0)return null;
+            // Do not accept a wrapped index even if hardware would land on
+            // an owned word. Prove the unwrapped byte extent.
+            byteIndex=(h(indexAt)&255)*2**shift;
+        }
+        for(let node=producer+2;node<=prev;node+=2){
             const incoming=origins.get(node*2+1);
             if(incoming?.size!==1||!incoming.has(node-2))return null;
         }
-        const adrAt=(h(producer)&0xff00)===(0xa000|(rn<<8))?producer:second,
-            indexAt=adrAt===producer?second:producer,adr=h(adrAt),index=h(indexAt);
-        if((adr&0xff00)!==(0xa000|(rn<<8))||(index&0xff00)!==(0x2000|(ri<<8)))return null;
-        // Do not accept a wrapped index even when hardware would land on a
-        // word in the same region. Prove the unwrapped owned byte extent.
-        const byteIndex=(index&255)*2**(scaled?shift:0),
-            base=((adrAt+4)&~3)+4*(adr&255),at=base+byteIndex;
+        const base=((adrAt+4)&~3)+4*(h(adrAt)&255),at=base+byteIndex;
         if(base<start||at+4>end||(at&3)||at<p+2&&at+4>producer)return null;
         const value=w(at),thumb=!!(value&1),width=thumb?2:4,
             address=(value&~1)>>>0,target=start+address-bank.dest;

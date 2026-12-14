@@ -46,7 +46,7 @@ try{
     const cart=path.join(tmp,"orig.gba"),profile=path.join(tmp,"profile"),vectors=path.join(tmp,"vectors");
     const probe=path.join(tmp,"TimerCounterRetirement.java");
     fs.writeFileSync(cart,rom);
-    fs.writeFileSync(vectors,cases.map(c=>c.key.toString(16)).join("\n")+"\n");
+    fs.writeFileSync(vectors,cases.map(c=>c.key.toString(16)+" "+c.work+" "+c.split).join("\n")+"\n");
     fs.writeFileSync(profile,JSON.stringify({seeds:[...cases.map(c=>c.key),B+0x2600,B+0x2701],relocations:[],observed:[]}));
     fs.writeFileSync(probe,`
 package com.gba2apk.game;
@@ -80,7 +80,7 @@ final class TimerCounterRetirement {
         if(a.length>1&&a[1].equals("timed-control"))guards();
         if(!Program.NO_CARTRIDGE)throw new AssertionError("not detached");
         for(String s:Files.readAllLines(Paths.get(a[0]))){
-            int k=Integer.parseUnsignedInt(s,16),out=a.length==4?Integer.decode(a[3]):0x02000000,timer=0x04000100;
+            int k=Integer.parseUnsignedInt(s.split(" ")[0],16),out=a.length==4?Integer.decode(a[3]):0x02000000,timer=0x04000100;
             Game g=new Game(new byte[0]);
             g.R[15]=k&~1;g.CPSR=0xdf|((k&1)<<5);
             g.R[0]=out;g.R[1]=timer;g.R[3]=0x1234;
@@ -157,14 +157,14 @@ final class TimerCounterRetirement {
         }
         if(observed){
             assert.equal(flat,0,"new opt-in must preserve timer progress");
-            const residual=new Set();
+            const residual=new Set(),branchResiduals=new Set();
             for(const {wait,dest,args,native} of busMatrix){
                 const jrows=parse(run(java,["-Xmx96m","-cp",classes,
                     "com.gba2apk.game.TimerCounterRetirement",vectors,timed?"timed-control":"ewram-control",...args]));
                 assert.equal(jrows.length,cases.length);
                 for(let j=0;j<cases.length;j++){
                     const c=cases[j],nd=delta(native[j]),jd=delta(jrows[j]);
-                    const [load,store,scalar]=native[j].slice(3);
+                    const [load,store,scalar,b0,b1]=native[j].slice(3);
                     assert(load>0&&store>0&&scalar>0&&nd.every(d=>d>0)&&jd.every(d=>d>0),"cold bus phase");
                     // Independent unbuffered ROM0 cost model: each memory
                     // access exchanges one sequential halfword fetch for a
@@ -176,18 +176,26 @@ final class TimerCounterRetirement {
                     if(!c.split){
                         const count=(c.work+2)*nominal+2*gap+2+ramBeat;
                         assert.deepEqual(nd,[count,count],"stock merged read-to-read composition");
+                    }else{
+                        // B executes the ordinary fetch and fills both target
+                        // pipeline slots (one first and one sequential fetch).
+                        const refill=2*nominal+gap,b=nominal+refill;
+                        assert.deepEqual([b0,b1],[b,b],"stock branch and two destination fetches");
+                        const count=(c.work+2)*nominal+2*gap+2+ramBeat+b;
+                        assert.deepEqual(nd,[count,count],"stock branch read-to-read composition");
                     }
                     const mismatch=nd.map((d,i)=>d-jd[i]);
                     if(!c.split){
                         if(timed)assert.deepEqual(jd,nd,"read-to-read parity for proved bus profiles");
                         mismatch.forEach(d=>residual.add(d));
-                    }
+                    }else branchResiduals.add(mismatch.join("/"));
                     console.log(JSON.stringify({build:builds[i][0]+"-matrix",wait,dest,...c,
-                        nativeInstructionCosts:{load,store,scalar},stock:nd,java:jd,mismatch}));
+                        nativeInstructionCosts:{load,store,scalar,branch:[b0,b1]},stock:nd,java:jd,mismatch}));
                 }
             }
             if(busMatrix.length)console.log("APKC_GBA_TIMER_COUNTER_BUS_DIAGNOSTIC "+(cases.length*busMatrix.length)+
-                " cases; "+builds[i][0]+" merged residuals "+[...residual].sort((a,b)=>a-b).join(","));
+                " cases; "+builds[i][0]+" merged residuals "+[...residual].sort((a,b)=>a-b).join(",")+
+                "; branch residual pairs "+[...branchResiduals].sort().join(","));
         }
         totalCollapsed+=flat;
         console.log(`APKC_GBA_TIMER_COUNTER_RETIREMENT_DIAGNOSTIC ${builds[i][0]} ${flat}/${cases.length/2} merged paths collapsed`);
