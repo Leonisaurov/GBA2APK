@@ -38,10 +38,15 @@ public final class TimerRegisterProbe {
             eq(0x12,g.rb(a+1),"counter high byte "+t);
             eq(0,g.ldrh(IF),"no new IRQ while disabled "+t);
             g.wb(a+2,0x84);
-            eq(t==0?0x80:0x84,g.ldrh(a+2),"timer zero ignores cascade bit");
+            eq(0x84,g.ldrh(a+2),"control retains programmed cascade bit "+t);
             eq(0x6b13,g.ldrh(a),"enable edge copies newest latch "+t);
+            // Timer0 retains the bit for readback but continues on its
+            // own clock; Timer1–3 wait while the predecessor is stopped.
+            tick(g,2);
+            int active=t==0?0x6b15:0x6b13;
+            eq(active,g.ldrh(a),"count-up behavior follows channel "+t);
             g.wh(a,0x0001);g.wh(a+2,0x80);
-            eq(0x6b13,g.ldrh(a),"writing enable when already set must not reload "+t);
+            eq(active,g.ldrh(a),"writing enable when already set must not reload "+t);
         }
     }
     private static void compare(Game g,int[] period,int[] ctl,int cycles) {
