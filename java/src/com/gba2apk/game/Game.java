@@ -3173,7 +3173,15 @@ public final class Game {
         if(!sweepEnabled||!squareOn[0]||--sweepTimer>0)return;
         int params=raw16(io,0x60),pace=params>>>4&7;
         sweepTimer=pace==0?8:pace;
-        if(pace==0||(params&7)==0)return;
+        if(pace==0)return;
+        if((params&7)==0){
+            // A timed increasing sweep still checks for overflow when
+            // shift is zero, but does not commit a new frequency.
+            if((params&8)==0&&(sweepShadow<<1)>2047){
+                squareOn[0]=false;updatePsgStatus();
+            }
+            return;
+        }
         int next=nextSweep(params);
         if(next>2047){squareOn[0]=false;updatePsgStatus();return;}
         sweepShadow=next;
