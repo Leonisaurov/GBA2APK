@@ -2748,11 +2748,12 @@ public final class Game {
             int i=(off-0xba)/12;
             if(timedVideoArmCount!=null)timedVideoArmCount[i]=dmaProgrammedCount(i);
             int srcOff=off-10,rawSource=raw16(io,srcOff)|(raw16(io,srcOff+2)<<16);
-            // Reject Game Pak SAD on DMA0 before masking: WS1 must not
-            // alias into EWRAM, nor WS2 into I/O. The invalid source
-            // does not supply bus data; this transfer uses the old latch.
-            dmaSrc[i]=i==0&&rawSource>=0x08000000&&rawSource<0x0e000000?
-                0:rawSource&(i==0?0x7ffffff:0xfffffff);
+            // Reject unbacked low SAD on every channel and Game Pak SAD on
+            // DMA0 before masking. An inhibited source remains zero and
+            // supplies the previously latched bus value at every beat.
+            boolean inhibited=Integer.compareUnsigned(rawSource,0x02000000)<0||
+                i==0&&rawSource>=0x08000000&&rawSource<0x0e000000;
+            dmaSrc[i]=inhibited?0:rawSource&(i==0?0x7ffffff:0xfffffff);
             dmaDst[i]=dmaProgrammedDestination(i);
             dmaPcm[i]=null;
             if((i==1||i==2)&&(val&0x3000)==0x3000){
@@ -2829,6 +2830,7 @@ public final class Game {
         return value;
     }
     private static int nextDmaSource(int source,int mode,int width,int programmedStep){
+        if(source==0)return 0; // The disabled source latch cannot cross into a mapped region.
         // Ordinary Game Pak bus beats advance on both general DMA and
         // FIFO refill. Only the separate EEPROM path uses serial steps.
         return source+(mode<3&&source>=0x08000000&&source<0x0e000000?width:programmedStep);
@@ -2919,9 +2921,7 @@ public final class Game {
                         store(d,value,receipt);store(d+1,value>>>8,receipt);
                         fragmentedThumbCode.beat(receipt,s,d,value);
                     }else if(unit==4)ww(d,value);else wh(d,value);
-                    // An inhibited DMA0 source never advances into a
-                    // real bus address, even with decrement selected.
-                    if(i!=0||s!=0)s=nextDmaSource(s,sm,unit,srcStep);
+                    s=nextDmaSource(s,sm,unit,srcStep);
                 }
             }
             dmaSrc[i]=s;
