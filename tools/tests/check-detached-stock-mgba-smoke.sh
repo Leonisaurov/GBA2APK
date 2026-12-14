@@ -52,6 +52,10 @@ case $mode in
         fi
         oracle copied-thumb-shifted-add-pc-mgba.c "${cpu[@]}"
         oracle bios-timer-reset-mgba.c detached-bios-ram-mask-reset.js
+        if [[ $mode == extended ]]; then
+            bash "$here/../../experiments/arm7-user-bank-transfers/check.sh" "$core"
+            bash "$here/../../experiments/arm7-status-return/check.sh" "$core"
+        fi
         echo 'PASS detached stock CPU/BIOS matrix';;
 esac
 case $mode in

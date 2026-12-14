@@ -92,3 +92,9 @@ verifica los cuatro canales con arranque inmediato, dos anchos y cruces
 entre espejos de WRAM. Compara 384 casos ARM y Thumb contra Java sin ROM,
 mGBA y un modelo de bytes independiente. No cubre el arbitraje entre
 canales activos a la vez ni el instante exacto de una interrupción.
+
+
+La matriz `--extended` incluye además dos pruebas de bancos ARM: transferencias
+múltiples privilegiadas al banco de usuario y restauración de estado al
+escribir PC. El modelo de registros y mGBA se comparan con Java en frío
+sin ROM; no se verifica la secuencia física de entrada de una interrupción.
