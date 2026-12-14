@@ -206,7 +206,7 @@ final class GamepadBindings {
                     return super.dispatchGenericMotionEvent(e);
                 if(!captureReady(this,pad))return super.dispatchGenericMotionEvent(e);
                 if(e.getActionMasked()==MotionEvent.ACTION_CANCEL){
-                    trigger.reset(SystemClock.uptimeMillis());
+                    trigger.cancel(e.getEventTime());
                     return true;
                 }
                 if(e.getActionMasked()!=MotionEvent.ACTION_MOVE)return super.dispatchGenericMotionEvent(e);

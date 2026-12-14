@@ -61,6 +61,7 @@ public final class GamepadCaptureTest {
         dialogEpoch();
         overlappingDigital();
         independentTriggerChronology();
+        triggerCancelChronology();
         System.out.println("PASS remap cancellation, orphan release, exact downTime, focus reset and one-shot; checks="+checks);
     }
     private static void analogCapture(){
@@ -88,6 +89,43 @@ public final class GamepadCaptureTest {
             "chord arriving via different source masks cannot choose a trigger");
         t.sample(147,1,Float.NaN);
         check(t.sample(148,0,Float.NaN)==GamepadCapture.Trigger.LEFT,"sparse neutral allows next isolated press");
+    }
+    private static void triggerCancelChronology(){
+        float missing=Float.NaN;
+        GamepadCapture.Trigger t=new GamepadCapture.Trigger(100);
+        t.sample(101,0,missing);
+        t.sample(103,1,missing);
+        t.cancel(102);
+        check(t.sample(104,0,missing)==GamepadCapture.Trigger.LEFT,
+            "delayed cancellation lost a newer valid trigger capture");
+
+        t=new GamepadCapture.Trigger(200);
+        t.sample(201,0,missing);
+        t.sample(202,1,missing);
+        t.cancel(202);
+        t.sample(202,0,missing); // An equally old batched neutral must not rearm.
+        t.sample(203,1,missing);
+        check(t.sample(204,0,missing)==0,"genuine cancellation and held input must not capture");
+        t.sample(205,1,missing);
+        t.cancel(202); // Duplicate cancel must not retire a new press.
+        check(t.sample(206,0,missing)==GamepadCapture.Trigger.LEFT,"fresh trigger remains usable");
+
+        t=new GamepadCapture.Trigger(300);
+        t.sample(301,missing,0);
+        t.sample(304,missing,1);
+        t.sample(303,0,missing); // Other source delivered out of order.
+        t.cancel(303);
+        check(t.sample(305,missing,0)==GamepadCapture.Trigger.RIGHT,
+            "cancellation must compare both physical trigger histories");
+
+        t=new GamepadCapture.Trigger(400);
+        t.sample(401,0,missing);t.sample(402,1,missing);
+        t.reset(405); // Window focus remains a separate hard boundary.
+        t.cancel(403);
+        check(t.sample(404,0,missing)==0&&t.sample(406,0,missing)==0,
+            "stale cancellation cannot put focus cutoff backward");
+        t.sample(407,1,missing);
+        check(t.sample(408,0,missing)==GamepadCapture.Trigger.LEFT,"fresh capture after focus reset");
     }
     private static void dialogEpoch(){
         GamepadCapture c=new GamepadCapture();

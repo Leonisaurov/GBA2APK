@@ -194,21 +194,25 @@ final class DirectLanPanel {
                 try{
                     if(p.cancelled)return;
                     DirectLanTls.AuthorizedStream stream=role==0?hostSocket(local,p):DirectLanTls.joinChannel(invite,local.net.getSocketFactory(),p.guest);
-                    p.wire=new DirectLanWire(stream);
-                    if(p.cancelled){p.wire.close();return;}
-                    activity.runOnUiThread(()->{
-                        if(!currentOnNetwork(p,local)){p.wire.close();return;}
-                        p.guest.release();attempt=null;channel=p.wire;dismiss();
-                        DirectLanAdmissionReceipt receipt=new DirectLanAdmissionReceipt(p.wire);
-                        admission=receipt;
-                        peer.paired(role,p.wire,failure->admissionResult(receipt,failure));
-                    });
+                    DirectLanWire ready=new DirectLanWire(stream);p.wire=ready;
+                    if(p.cancelled){ready.close();return;}
+                    activity.runOnUiThread(()->DirectLanAdmissionReceipt.handoff(ready,
+                        ()->currentOnNetwork(p,local),this::dismiss,()->retireClosed(p),receipt->{
+                            // This ticket still owns the attempt; only now release its socket.
+                            p.guest.release();attempt=null;channel=ready;admission=receipt;
+                            peer.paired(role,ready,failure->admissionResult(receipt,failure));
+                        }));
                 }catch(Exception ex){activity.runOnUiThread(()->{
                     p.guest.stop();
                     if(current(p)){stop();toast("No se pudo enlazar. Confirma la misma red e intenta otra vez.");}
                 });}
             });
         }catch(RejectedExecutionException ex){stop();toast("Espera unos segundos y vuelve a intentar");}
+    }
+    private void retireClosed(Attempt expected){
+        if(!current(expected))return;
+        attempt=null;expected.stop();dismiss();
+        toast("El otro dispositivo cerró Link por Wi-Fi antes de conectar.");
     }
     private void admissionResult(DirectLanAdmissionReceipt expected,String failure){
         if(admission!=expected||channel!=expected.wire||!permitted.getAsBoolean()

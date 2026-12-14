@@ -51,7 +51,7 @@ final class GamepadCapture {
     static final class Trigger {
         static final int LEFT=1,RIGHT=2;
         private int ready,active;
-        private long leftTime,rightTime;
+        private long leftTime,rightTime,canceledAt=Long.MIN_VALUE;
         private float leftLevel,rightLevel;
         private boolean blocked,committed;
         Trigger(long cutoff){reset(cutoff);}
@@ -59,8 +59,15 @@ final class GamepadCapture {
             ready=active=0;blocked=false;leftTime=rightTime=cutoff;
             leftLevel=rightLevel=Float.NaN;
         }
+        void cancel(long eventTime){
+            // A queued cancellation predating either newer trigger stream
+            // cannot invalidate that newer gesture.
+            if(committed||eventTime<=canceledAt||eventTime<Math.max(leftTime,rightTime))return;
+            canceledAt=eventTime;
+            reset(eventTime);
+        }
         int sample(long time,float left,float right){
-            if(committed)return 0;
+            if(committed||time<=canceledAt)return 0;
             // Sources can arrive in different order. Reject stale data only
             // for the trigger that actually recorded a newer sample.
             boolean freshLeft=Float.isFinite(left)&&time>=leftTime;

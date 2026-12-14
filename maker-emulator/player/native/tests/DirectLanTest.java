@@ -49,6 +49,61 @@ public final class DirectLanTest {
                 DirectLanWire host=new DirectLanWire(newHost.get(8,TimeUnit.SECONDS))){legacyFrames(guest,host);}
         }
     }
+    private static final class AuthorizedPair implements AutoCloseable {
+        final DirectLanWire here,other;
+        AuthorizedPair(InetAddress local,KeyManager[] keys,X509Certificate cert,ExecutorService worker)
+                throws Exception{
+            try(DirectLanTls.Host listener=new DirectLanTls.Host(local,keys,cert,true)){
+                Future<DirectLanTls.AuthorizedStream> accepted=worker.submit(()->listener.acceptChannel(()->true));
+                other=new DirectLanWire(DirectLanTls.joinChannel(listener.invite));
+                try{here=new DirectLanWire(accepted.get(8,TimeUnit.SECONDS));}
+                catch(Exception ex){other.close();throw ex;}
+            }
+        }
+        public void close(){other.close();here.close();}
+    }
+    private static void wifiHandoffRejectsAuthorizedEOF(InetAddress local,KeyManager[] keys,
+            X509Certificate cert,ExecutorService worker) throws Exception {
+        for(boolean duringDismiss:new boolean[]{false,true}){
+            try(AuthorizedPair pair=new AuthorizedPair(local,keys,cert,worker)){
+                if(!duringDismiss){pair.other.close();waitFor(pair.here::isClosed);}
+                AtomicInteger refresh=new AtomicInteger(),dismissed=new AtomicInteger();
+                AtomicInteger retired=new AtomicInteger(),paired=new AtomicInteger();
+                DirectLanAdmissionReceipt.handoff(pair.here,()->{refresh.incrementAndGet();return true;},()->{
+                    dismissed.incrementAndGet();pair.other.close();
+                    try{waitFor(pair.here::isClosed);}
+                    catch(Exception e){throw new AssertionError("auth'd peer EOF during cleanup",e);}
+                },retired::incrementAndGet,r->paired.incrementAndGet());
+                ok(refresh.get()==(duringDismiss?2:1)&&dismissed.get()==(duringDismiss?1:0));
+                ok(retired.get()==1&&paired.get()==0);
+            }
+        }
+        try(AuthorizedPair old=new AuthorizedPair(local,keys,cert,worker);
+            AuthorizedPair replacement=new AuthorizedPair(local,keys,cert,worker)){
+            AtomicInteger oldSideEffect=new AtomicInteger(),paired=new AtomicInteger();
+            DirectLanAdmissionReceipt.handoff(old.here,()->false,oldSideEffect::incrementAndGet,
+                oldSideEffect::incrementAndGet,r->oldSideEffect.incrementAndGet());
+            ok(oldSideEffect.get()==0&&old.here.isClosed()&&!replacement.here.isClosed());
+            // An obsolete callback may also lose ownership while dismissing.
+            try(AuthorizedPair stale=new AuthorizedPair(local,keys,cert,worker)){
+                java.util.concurrent.atomic.AtomicBoolean current=new java.util.concurrent.atomic.AtomicBoolean(true);
+                DirectLanAdmissionReceipt.handoff(stale.here,current::get,()->current.set(false),
+                    oldSideEffect::incrementAndGet,r->oldSideEffect.incrementAndGet());
+                ok(oldSideEffect.get()==0&&stale.here.isClosed()&&!replacement.here.isClosed());
+            }
+            DirectLanAdmissionReceipt.handoff(replacement.here,()->true,()->{},oldSideEffect::incrementAndGet,r->{
+                ok(r.wire==replacement.here&&r.complete(true)&&r.ready());
+                ok(!r.complete(true));paired.incrementAndGet();
+            });
+            ok(oldSideEffect.get()==0&&paired.get()==1);
+            DirectLanWire.Event probe=new DirectLanWire.Event(1,31,1,0xabc1,2);
+            ok(replacement.other.send(probe));
+            DirectLanWire.Event[] received={null};
+            waitFor(()->(received[0]=replacement.here.poll())!=null);
+            same(probe,received[0]);
+        }
+        System.out.println("PASS authorized Wi-Fi EOF before/during UI handoff, stale tickets and live replacement");
+    }
     private static void optInAndSubnet() throws Exception {
         DirectLanOptIn setup=new DirectLanOptIn(false);
         ok(!setup.permits(true)&&!setup.permits(false));
@@ -288,6 +343,7 @@ public final class DirectLanTest {
         ExecutorService e=Executors.newSingleThreadExecutor();
         try{
             legacyCompatibility(localhost,km.getKeyManagers(),cert,e);
+            wifiHandoffRejectsAuthorizedEOF(localhost,km.getKeyManagers(),cert,e);
             try(DirectLanTls.Host h=new DirectLanTls.Host(localhost,km.getKeyManagers(),cert,true)){
                 final String code=h.invite.encode();
                 for(String bad:new String[]{code,code.replace("127.0.0.1","8.8.8.8"),
