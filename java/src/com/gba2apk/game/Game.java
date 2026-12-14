@@ -1759,6 +1759,12 @@ public final class Game {
                 if(off==0)return io[0]&0xf7; // The GBA guest cannot set CGB mode.
                 if(off==4)return stat()&255;if(off==6)return row();if(off==7)return 0;
                 if(off>=0x90&&off<0xa0)return waveByte(off-0x90);
+                if(off>=JOY_RECV_LO&&off<=JOY_RECV_HI+1){
+                    // Any receive-data lane acknowledges only RX pending.
+                    // No peer, serial interrupt or new payload is synthesized.
+                    io[JOYSTAT]&=~2;
+                    return io[off]&255;
+                }
                 if(off>=0x100&&off<=0x10d&&(off&2)==0){
                     // Writes change the reload latch, reads see the counter
                     // even after the channel stops.
