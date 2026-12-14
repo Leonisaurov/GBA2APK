@@ -14,6 +14,7 @@ public final class GamepadMotionBatchTest {
     }
     public static void main(String[] args){
         analogShoulders();
+        overlappingAnalogButton();
         remappedShoulders();
         sparseReports();
         crossSourceHistory();
@@ -144,6 +145,47 @@ public final class GamepadMotionBatchTest {
         check(GamepadProfile.trigger(0,-1,1,0)==.5f&&GamepadProfile.trigger(Float.NaN,0,1,0)==0,
             "signed trigger range and malformed samples are bounded");
     }
+    private static void overlappingAnalogButton(){
+        for(boolean right:new boolean[]{false,true}){
+            final int target=right?A:B,axis=right?32:16;
+            InputState held=new InputState();
+            held.hidKey(1,96,90,true,0,false,target);
+            held.touch(10,SELECT);
+            check(held.frame()==(target|SELECT),"first pad already holds the remapped button");
+            check(held.motionBatch(2,2,n->100+n,(n,c)->n==0?1:0,axis,B,A),
+                "another pad sends a completed analog trigger history");
+            held.disconnect(1,103);
+            check(held.held()==SELECT&&held.frame()==(target|SELECT)&&held.frame()==SELECT,
+                "button pulse from a surviving analog pad must not disappear with its overlapping pad");
+
+            InputState canceled=new InputState();
+            canceled.hidKey(1,96,200,true,0,false,target);
+            canceled.frame();
+            canceled.motionBatch(2,2,n->201+n,(n,c)->n==0?1:0,axis,B,A);
+            canceled.cancelMotion(2,204);
+            canceled.disconnect(1,205);
+            check(canceled.frame()==0,"canceled analog overlap must not become a ghost button");
+            canceled.hidKey(1,96,206,true,0,false,target);
+            canceled.frame();
+            canceled.motionBatch(2,2,n->207+n,(n,c)->n==0?1:0,axis,B,A);
+            canceled.disconnect(2,209);
+            canceled.disconnect(1,210);
+            check(canceled.frame()==0,"unplugging the analog owner drops its pending overlapping pulse");
+        }
+        InputState held=new InputState();
+        held.hidKey(1,96,10,true,0,false,A);
+        held.motionBatch(2,1,n->11,(n,c)->1,16,A,R);
+        check(held.frame()==A,"initial overlap is consumed with the held state");
+        held.motionBatch(2,2,n->12+n,(n,c)->n==0?.7f:0,16,A,R);
+        held.disconnect(1,15);
+        check(held.frame()==0,"repeated held analog sample cannot invent another pulse");
+        held.hidKey(1,97,20,true,0,false,LEFT);
+        held.frame();
+        held.motionBatch(2,2,n->21+n,(n,c)->n==0?1:0,16,LEFT,R);
+        held.disconnect(1,24);
+        check(held.frame()==0,"matching directions still use aggregate arbitration");
+    }
+
     private static void sequentialReversal(){
         InputState input=new InputState();
         float[] stop={0,0,0,0},leftUp={-100,-100,0,0},right={100,0,0,0};

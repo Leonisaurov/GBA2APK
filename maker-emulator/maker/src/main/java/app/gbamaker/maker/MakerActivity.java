@@ -938,7 +938,7 @@ public final class MakerActivity extends Activity {
                 CoverCatalog.Cover cover=batch.items.get(i);
                 CoverTile tile=new CoverTile(row,cover.name(),missing[i]?"No disponible":"Cargando…");
                 tiles[i]=tile;
-                if(batch.previews[i]!=null)showComparedTile(stage,owner,use,batch,tile,cover,batch.previews[i]);
+                if(batch.previews[i]!=null)showComparedTile(this,batch,i,tile,cover,batch.previews[i]);
             }
             if(tiles.length%2!=0)gallerySpacer(row);
             if(tiles.length==0||!stage.coverComparison.canLoadPreviews(batch))return;
@@ -962,7 +962,7 @@ public final class MakerActivity extends Activity {
                             if(epoch!=searchEpoch||!isOpen()||!stage.coverComparison.isCurrent(batch))return;
                             batch.keepPreview(i,png);
                             CoverTile[] current=boundTiles.get(batch);
-                            if(current!=null)showComparedTile(stage,owner,use,batch,current[i],cover,png);
+                            if(current!=null)showComparedTile(CoverGallery.this,batch,i,current[i],cover,png);
                             refreshStatus();
                         });
                     }
@@ -1046,18 +1046,24 @@ public final class MakerActivity extends Activity {
         progress.show();
     }
 
-    private void showComparedTile(Prepared stage,AlertDialog owner,CoverChoice use,
-                                  CoverComparison.Batch<CoverCatalog.Cover> batch,CoverTile tile,
+    private void showComparedTile(CoverGallery gallery,
+                                  CoverComparison.Batch<CoverCatalog.Cover> batch,int index,CoverTile tile,
                                   CoverCatalog.Cover cover,byte[] png){
         String source=batch.source==CoverProvider.OPENVERSE?cover.sourceLabel():batch.source.label;
         String status=cover.editionLabel.isEmpty()?source+" · "+cover.shortLicense():cover.editionLabel+" · "+source;
         String preview=cover.editionLabel.isEmpty()?cover.name():cover.editionLabel+" · "+cover.name();
         tile.setRegion(cover.regionLabel);
-        tile.show(png,status,
-            ()->showCoverPreview(stage,owner,preview,cover.shortLicense(),
+        java.util.function.BooleanSupplier current=()->gallery.isOpen()
+            &&gallery.stage.coverComparison.isCurrentPreview(batch,index,cover,png);
+        tile.show(png,status,()->{
+            if(!current.getAsBoolean())return;
+            showCoverPreview(gallery.stage,gallery.owner,preview,cover.shortLicense(),
                 batch.source.label+(cover.regionLabel.isEmpty()?"":" · "+cover.regionLabel)
                     +" · Confirma que sea la edición que buscabas.\n"+cover.attribution(),
-                png,cover.attribution(),use));
+                png,cover.attribution(),(bytes,credits)->{
+                    if(current.getAsBoolean())gallery.use.accept(bytes,credits);
+                });
+        });
     }
 
     private int coverDp(int dp){return Math.round(dp*getResources().getDisplayMetrics().density);}

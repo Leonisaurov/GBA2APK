@@ -151,6 +151,12 @@ public final class InputState {
         int oldTriggers=physicalTriggers.getOrDefault(device,0);
         int triggers=((channels&16)!=0?shoulder(lt,oldTriggers,L):oldTriggers&L)
             |((channels&32)!=0?shoulder(rt,oldTriggers,R):oldTriggers&R);
+        // Just like a short digital tap, a short analog button gesture
+        // belongs to its pad even if another source already holds the bit.
+        // Directions still use only the aggregate conflict policy.
+        int newlyPressed=triggers&~oldTriggers;
+        int newlyMapped=((newlyPressed&L)!=0?leftTarget:0)|((newlyPressed&R)!=0?rightTarget:0);
+        latch(pendingMotion,device,newlyMapped&held&~(H|V));
         set(physicalTriggers,device,triggers);
         set(mappedTriggers,device,((triggers&L)!=0?leftTarget:0)|((triggers&R)!=0?rightTarget:0));
         set(hat,device,axisBits(hat.getOrDefault(device,0),hx,hy,channels>>2));

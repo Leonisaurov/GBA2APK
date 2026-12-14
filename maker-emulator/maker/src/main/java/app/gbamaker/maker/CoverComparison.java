@@ -49,6 +49,11 @@ final class CoverComparison<T> {
     private final EnumMap<CoverProvider,Batch<T>> bySource=new EnumMap<>(CoverProvider.class);
     private final EnumSet<CoverProvider> awaiting=EnumSet.noneOf(CoverProvider.class);
     boolean isCurrent(Batch<T> batch){return bySource.get(batch.source)==batch;}
+    boolean isCurrentPreview(Batch<T> batch,int index,T item,byte[] image){
+        // Exactly the visual the user chose, not whichever card now occupies its index.
+        return image!=null&&isCurrent(batch)&&index>=0&&index<batch.items.size()
+            &&batch.items.get(index)==item&&batch.previews[index]==image;
+    }
     boolean canLoadPreviews(Batch<T> batch){
         return isCurrent(batch)&&!awaiting.contains(batch.source)&&batch.canFetchPreviews();
     }

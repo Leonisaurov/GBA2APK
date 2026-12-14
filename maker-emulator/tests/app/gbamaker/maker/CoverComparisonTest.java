@@ -133,7 +133,30 @@ public final class CoverComparisonTest {
         gallery.failure(WIKIMEDIA,us.comparisonKey(),"Offline");
         check(gallery.groups().get(1).items.isEmpty(),"failed new Commons region cannot restore old art");
     }
+    private static void rejectsStaleCoverConfirmation(){
+        CoverComparison<String> gallery=new CoverComparison<>();
+        String exact=new String("España"), other=new String("Europa");
+        byte[] shown={11}, replacement={12};
+        CoverComparison.Batch<String> old=gallery.record(LIBRETRO,"Esmeralda",Arrays.asList(exact,other),null);
+        old.keepPreview(0,shown);
+        check(gallery.isCurrentPreview(old,0,exact,shown),"exact original image can confirm");
+        check(!gallery.isCurrentPreview(old,0,new String(exact),shown),"same label is not the same card");
+        check(!gallery.isCurrentPreview(old,1,exact,shown),"index mismatch fails closed");
+        check(!gallery.isCurrentPreview(old,0,exact,shown.clone()),"another byte array does not own confirmation");
+        gallery.record(WIKIMEDIA,"Esmeralda",Collections.singletonList(other),null);
+        check(gallery.isCurrentPreview(old,0,exact,shown),"unrelated provider does not invalidate choice");
+        CoverComparison.Batch<String> next=gallery.record(LIBRETRO,"Esmeralda",Arrays.asList(other,exact),null);
+        check(!gallery.isCurrentPreview(old,0,exact,shown),"old tile cannot confirm after reorder");
+        check(gallery.isCurrentPreview(next,1,exact,shown),"current tile may show the retained thumbnail");
+        next.keepPreview(1,replacement);
+        check(!gallery.isCurrentPreview(next,1,exact,shown),"old preview cannot confirm replacement pixels");
+        check(gallery.isCurrentPreview(next,1,exact,replacement),"fresh same-tile preview can confirm");
+        gallery.beginSearch(Collections.singletonMap(WIKIMEDIA,"Esmeralda"));
+        check(!gallery.isCurrentPreview(next,1,exact,replacement),"deselected provider cannot confirm");
+        System.out.println("PASS retired cover tiles and previews cannot supply a later confirmation");
+    }
     public static void main(String[] args){
+        rejectsStaleCoverConfirmation();
         dismissedSearchRestoresRetainedThumbnailEligibility();
         commonsRegionRetry();
         sourceFeedback();
