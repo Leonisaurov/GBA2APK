@@ -51,20 +51,23 @@ final class GamepadCapture {
     static final class Trigger {
         static final int LEFT=1,RIGHT=2;
         private int ready,active;
-        private long lastTime;
+        private long leftTime,rightTime;
         private float leftLevel,rightLevel;
         private boolean blocked,committed;
         Trigger(long cutoff){reset(cutoff);}
         void reset(long cutoff){
-            ready=active=0;blocked=false;lastTime=cutoff;
+            ready=active=0;blocked=false;leftTime=rightTime=cutoff;
             leftLevel=rightLevel=Float.NaN;
         }
         int sample(long time,float left,float right){
-            if(time<lastTime||committed)return 0;
-            lastTime=time;
-            // Android can report triggers via separate source masks.
-            if(Float.isFinite(left))leftLevel=left;
-            if(Float.isFinite(right))rightLevel=right;
+            if(committed)return 0;
+            // Sources can arrive in different order. Reject stale data only
+            // for the trigger that actually recorded a newer sample.
+            boolean freshLeft=Float.isFinite(left)&&time>=leftTime;
+            boolean freshRight=Float.isFinite(right)&&time>=rightTime;
+            if(!freshLeft&&!freshRight)return 0;
+            if(freshLeft){leftLevel=left;leftTime=time;}
+            if(freshRight){rightLevel=right;rightTime=time;}
             int neutral=(leftLevel<=.35f?LEFT:0)|(rightLevel<=.35f?RIGHT:0);
             int high=(leftLevel>=.55f?LEFT:0)|(rightLevel>=.55f?RIGHT:0);
             if(blocked){

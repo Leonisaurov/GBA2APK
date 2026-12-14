@@ -60,6 +60,7 @@ public final class GamepadCaptureTest {
         analogCapture();
         dialogEpoch();
         overlappingDigital();
+        independentTriggerChronology();
         System.out.println("PASS remap cancellation, orphan release, exact downTime, focus reset and one-shot; checks="+checks);
     }
     private static void analogCapture(){
@@ -117,5 +118,20 @@ public final class GamepadCaptureTest {
         c.down(96,505,0,false);c.down(97,506,0,false);c.reset(510);
         c.down(98,511,0,false);
         check(c.up(98,511,false),"focus reset clears held chord");
+    }
+    private static void independentTriggerChronology(){
+        GamepadCapture.Trigger t=new GamepadCapture.Trigger(600);
+        t.sample(640,0,Float.NaN);
+        t.sample(630,Float.NaN,0);
+        check(t.sample(645,Float.NaN,1)==0,"right position alone is incomplete");
+        check(t.sample(644,Float.NaN,0)==0,"ignore stale right release");
+        check(t.sample(646,Float.NaN,0)==GamepadCapture.Trigger.RIGHT,
+            "another source's newer axis must not discard the first right neutral");
+        t=new GamepadCapture.Trigger(700);
+        t.sample(690,Float.NaN,0);
+        t.sample(710,Float.NaN,1);
+        check(t.sample(720,Float.NaN,0)==0,"an earlier epoch cannot arm either axis");
+        t.sample(721,Float.NaN,1);
+        check(t.sample(722,Float.NaN,0)==GamepadCapture.Trigger.RIGHT,"fresh gesture after arming");
     }
 }

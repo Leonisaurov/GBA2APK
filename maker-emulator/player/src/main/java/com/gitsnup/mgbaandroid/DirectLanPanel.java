@@ -45,10 +45,9 @@ final class DirectLanPanel {
         volatile DirectLanTls.Host host;
         volatile DirectLanWire wire;
         final DirectLanTls.AttemptSocket guest=new DirectLanTls.AttemptSocket();
-        final CountDownLatch approval=new CountDownLatch(1);
-        volatile boolean allowed;
+        final DirectLanInvitationActions.Approval approval=new DirectLanInvitationActions.Approval();
         void stop(){
-            cancelled=true;approval.countDown();guest.stop();
+            cancelled=true;approval.cancel();guest.stop();
             DirectLanWire w=wire;
             if(w!=null)w.close();
             DirectLanTls.Host h=host;
@@ -242,14 +241,14 @@ final class DirectLanPanel {
             });
             return host.acceptChannel(local::reaches,()->{
                 activity.runOnUiThread(()->{
-                    if(!current(p)){p.approval.countDown();return;}
+                    if(!current(p)){p.approval.cancel();return;}
                     show(new AlertDialog.Builder(activity).setTitle("¿Aceptar al invitado?")
                         .setMessage("Tiene tu invitación de esta sesión. Acepta solo si esperabas a esta persona.")
-                        .setNegativeButton("Rechazar",(d,w)->p.approval.countDown())
-                        .setPositiveButton("Aceptar",(d,w)->{p.allowed=true;p.approval.countDown();})
-                        .setOnCancelListener(d->p.approval.countDown()).create());
+                        .setNegativeButton("Rechazar",(d,w)->p.approval.respond(dialog==d,current(p),false))
+                        .setPositiveButton("Aceptar",(d,w)->p.approval.respond(dialog==d,current(p),true))
+                        .setOnCancelListener(d->p.approval.respond(dialog==d,current(p),false)).create());
                 });
-                try{return p.approval.await(20,TimeUnit.SECONDS)&&p.allowed&&!p.cancelled;}
+                try{return p.approval.await(20,TimeUnit.SECONDS)&&!p.cancelled;}
                 catch(InterruptedException ex){Thread.currentThread().interrupt();return false;}
             });
         }finally{p.host=null;}

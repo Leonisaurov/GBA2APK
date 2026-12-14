@@ -625,6 +625,23 @@ public final class DirectLinkLoopbackCutTest {
                     "current logical ticket did not report its captured loss");
         }
     }
+    static void oneDecisionFromCurrentWifiPrompt()throws Exception{
+        DirectLanInvitationActions.Approval declined=new DirectLanInvitationActions.Approval();
+        declined.respond(true,true,false);
+        declined.respond(true,true,true); // Both callbacks arrive before the worker reads its decision.
+        check(!declined.await(0,TimeUnit.MILLISECONDS),"queued acceptance overrode explicit rejection");
+        DirectLanInvitationActions.Approval stale=new DirectLanInvitationActions.Approval();
+        stale.respond(false,true,true);
+        stale.respond(true,false,true);
+        check(!stale.await(0,TimeUnit.MILLISECONDS),"superseded prompt or attempt authorized the peer");
+        stale.respond(true,true,true);
+        check(!stale.await(0,TimeUnit.MILLISECONDS),"approval arrived after the waiting worker retired");
+        DirectLanInvitationActions.Approval live=new DirectLanInvitationActions.Approval();
+        live.respond(false,true,false);
+        live.respond(true,true,true);
+        live.respond(true,true,false);
+        check(live.await(0,TimeUnit.MILLISECONDS),"current first approval was lost or reversed");
+    }
     public static void main(String[] args)throws Exception{
         Core core=new Core();
         DirectLinkOwner link=new DirectLinkOwner(core);
@@ -677,6 +694,8 @@ public final class DirectLinkLoopbackCutTest {
         System.out.println("PASS closed LAN wire discards late enqueue and leaves replacement independent");
         retiredWireCannotPostLossOverReplacement();
         System.out.println("PASS old cable EOF cannot present a late toast for the replacement, current loss retains exact cause");
+        oneDecisionFromCurrentWifiPrompt();
+        System.out.println("PASS Wi-Fi host approval uses exactly one decision from the current prompt");
         System.out.println("PASS Link RX backpressure preserves 35 TCP events in order and closes while saturated");
         System.out.println("PASS Link checks the full buffered receive batch before expiring, but notices do not extend the deadline");
         System.out.println("PASS Link back-to-back host clocks have independent timeouts; refused answers cannot extend wait");
