@@ -60,7 +60,27 @@ final class ClassicTransportIsolationTest {
         task.run();
         check(approvalsAndDrops[0]==1&&approvalsAndDrops[1]==1);
     }
+    private static void authenticatedBluetoothWaitsForTheExactCoreReceipt(){
+        java.util.concurrent.atomic.AtomicBoolean closed=new java.util.concurrent.atomic.AtomicBoolean();
+        ClassicPermissionFence.Admission rejected=new ClassicPermissionFence.Admission(closed::get);
+        if(rejected.ready())throw new AssertionError("TLS alone was presented as connected Bluetooth");
+        check(rejected.complete(true,true,false)&&!rejected.ready());
+        check(!rejected.complete(true,true,true)&&!rejected.ready());
+        ClassicPermissionFence.Admission replacement=new ClassicPermissionFence.Admission(closed::get);
+        check(!replacement.complete(false,true,true)&&!replacement.ready()); // stale callback from old cable
+        check(replacement.complete(true,true,true)&&replacement.ready());
+        check(!replacement.complete(true,true,false)&&replacement.ready()); // response is single-use
+        closed.set(true);
+        check(!replacement.ready());
+        ClassicPermissionFence.Admission eof=new ClassicPermissionFence.Admission(closed::get);
+        check(eof.complete(true,true,true)&&!eof.ready()); // EOF before queued UI callback
+        closed.set(false);
+        ClassicPermissionFence.Admission permissionRevoked=new ClassicPermissionFence.Admission(closed::get);
+        check(permissionRevoked.complete(true,false,true)&&!permissionRevoked.ready());
+        System.out.println("PASS Bluetooth TLS authentication does not announce readiness before exact live core admission");
+    }
     public static void main(String[] args){
+        authenticatedBluetoothWaitsForTheExactCoreReceipt();
         rejectDeadTransportBeforePublication();
         rejectRevokedBluetooth();
         rejectLateInvitation();

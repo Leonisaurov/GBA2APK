@@ -61,9 +61,6 @@ public final class DirectActivity extends Activity implements InputManager.Input
     // The LAN invitation controller calls this after authenticating and
     // obtaining confirmation for the exact peer. These hooks do not open
     // sockets or expose a menu. UI-thread entry, core-owner execution.
-    private void startAuthenticatedLink(int role,DirectLinkOwner.Channel channel,DirectCableAttempt.Transport transport){
-        startAuthenticatedLink(role,channel,transport,null);
-    }
     private void reportCableAdmission(java.util.function.Consumer<String> result,String failure){
         runOnUiThread(()->{
             if(result!=null)result.accept(failure);
@@ -1288,8 +1285,8 @@ public final class DirectActivity extends Activity implements InputManager.Input
             return;
         }
         if(bluetoothPanel==null)bluetoothPanel=new ClassicLinkPanel(this,
-            ()->active&&!closed&&!isFinishing(),(role,channel)->
-                startAuthenticatedLink(role,channel,DirectCableAttempt.Transport.BLUETOOTH),
+            ()->active&&!closed&&!isFinishing(),(role,channel,result)->
+                startAuthenticatedLink(role,channel,DirectCableAttempt.Transport.BLUETOOTH,result),
                 ()->leaveLinkByUser(DirectCableAttempt.Transport.BLUETOOTH));
         bluetoothPanel.show();
     }

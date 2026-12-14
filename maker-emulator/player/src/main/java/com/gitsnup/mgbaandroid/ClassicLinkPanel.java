@@ -17,7 +17,7 @@ import java.util.function.BooleanSupplier;
 final class ClassicLinkPanel {
     static final int REQUEST=9631;
     private static final UUID SERVICE=UUID.fromString("c0a8598b-5840-456d-a651-e0dc74c11c52");
-    interface Peer {void paired(int role,DirectLinkOwner.Channel channel);}
+    interface Peer {void paired(int role,DirectLinkOwner.Channel channel,java.util.function.Consumer<String> result);}
 
     static boolean available(Activity activity){
         if(Build.VERSION.SDK_INT<31)return false;
@@ -38,6 +38,7 @@ final class ClassicLinkPanel {
     private int clipboardRetryEpoch;
     private Attempt pending;
     private ClassicAsyncChannel current;
+    private ClassicPermissionFence.Admission admission;
     private AlertDialog dialog;
     private boolean retired;
     ClassicLinkPanel(Activity activity,BooleanSupplier live,Peer peer,BooleanSupplier leaveByUser){
@@ -50,14 +51,16 @@ final class ClassicLinkPanel {
     boolean ownsCable(){return current!=null&&!current.isClosed();}
     void show(){
         if(!usable())return;
-        if(current!=null && !current.isClosed()){
+        forgetClosedCable();
+        if(current!=null){
             ClassicAsyncChannel shown=current;
             showDialog(new AlertDialog.Builder(activity).setTitle("Link Bluetooth")
-                .setMessage("Cable conectado. Abre el multijugador por cable dentro del juego.")
+                .setMessage(admission!=null&&admission.ready()?
+                    "Cable conectado. Abre el multijugador por cable dentro del juego.":"Emparejamiento Bluetooth pendiente.")
                 .setNegativeButton("Volver",null).setPositiveButton("Desconectar",(d,w)->{
                     if(!ClassicPermissionFence.voluntaryDeparture(dialog!=null&&dialog==d&&dialog.isShowing(),current==shown,usable(),shown::isClosed))
                         return;
-                    current=null;
+                    current=null;admission=null;
                     if(!leaveByUser.getAsBoolean())shown.close();
                 }).create());
             return;
@@ -135,7 +138,8 @@ final class ClassicLinkPanel {
         });
     }
     private void start(BluetoothDevice selected,boolean host,String code){
-        if(!usable()||!allowed()||pending!=null||current!=null&&!current.isClosed())return;
+        forgetClosedCable();
+        if(!usable()||!allowed()||pending!=null||current!=null)return;
         BluetoothManager manager=activity.getSystemService(BluetoothManager.class);
         BluetoothAdapter bt=manager==null?null:manager.getAdapter();
         if(bt==null)return;
@@ -174,9 +178,9 @@ final class ClassicLinkPanel {
                         return;
                     }
                     current=accepted;
-                    peer.paired(host?0:1,accepted);
-                    if(!accepted.isClosed())
-                        Toast.makeText(activity,"Bluetooth autorizado. Abre Link dentro del juego.",Toast.LENGTH_SHORT).show();
+                    ClassicPermissionFence.Admission receipt=new ClassicPermissionFence.Admission(accepted::isClosed);
+                    admission=receipt;
+                    peer.paired(host?0:1,accepted,failure->admissionResult(accepted,receipt,failure));
                 },()->{
                     accepted.close();
                     if(pending==a){
@@ -189,6 +193,23 @@ final class ClassicLinkPanel {
                 ui.post(()->{if(keepFresh(a)){cancel();if(usable())message("No se autorizó o no se pudo conectar por Bluetooth.");}});
             }
         }).start();
+    }
+    private void forgetClosedCable(){
+        if(current!=null&&current.isClosed()){
+            current=null;admission=null;
+        }
+    }
+    private void admissionResult(ClassicAsyncChannel expected,ClassicPermissionFence.Admission receipt,String failure){
+        boolean permitted=usable()&&allowed();
+        if(!receipt.complete(current==expected&&admission==receipt,permitted,failure==null))return;
+        if(receipt.ready()){
+            if(dialog!=null&&dialog.isShowing())
+                dialog.setMessage("Cable conectado. Abre el multijugador por cable dentro del juego.");
+            Toast.makeText(activity,"Bluetooth autorizado. Abre Link dentro del juego.",Toast.LENGTH_SHORT).show();
+        }else{
+            current=null;admission=null;expected.close();hideDialog();
+            if(permitted)message(failure!=null?failure:"Se perdió la conexión Bluetooth antes de iniciar Link.");
+        }
     }
     private static void verify(BluetoothSocket socket,BluetoothDevice selected)throws IOException{
         if(!selected.equals(socket.getRemoteDevice())||selected.getBondState()!=BluetoothDevice.BOND_BONDED)
@@ -293,6 +314,7 @@ final class ClassicLinkPanel {
     void pause(){
         cancel();
         if(current!=null){current.close();current=null;}
+        admission=null;
     }
     void destroy(){
         retired=true;pause();

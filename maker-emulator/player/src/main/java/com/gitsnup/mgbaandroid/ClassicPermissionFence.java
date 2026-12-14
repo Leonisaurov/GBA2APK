@@ -26,5 +26,18 @@ final class ClassicPermissionFence {
     static boolean mustCancelOnResume(boolean hasBluetoothLease,boolean granted) {
         return hasBluetoothLease && !granted;
     }
+    /** UI-thread receipt for one authenticated Bluetooth wire, not just its TLS handshake. */
+    static final class Admission {
+        private final java.util.function.BooleanSupplier closed;
+        private boolean answered,admitted;
+        Admission(java.util.function.BooleanSupplier closed){this.closed=closed;}
+        boolean complete(boolean current,boolean usable,boolean accepted){
+            if(!current||answered)return false;
+            answered=true;
+            admitted=usable&&accepted&&!closed.getAsBoolean();
+            return true;
+        }
+        boolean ready(){return admitted&&!closed.getAsBoolean();}
+    }
     private ClassicPermissionFence(){}
 }
