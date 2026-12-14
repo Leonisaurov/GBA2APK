@@ -209,7 +209,16 @@ final class DirectLanPresencePanel {
     }
     private void completed(Lease receiver,boolean accepted){
         if(!receiver.live()||!stillLocal.getAsBoolean())return;
-        if(!accepted){stop();return;}
+        if(!accepted){
+            // Declining one request doesn't revoke the original opt-in.
+            // Restore the screen without registering again or adding time.
+            if(presence.continuesAfterDecline(receiver.epoch)){
+                mount(new AlertDialog.Builder(activity).setTitle(receiver.alias)
+                    .setMessage("Sigues visible hasta que termine el minuto original. No se creó ninguna invitación.")
+                    .setNegativeButton("Cerrar",null).create());
+            }else stop();
+            return;
+        }
         presence.stop();
         mount(new AlertDialog.Builder(activity).setTitle("Solicitud aceptada")
             .setMessage("Crea una invitación y compártela por un canal conocido para establecer el Link seguro.")
@@ -241,6 +250,7 @@ final class DirectLanPresencePanel {
         NsdManager.DiscoveryListener discovery;
         volatile DirectLanRequest.Host host;
         AlertDialog requestDialog;
+        String alias;
         NsdManager.RegistrationListener registration;
         WifiManager.MulticastLock lock;
         boolean registered,discovering;
@@ -253,6 +263,7 @@ final class DirectLanPresencePanel {
         }
         void listen(boolean advertise,String id,String alias){
             if(advertise){
+                this.alias=alias;
                 try{
                     host=new DirectLanRequest.Host(address,id,subnet,()->receive(this),ok->handler.post(()->completed(this,ok)));
                 }catch(java.io.IOException e){throw new IllegalStateException(e);}

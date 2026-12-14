@@ -50,6 +50,10 @@ final class LanPresence {
         if (mode!=Mode.OFF && now>=deadline) stop();
         rows.values().removeIf(r->now>=r.deadline);
     }
+    boolean continuesAfterDecline(long callbackEpoch) {
+        tick();
+        return epoch==callbackEpoch&&mode==Mode.AVAILABLE;
+    }
     void heard(long callbackEpoch,String id,String alias) {
         add(callbackEpoch,id,alias,false);
     }

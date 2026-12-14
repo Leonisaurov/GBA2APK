@@ -154,6 +154,26 @@ public final class DirectLanTest {
         }finally{reader.shutdownNow();}
         System.out.println("PASS split invitation preserves timely bytes and cannot extend the record deadline");
     }
+    private static void declineOneDiscoveryRequestKeepsOriginalListener(InetAddress loop)throws Exception{
+        String id="0123456789abcdef0123456789abcdef";
+        AtomicInteger prompts=new AtomicInteger();
+        CountDownLatch answers=new CountDownLatch(2);
+        try(DirectLanRequest.Host host=new DirectLanRequest.Host(loop,id,loop::equals,
+                ()->prompts.incrementAndGet()==2,ok->answers.countDown())){
+            int oldPort=host.port();
+            int first=DirectLanRequest.send(loop,oldPort,id,SocketFactory.getDefault(),loop::equals,new DirectLanTls.AttemptSocket());
+            ok(first==DirectLanRequest.DECLINE);
+            // The host deliberately throttles repeated approval dialogs for two seconds.
+            long end=System.nanoTime()+TimeUnit.SECONDS.toNanos(4);
+            int next=DirectLanRequest.BUSY;
+            do{
+                Thread.sleep(75);
+                next=DirectLanRequest.send(loop,oldPort,id,SocketFactory.getDefault(),loop::equals,new DirectLanTls.AttemptSocket());
+            }while(next==DirectLanRequest.BUSY&&System.nanoTime()<end);
+            ok(next==DirectLanRequest.ACCEPT&&host.port()==oldPort&&prompts.get()==2&&answers.await(2,TimeUnit.SECONDS));
+        }
+        System.out.println("PASS discovery decline leaves the same TCP listener available for another explicit choice");
+    }
     public static void main(String[] args) throws Exception {
         KeyStore store=KeyStore.getInstance("PKCS12");char[] pass="lab-only-password".toCharArray();
         try(InputStream in=Files.newInputStream(Paths.get(args[0]))){store.load(in,pass);}
@@ -161,6 +181,7 @@ public final class DirectLanTest {
         X509Certificate cert=(X509Certificate)store.getCertificate("test");
         InetAddress localhost=InetAddress.getByAddress(new byte[]{127,0,0,1});
         optInAndSubnet();
+        declineOneDiscoveryRequestKeepsOriginalListener(localhost);
         completeInvitationHasOneDeadline(localhost);
         cancelAndRetry(localhost,km.getKeyManagers(),cert);
         ExecutorService e=Executors.newSingleThreadExecutor();

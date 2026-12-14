@@ -10,6 +10,8 @@ public final class InputState {
     private final Map<Integer,Integer> touch=new HashMap<>();
     private final Map<Long,Integer> key=new HashMap<>();
     private final Map<Long,Long> heldHidGesture=new HashMap<>();
+    // Replayed initial DOWN must not start an already completed press again.
+    private final Map<Long,Long> completedHidGesture=new LinkedHashMap<>();
     // Bounded retirement history survives UI focus clears. Android reuses device IDs.
     private final Map<Integer,Long> retiredHidBefore=new LinkedHashMap<>();
     private final Map<Integer,Integer> axis=new HashMap<>(),hat=new HashMap<>();
@@ -88,6 +90,8 @@ public final class InputState {
         if(down&&!canceled){
             Long retired=retiredHidBefore.get(device);
             if(retired!=null&&downTime<retired)return false;
+            Long completed=completedHidGesture.get(identity);
+            if(completed!=null&&downTime<=completed)return false;
             if(repeat!=0||bit==0||(live!=null&&downTime<=live))return false;
             // The aggregate bit may already be held by another source. Keep
             // this short button press owned by its pad in case the first
@@ -103,6 +107,10 @@ public final class InputState {
             Integer edge=pendingHidActive.remove(identity);
             if(edge!=null&&!canceled)latch(pendingHidReleased,identity,edge);
             heldHidGesture.remove(identity);
+            completedHidGesture.remove(identity);
+            completedHidGesture.put(identity,downTime);
+            if(completedHidGesture.size()>128)
+                completedHidGesture.remove(completedHidGesture.keySet().iterator().next());
             set(key,identity,0);
         }
         changed();
@@ -234,6 +242,7 @@ public final class InputState {
     public synchronized void disconnect(int device) {
         key.entrySet().removeIf(e->(int)(e.getKey()>>32)==device);
         heldHidGesture.keySet().removeIf(identity->(int)(identity>>32)==device);
+        completedHidGesture.keySet().removeIf(identity->(int)(identity>>32)==device);
         pendingHidActive.keySet().removeIf(identity->(int)(identity>>32)==device);
         pendingHidReleased.keySet().removeIf(identity->(int)(identity>>32)==device);
         clearMotion(device);canceledMotionAt.remove(device);lastMotionTimes.remove(device);pendingDevices.remove(device);changed();

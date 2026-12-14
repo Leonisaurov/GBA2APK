@@ -34,6 +34,13 @@ public final class LanPresenceSelectionTest {
         LanPresence.Row last=presence.select(ID);
         now[0]+=LanPresence.WINDOW_MS;
         check(!presence.selected(last),"selection expired with its search window");
+        check(presence.consent(LanPresence.Mode.AVAILABLE,true,true,true),"availability starts");
+        long available=epoch[0];
+        now[0]+=LanPresence.WINDOW_MS-1;
+        check(presence.continuesAfterDecline(available),"decline must keep the original live availability");
+        check(!presence.continuesAfterDecline(first),"delayed decline cannot affect the replacement availability");
+        now[0]++;
+        check(!presence.continuesAfterDecline(available),"decline cannot renew availability past the original deadline");
         System.out.println("PASS Link LAN presence selection: duplicate notices, loss and reappearance, alias change, old epoch, expiration");
     }
 }

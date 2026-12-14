@@ -34,6 +34,7 @@ public final class GamepadHeldGestureTest {
         sharedButtonAtDisconnect();
         canceledHidEdge();
         staleInitialDownAfterDetach();
+        repeatedCompletedDown();
         System.out.println("PASS gamepad held gesture ownership on logically recycled IDs");
     }
     private static void sharedButtonAtDisconnect(){
@@ -125,5 +126,22 @@ public final class GamepadHeldGestureTest {
         require(!s.hidKey(7,97,122,true,0,false,A)&&s.frame()==0,
             "focus reset must not erase the device retirement fence");
         require(s.hidKey(7,97,134,true,0,false,A)&&s.frame()==A,"fresh event works after focus reset");
+    }
+    private static void repeatedCompletedDown(){
+        InputState s=new InputState();
+        s.hidKey(7,96,100,true,0,false,A);
+        s.hidKey(7,96,100,false,0,false,A);
+        require(s.frame()==A&&s.frame()==0,"ordinary completed tap reaches exactly one frame");
+        require(!s.hidKey(7,96,100,true,0,false,A)&&s.frame()==0,"duplicate completed DOWN cannot produce a ghost tap");
+        require(s.hidKey(8,96,100,true,0,false,B)&&s.hidKey(7,97,100,true,0,false,L),
+            "another pad or another key does not inherit completion cutoff");
+        require(s.frame()==(B|L),"independent inputs still work");
+        s.hidKey(7,96,101,true,0,false,A);
+        s.hidKey(7,96,101,false,0,true,A);
+        require(!s.hidKey(7,96,101,true,0,false,A)&&s.frame()==(B|L),
+            "completed canceled gesture cannot restart itself");
+        s.clear();
+        require(!s.hidKey(7,96,100,true,0,false,A)&&s.frame()==0,"older press after UI clear cannot regress completion");
+        require(s.hidKey(7,96,102,true,0,false,A)&&s.frame()==A,"genuinely newer press remains usable");
     }
 }
