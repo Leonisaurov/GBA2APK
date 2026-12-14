@@ -37,6 +37,7 @@ public final class GamepadHeldGestureTest {
         repeatedCompletedDown();
         touchAfterPadDetach();
         replacementDownAfterMissingUp();
+        releaseWithoutSourceOrMapping();
         System.out.println("PASS gamepad held gesture ownership on logically recycled IDs");
     }
     private static void sharedButtonAtDisconnect(){
@@ -145,6 +146,39 @@ public final class GamepadHeldGestureTest {
         s.clear();
         require(!s.hidKey(7,96,100,true,0,false,A)&&s.frame()==0,"older press after UI clear cannot regress completion");
         require(s.hidKey(7,96,102,true,0,false,A)&&s.frame()==A,"genuinely newer press remains usable");
+    }
+    private static void releaseWithoutSourceOrMapping(){
+        InputState legacy=new InputState();
+        legacy.hidKey(7,96,100,true,0,false,A);
+        legacy.frame();
+        legacy.key(7,96,0); // ACTION_UP fell back to keyboard after HID metadata disappeared.
+        require(legacy.held()==0,"legacy path loses fresh physical press on stale UP");
+        legacy.hidKey(7,97,101,true,0,false,B);
+        legacy.frame();
+        // A source-less UP with no fallback mapping was ignored altogether.
+        require(legacy.frame()==B,"legacy zero-fallback route leaves a remapped button held");
+
+        InputState s=new InputState();
+        s.hidKey(7,96,200,true,0,false,A);
+        s.key(8,32,R);
+        require(s.frame()==(A|R),"fresh pad and keyboard held");
+        require(s.consumeHeldHidRelease(7,96,100,true)&&s.frame()==(A|R),"old UP stays consumed without clearing fresh press");
+        require(s.consumeHeldHidRelease(7,96,200,false)&&s.frame()==R,"exact source-less UP clears original mapping");
+        require(!s.consumeHeldHidRelease(8,32,100,false),"unrelated keyboard still gets its own UP");
+        s.key(8,32,0);
+        require(s.frame()==0,"keyboard release works normally");
+
+        // A remapped key with no default mapping may release without a descriptor.
+        s.hidKey(7,97,201,true,0,false,B);
+        require(s.consumeHeldHidRelease(7,97,201,false)&&s.frame()==B&&s.frame()==0,
+            "matching source-less tap survives exactly once");
+        s.hidKey(7,97,202,true,0,false,B);
+        require(s.consumeHeldHidRelease(7,97,202,true)&&s.frame()==0,
+            "matching canceled source-less release never leaks provisional edge");
+        s.hidKey(7,97,203,true,0,false,B);
+        s.disconnect(7,204);
+        require(!s.consumeHeldHidRelease(7,97,203,false)&&s.frame()==0,
+            "detach retires mapping, edge and exact ownership");
     }
     private static void replacementDownAfterMissingUp(){
         InputState s=new InputState();

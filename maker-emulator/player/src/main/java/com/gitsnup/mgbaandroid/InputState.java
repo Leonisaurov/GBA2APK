@@ -94,6 +94,16 @@ public final class InputState {
         set(key,keyIdentity(device,code),k);changed();
     }
 
+    // Once a DOWN was accepted as HID, its release belongs to that
+    // gesture even when Android no longer supplies its device descriptor
+    // or reports a source that would otherwise enter the keyboard path.
+    synchronized boolean consumeHeldHidRelease(int device,int code,long downTime,boolean canceled){
+        if(!heldHidGesture.containsKey(keyIdentity(device,code)))return false;
+        hidKey(device,code,downTime,false,0,canceled,0);
+        // Also consume an older release instead of falling back to key().
+        return true;
+    }
+
     /** A retired release/repeat cannot act on a fresh gamepad press with the same Android handle. */
     synchronized boolean hidKey(int device,int code,long downTime,boolean down,int repeat,boolean canceled,int bit){
         if(downTime<=hidWindowSince)return false;
