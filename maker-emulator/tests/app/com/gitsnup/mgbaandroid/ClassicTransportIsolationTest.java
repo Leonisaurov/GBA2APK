@@ -18,15 +18,15 @@ final class ClassicTransportIsolationTest {
         long wifi=cable.reserve(WIFI);
         cable.complete(wifi);
         boolean granted=true; // checked once when the Bluetooth invitation began
-        check(ClassicPermissionFence.canApprove(true,granted,true,false));
+        check(ClassicPermissionFence.canApprove(true,granted,true,false,()->true));
         granted=false; // revocation between dialog display and the host tap
-        check(!ClassicPermissionFence.canApprove(true,granted,true,false));
+        check(!ClassicPermissionFence.canApprove(true,granted,true,false,()->true));
         check(ClassicPermissionFence.mustCancelOnResume(true,granted));
         check(!ClassicPermissionFence.mustCancelOnResume(false,granted));
         int[] paths={0,0};
-        ClassicPermissionFence.handoff(true,granted,true,false,()->false,()->paths[0]++,()->paths[1]++);
+        ClassicPermissionFence.handoff(true,granted,true,false,()->true,()->false,()->paths[0]++,()->paths[1]++);
         check(paths[0]==0 && paths[1]==1 && cable.current(wifi) && !cable.starting());
-        ClassicPermissionFence.handoff(true,true,true,false,()->false,()->paths[0]++,()->paths[1]++);
+        ClassicPermissionFence.handoff(true,true,true,false,()->true,()->false,()->paths[0]++,()->paths[1]++);
         check(paths[0]==1 && paths[1]==1); // intact stock grant still admits
     }
     private static void rejectLateInvitation(){
@@ -35,22 +35,22 @@ final class ClassicTransportIsolationTest {
         ClassicInvitationDeadline lease=new ClassicInvitationDeadline(start);
         check(lease.fresh(start)&&lease.fresh(end-1));
         check(!lease.fresh(end)&&!lease.fresh(end+20_000)&&!lease.fresh(start-1));
-        check(ClassicPermissionFence.canApprove(true,true,lease.fresh(end-1),false));
-        check(!ClassicPermissionFence.canApprove(true,true,lease.fresh(end),false));
+        check(ClassicPermissionFence.canApprove(true,true,lease.fresh(end-1),false,()->true));
+        check(!ClassicPermissionFence.canApprove(true,true,lease.fresh(end),false,()->true));
         int[] paths={0,0};
         // The owner returned after the user switched away. Even with a
         // valid permission and completed TLS, the delayed timer is no excuse.
-        ClassicPermissionFence.handoff(true,true,lease.fresh(end+20_000),false,()->false,()->paths[0]++,()->paths[1]++);
+        ClassicPermissionFence.handoff(true,true,lease.fresh(end+20_000),false,()->true,()->false,()->paths[0]++,()->paths[1]++);
         check(paths[0]==0&&paths[1]==1);
         ClassicInvitationDeadline fresh=new ClassicInvitationDeadline(end+20_000);
-        ClassicPermissionFence.handoff(true,true,fresh.fresh(end+20_001),false,()->false,()->paths[0]++,()->paths[1]++);
+        ClassicPermissionFence.handoff(true,true,fresh.fresh(end+20_001),false,()->true,()->false,()->paths[0]++,()->paths[1]++);
         check(paths[0]==1&&paths[1]==1);
     }
     private static void rejectDeadTransportBeforePublication(){
         java.util.ArrayDeque<Runnable> ui=new java.util.ArrayDeque<>();
         java.util.concurrent.atomic.AtomicBoolean acceptedClosed=new java.util.concurrent.atomic.AtomicBoolean();
         int[] approvalsAndDrops={0,0};
-        Runnable task=()->ClassicPermissionFence.handoff(true,true,true,false,acceptedClosed::get,
+        Runnable task=()->ClassicPermissionFence.handoff(true,true,true,false,()->true,acceptedClosed::get,
             ()->approvalsAndDrops[0]++,()->approvalsAndDrops[1]++);
         ui.add(task);
         acceptedClosed.set(true); // RX observes EOF before delayed UI invokes the handoff.
@@ -59,6 +59,26 @@ final class ClassicTransportIsolationTest {
         acceptedClosed.set(false);
         task.run();
         check(approvalsAndDrops[0]==1&&approvalsAndDrops[1]==1);
+    }
+    private static void rejectRemovedBondBeforeHandoff(){
+        java.util.concurrent.atomic.AtomicBoolean bonded=new java.util.concurrent.atomic.AtomicBoolean(true);
+        if(!ClassicPermissionFence.canApprove(true,true,true,false,bonded::get))
+            throw new AssertionError("intact bond could not approve");
+        int[] paths={0,0};
+        Runnable delayed=()->ClassicPermissionFence.handoff(true,true,true,false,bonded::get,
+            ()->false,()->paths[0]++,()->paths[1]++);
+        bonded.set(false);
+        delayed.run();
+        if(paths[0]!=0||paths[1]!=1)throw new AssertionError("unpaired device admitted after approval");
+        check(!ClassicPermissionFence.canApprove(true,true,true,false,()->{throw new SecurityException();}));
+        check(!ClassicPermissionFence.canApprove(true,false,true,false,()->{throw new AssertionError("queried without permission");}));
+        ClassicPermissionFence.handoff(true,true,false,false,()->{throw new AssertionError("stale attempt queried");},
+            ()->false,()->paths[0]++,()->paths[1]++);
+        check(paths[0]==0&&paths[1]==2);
+        bonded.set(true);
+        delayed.run();
+        check(paths[0]==1&&paths[1]==2);
+        System.out.println("PASS Bluetooth bond rechecked at approval and delayed handoff");
     }
     private static void authenticatedBluetoothWaitsForTheExactCoreReceipt(){
         java.util.concurrent.atomic.AtomicBoolean closed=new java.util.concurrent.atomic.AtomicBoolean();
@@ -83,6 +103,7 @@ final class ClassicTransportIsolationTest {
         authenticatedBluetoothWaitsForTheExactCoreReceipt();
         rejectDeadTransportBeforePublication();
         rejectRevokedBluetooth();
+        rejectRemovedBondBeforeHandoff();
         rejectLateInvitation();
         DirectCableAttempt a=new DirectCableAttempt();
         long bluetooth=a.reserve(BLUETOOTH);

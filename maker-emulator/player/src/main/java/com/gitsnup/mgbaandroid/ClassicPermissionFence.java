@@ -2,12 +2,17 @@ package com.gitsnup.mgbaandroid;
 
 /** Host-testable decision shared by the Android Bluetooth admission boundaries. */
 final class ClassicPermissionFence {
-    static boolean canApprove(boolean foreground, boolean granted, boolean current, boolean closed) {
-        return foreground && granted && current && !closed;
+    static boolean canApprove(boolean foreground, boolean granted, boolean current, boolean closed,
+                              java.util.function.BooleanSupplier bonded) {
+        return foreground && granted && current && !closed && stillBonded(bonded);
+    }
+    static boolean stillBonded(java.util.function.BooleanSupplier bonded) {
+        try { return bonded.getAsBoolean(); }
+        catch(SecurityException permissionChanged) { return false; }
     }
     static void handoff(boolean foreground, boolean granted, boolean current, boolean attemptClosed,
-                        java.util.function.BooleanSupplier channelClosed,Runnable admitBluetooth,Runnable closeBluetooth) {
-        if(canApprove(foreground,granted,current,attemptClosed)&&!channelClosed.getAsBoolean())admitBluetooth.run();
+                        java.util.function.BooleanSupplier bonded,java.util.function.BooleanSupplier channelClosed,Runnable admitBluetooth,Runnable closeBluetooth) {
+        if(canApprove(foreground,granted,current,attemptClosed,bonded)&&!channelClosed.getAsBoolean())admitBluetooth.run();
         else closeBluetooth.run();
     }
     static boolean invitationClipboard(boolean currentPrompt,boolean focused,boolean foreground,boolean granted){

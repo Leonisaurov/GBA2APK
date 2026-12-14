@@ -167,7 +167,7 @@ final class ClassicLinkPanel {
                 }
                 final ClassicAsyncChannel accepted=channel;
                 ui.post(()->ClassicPermissionFence.handoff(usable(),allowed(),keepFresh(a),a.closed.get(),
-                    accepted::isClosed,()->{
+                    ()->selected.getBondState()==BluetoothDevice.BOND_BONDED,accepted::isClosed,()->{
                     pending=null;
                     clearInvitationCopy();
                     hideDialog();
@@ -177,10 +177,15 @@ final class ClassicLinkPanel {
                         message("El otro dispositivo cerró Link Bluetooth antes de conectar.");
                         return;
                     }
+                    if(!usable()||!allowed()||!stillBonded(selected)){
+                        accepted.close();
+                        if(usable())message("Ya no está disponible el emparejamiento de Link Bluetooth.");
+                        return;
+                    }
                     current=accepted;
                     ClassicPermissionFence.Admission receipt=new ClassicPermissionFence.Admission(accepted::isClosed);
                     admission=receipt;
-                    peer.paired(host?0:1,accepted,failure->admissionResult(accepted,receipt,failure));
+                    peer.paired(host?0:1,accepted,failure->admissionResult(accepted,receipt,selected,failure));
                 },()->{
                     accepted.close();
                     if(pending==a){
@@ -199,16 +204,20 @@ final class ClassicLinkPanel {
             current=null;admission=null;
         }
     }
-    private void admissionResult(ClassicAsyncChannel expected,ClassicPermissionFence.Admission receipt,String failure){
+    private void admissionResult(ClassicAsyncChannel expected,ClassicPermissionFence.Admission receipt,
+                                 BluetoothDevice selected,String failure){
+        if(current!=expected||admission!=receipt)return;
         boolean permitted=usable()&&allowed();
-        if(!receipt.complete(current==expected&&admission==receipt,permitted,failure==null))return;
+        boolean bonded=permitted&&stillBonded(selected);
+        if(!receipt.complete(true,bonded,failure==null))return;
         if(receipt.ready()){
             if(dialog!=null&&dialog.isShowing())
                 dialog.setMessage("Cable conectado. Abre el multijugador por cable dentro del juego.");
             Toast.makeText(activity,"Bluetooth autorizado. Abre Link dentro del juego.",Toast.LENGTH_SHORT).show();
         }else{
             current=null;admission=null;expected.close();hideDialog();
-            if(permitted)message(failure!=null?failure:"Se perdió la conexión Bluetooth antes de iniciar Link.");
+            if(permitted)message(!bonded?"Ya no está disponible el emparejamiento de Link Bluetooth.":
+                failure!=null?failure:"Se perdió la conexión Bluetooth antes de iniciar Link.");
         }
     }
     private static void verify(BluetoothSocket socket,BluetoothDevice selected)throws IOException{
@@ -247,14 +256,18 @@ final class ClassicLinkPanel {
         return ClassicPermissionFence.invitationClipboard(dialog==prompting&&prompting.isShowing(),
             window!=null&&window.getDecorView().hasWindowFocus(),usable(),allowed());
     }
-    private boolean canApprove(Attempt a){
-        return ClassicPermissionFence.canApprove(usable(),allowed(),keepFresh(a),a.closed.get());
+    private static boolean stillBonded(BluetoothDevice selected){
+        return ClassicPermissionFence.stillBonded(()->selected.getBondState()==BluetoothDevice.BOND_BONDED);
+    }
+    private boolean canApprove(Attempt a,BluetoothDevice selected){
+        return ClassicPermissionFence.canApprove(usable(),allowed(),keepFresh(a),a.closed.get(),
+            ()->selected.getBondState()==BluetoothDevice.BOND_BONDED);
     }
     private boolean approve(Attempt a,BluetoothDevice selected){
         CountDownLatch completed=new CountDownLatch(1);
         AtomicBoolean yes=new AtomicBoolean();
         ui.post(()->{
-            if(!canApprove(a)){completed.countDown();return;}
+            if(!canApprove(a,selected)){completed.countDown();return;}
             final String name;
             try{name=label(selected);}
             catch(SecurityException changed){completed.countDown();return;}
@@ -263,7 +276,7 @@ final class ClassicLinkPanel {
                 .setMessage("¿Conectar con "+name+"?")
                 .setNegativeButton("Rechazar",null)
                 .setPositiveButton("Autorizar",(d,w)->
-                    yes.set(canApprove(a))).create();
+                    yes.set(canApprove(a,selected))).create();
             popup.setOnDismissListener(d->completed.countDown());showDialog(popup);
         });
         try{return completed.await(20,TimeUnit.SECONDS)&&yes.get()&&!a.closed.get()&&a.fresh();}
