@@ -63,11 +63,30 @@ final class DirectLanPanel {
         Thread t=new Thread(r,name);t.setDaemon(true);return t;
     }
     private void dismiss(){
-        if(dialog!=null){dialog.dismiss();dialog=null;}
+        AlertDialog retired=dialog;dialog=null;
+        if(retired!=null)retired.dismiss();
     }
     private void show(AlertDialog d){dismiss();dialog=d;d.show();}
+    private void showIdle(AlertDialog d){
+        d.setOnDismissListener(closed->{if(dialog==closed)dialog=null;});
+        show(d);
+    }
     private void toast(String text){Toast.makeText(activity,text,Toast.LENGTH_LONG).show();}
-    private boolean current(Attempt p){return attempt==p&&!p.cancelled&&permitted.getAsBoolean()&&!activity.isDestroyed()&&!activity.isFinishing();}
+    private boolean foreground(){return permitted.getAsBoolean()&&!activity.isDestroyed()&&!activity.isFinishing();}
+    private boolean idle(){return attempt==null&&channel==null&&foreground();}
+    private boolean current(Attempt p){return attempt==p&&!p.cancelled&&foreground();}
+    private void fromIdleDialog(DialogInterface prompting,Local selected,Runnable action){
+        // Button callbacks may arrive after Android visually hides the dialog.
+        // Retire the exact owner before invoking actions or looking up a network.
+        DirectLanInvitationActions.finishCurrentDialog(dialog,prompting,this::idle,this::dismiss,()->{
+            if(dialog!=null||!idle())return false;
+            if(selected!=null&&!networkStillSelected(selected)){networkChanged();return false;}
+            return true;
+        },action);
+    }
+    private void cancelIdleDialog(DialogInterface prompting){
+        DirectLanInvitationActions.runCurrentDialog(dialog,prompting,this::idle,this::dismiss);
+    }
     private List<Local> networks(){
         ArrayList<Local> list=new ArrayList<>();
         ConnectivityManager cm=(ConnectivityManager)activity.getSystemService(Context.CONNECTIVITY_SERVICE);
@@ -100,7 +119,7 @@ final class DirectLanPanel {
         stop();networkChanged();return false;
     }
     void showMenu(){
-        if(!permitted.getAsBoolean())return;
+        if(!foreground())return;
         if(channel!=null&&channel.isClosed())stop();
         if(channel!=null||attempt!=null){
             DirectLanWire shownWire=channel;
@@ -116,22 +135,25 @@ final class DirectLanPanel {
             return;
         }
         if(DirectLanPresencePanel.supported()){
-            show(new AlertDialog.Builder(activity).setTitle("Cable Link por red local")
-                .setItems(new String[]{"Buscar personas","Mostrarme disponible","Crear invitación","Pegar invitación"},(d,i)->{
-                    if(i<2)openPresence(i==1);
-                    else selectNetwork(i==2);
-                }).setNegativeButton("Volver",null)
-                .setNeutralButton("Desactivar Link",(d,w)->disable.run()).create());
+            showIdle(new AlertDialog.Builder(activity).setTitle("Cable Link por red local")
+                .setItems(new String[]{"Buscar personas","Mostrarme disponible","Crear invitación","Pegar invitación"},(d,i)->
+                    fromIdleDialog(d,null,()->{
+                        if(i<2)openPresence(i==1);
+                        else selectNetwork(i==2);
+                    })).setNegativeButton("Volver",(d,w)->cancelIdleDialog(d))
+                .setOnCancelListener(this::cancelIdleDialog)
+                .setNeutralButton("Desactivar Link",(d,w)->fromIdleDialog(d,null,disable)).create());
             return;
         }
-        show(new AlertDialog.Builder(activity).setTitle("Cable Link por red local")
+        showIdle(new AlertDialog.Builder(activity).setTitle("Cable Link por red local")
             .setMessage("Conecta ambos Android a la misma red. Solo se comunican las señales del cable GBA y los datos que el propio juego envía por ese cable.")
-            .setNeutralButton("Desactivar Link",(d,w)->disable.run())
-            .setNegativeButton("Pegar invitación",(d,w)->selectNetwork(false))
-            .setPositiveButton("Crear invitación",(d,w)->selectNetwork(true)).create());
+            .setNeutralButton("Desactivar Link",(d,w)->fromIdleDialog(d,null,disable))
+            .setOnCancelListener(this::cancelIdleDialog)
+            .setNegativeButton("Pegar invitación",(d,w)->fromIdleDialog(d,null,()->selectNetwork(false)))
+            .setPositiveButton("Crear invitación",(d,w)->fromIdleDialog(d,null,()->selectNetwork(true))).create());
     }
     private void openPresence(boolean available){
-        if(!permitted.getAsBoolean())return;
+        if(!idle())return;
         List<Local> wifi=networks();
         // Never advertise/browse on an ambiguous or non-Wi-Fi network.
         if(wifi.size()!=1){toast("Se requiere una sola conexión Wi‑Fi local para buscar. Puedes usar una invitación manual.");return;}
@@ -144,17 +166,23 @@ final class DirectLanPanel {
         presencePanel.show(available);
     }
     private void selectNetwork(boolean host){
-        if(!permitted.getAsBoolean())return;
+        if(!idle())return;
         List<Local> local=networks();
         if(local.isEmpty()){toast("No encontré una red Wi‑Fi local IPv4");return;}
         if(local.size()==1){pick(local.get(0),host);return;}
         String[] choices=new String[local.size()];
         for(int i=0;i<choices.length;i++)choices[i]=local.get(i).address.getHostAddress();
-        show(new AlertDialog.Builder(activity).setTitle("Elige la IP de tu red local")
-            .setItems(choices,(d,i)->pick(local.get(i),host)).setNegativeButton("Volver",null).create());
+        showIdle(new AlertDialog.Builder(activity).setTitle("Elige la IP de tu red local")
+            .setItems(choices,(d,i)->fromIdleDialog(d,null,()->{
+                if(i<0||i>=local.size())return;
+                Local selected=local.get(i);
+                if(!networkStillSelected(selected)){networkChanged();return;}
+                pick(selected,host);
+            })).setNegativeButton("Volver",(d,w)->cancelIdleDialog(d))
+            .setOnCancelListener(this::cancelIdleDialog).create());
     }
     private void pick(Local local,boolean host){
-        if(!permitted.getAsBoolean())return;
+        if(!idle())return;
         if(host){begin(local,null);return;}
         EditText code=new EditText(activity);code.setSingleLine(true);
         code.setInputType(InputType.TYPE_CLASS_TEXT|InputType.TYPE_TEXT_FLAG_NO_SUGGESTIONS|
@@ -162,26 +190,25 @@ final class DirectLanPanel {
         code.setHint("gbalink1:…");
         android.widget.LinearLayout box=new android.widget.LinearLayout(activity);
         box.setPadding(24,0,24,0);box.addView(code,new android.widget.LinearLayout.LayoutParams(-1,-2));
-        show(new AlertDialog.Builder(activity).setTitle("Pega la invitación")
-            .setView(box).setNegativeButton("Volver",null)
-            .setPositiveButton("Unirme",(d,w)->{
+        showIdle(new AlertDialog.Builder(activity).setTitle("Pega la invitación")
+            .setView(box).setNegativeButton("Volver",(d,w)->cancelIdleDialog(d))
+            .setOnCancelListener(this::cancelIdleDialog)
+            .setPositiveButton("Unirme",(d,w)->fromIdleDialog(d,local,()->{
                 try{begin(local,DirectLanTls.parse(code.getText().toString()));}
                 catch(Exception ex){toast("Invitación local inválida");}
-            }).create());
+            })).create());
     }
     // A queued status click must not carry over to a replacement dialog or cable.
     private boolean currentStatus(DialogInterface prompting,Attempt shownAttempt,DirectLanWire shownWire){
-        return dialog==prompting&&attempt==shownAttempt&&channel==shownWire
-            &&permitted.getAsBoolean()&&!activity.isDestroyed()&&!activity.isFinishing();
+        return dialog==prompting&&attempt==shownAttempt&&channel==shownWire&&foreground();
     }
     private void cancelPreparing(DialogInterface prompting,Attempt expected){
         // Android can dispatch a retired dialog's listener after replacement.
-        if(dialog==prompting&&attempt==expected)stop();
+        DirectLanInvitationActions.runCurrentDialog(dialog,prompting,()->current(expected),this::stop);
     }
     private void begin(Local local,DirectLanTls.Invite invite){
-        if(!permitted.getAsBoolean())return;
+        if(!idle())return;
         if(invite!=null&&!local.reaches(invite.addr)){toast("La invitación apunta a otra red local");return;}
-        if(attempt!=null||channel!=null)return;
         if(!networkStillSelected(local)){networkChanged();return;}
         Attempt p=new Attempt(work);attempt=p;
         show(new AlertDialog.Builder(activity).setTitle("Preparando Link local")

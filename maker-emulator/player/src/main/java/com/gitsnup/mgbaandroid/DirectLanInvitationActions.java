@@ -1,11 +1,24 @@
 package com.gitsnup.mgbaandroid;
 
+import java.util.function.BooleanSupplier;
+
 /** A one-use Wi-Fi invitation's callbacks belong to its original UI and attempt. */
 final class DirectLanInvitationActions {
     private DirectLanInvitationActions() {}
 
     static void run(boolean sameDialog, boolean currentAttempt, Runnable action) {
         if(sameDialog && currentAttempt)action.run();
+    }
+    /** Check the owning token before any policy or effect, including a network lookup. */
+    static void runCurrentDialog(Object owned,Object clicked,BooleanSupplier usable,Runnable action) {
+        if(owned!=null && owned==clicked && usable.getAsBoolean())action.run();
+    }
+    static void finishCurrentDialog(Object owned,Object clicked,BooleanSupplier usable,Runnable retire,
+                                    BooleanSupplier stillUsable,Runnable action) {
+        runCurrentDialog(owned,clicked,usable,()->{
+            retire.run();
+            if(stillUsable.getAsBoolean())action.run();
+        });
     }
     /** UI-owned handle; removes the queued task without disturbing active I/O. */
     static final class WorkSlot {

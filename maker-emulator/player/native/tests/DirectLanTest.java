@@ -51,10 +51,12 @@ public final class DirectLanTest {
     }
     private static final class AuthorizedPair implements AutoCloseable {
         final DirectLanWire here,other;
+        final String invite;
         AuthorizedPair(InetAddress local,KeyManager[] keys,X509Certificate cert,ExecutorService worker)
                 throws Exception{
             try(DirectLanTls.Host listener=new DirectLanTls.Host(local,keys,cert,true)){
                 Future<DirectLanTls.AuthorizedStream> accepted=worker.submit(()->listener.acceptChannel(()->true));
+                invite=listener.invite.encode();
                 other=new DirectLanWire(DirectLanTls.joinChannel(listener.invite));
                 try{here=new DirectLanWire(accepted.get(8,TimeUnit.SECONDS));}
                 catch(Exception ex){other.close();throw ex;}
@@ -103,6 +105,70 @@ public final class DirectLanTest {
             same(probe,received[0]);
         }
         System.out.println("PASS authorized Wi-Fi EOF before/during UI handoff, stale tickets and live replacement");
+    }
+    private static void queuedWifiDialogActions(InetAddress local,KeyManager[] keys,
+            X509Certificate cert,ExecutorService worker)throws Exception{
+        Object menu=new Object(),chooser=new Object(),paste=new Object(),later=new Object();
+        Object[] dialog={menu};
+        boolean[] idle={true},endpoint={true};
+        AtomicInteger policies=new AtomicInteger(),lookup=new AtomicInteger(),parse=new AtomicInteger();
+        AtomicInteger retireCount=new AtomicInteger(),joined=new AtomicInteger();
+        Runnable retire=()->{dialog[0]=null;retireCount.incrementAndGet();};
+        java.util.function.BooleanSupplier usable=()->{policies.incrementAndGet();return idle[0];};
+        java.util.function.BooleanSupplier selected=()->{
+            if(dialog[0]!=null||!idle[0])return false;
+            lookup.incrementAndGet();return endpoint[0];
+        };
+        try(AuthorizedPair replacement=new AuthorizedPair(local,keys,cert,worker)){
+            Runnable disable=()->DirectLanInvitationActions.finishCurrentDialog(dialog[0],menu,usable,retire,
+                ()->dialog[0]==null&&idle[0],replacement.here::close);
+            Runnable pick=()->DirectLanInvitationActions.finishCurrentDialog(dialog[0],chooser,usable,retire,
+                selected,()->dialog[0]=paste);
+            Runnable join=()->DirectLanInvitationActions.finishCurrentDialog(dialog[0],paste,usable,retire,
+                selected,()->{
+                    // Read and parse the captured input only after the exact dialog is consumed.
+                    parse.incrementAndGet();
+                    try{ok(DirectLanTls.parse(replacement.invite.replace("127.0.0.1","192.168.43.7")).addr.isSiteLocalAddress());}
+                    catch(IOException ex){throw new AssertionError("current invite failed the production parser",ex);}
+                    joined.incrementAndGet();
+                });
+            Runnable cancel=()->DirectLanInvitationActions.runCurrentDialog(dialog[0],paste,usable,retire);
+            dialog[0]=later;
+            disable.run();pick.run();join.run();cancel.run();
+            ok(dialog[0]==later&&!replacement.here.isClosed()
+                &&policies.get()==0&&lookup.get()==0&&parse.get()==0&&retireCount.get()==0);
+            // With the correct dialog but a background/new attempt, even a
+            // network lookup or read of the invitation is out of scope.
+            dialog[0]=paste;idle[0]=false;
+            join.run();cancel.run();
+            ok(dialog[0]==paste&&policies.get()==2&&lookup.get()==0&&parse.get()==0);
+            idle[0]=true;
+            cancel.run();join.run();cancel.run();
+            ok(dialog[0]==null&&retireCount.get()==1&&lookup.get()==0&&parse.get()==0);
+            // A changed Wi-Fi endpoint cannot use clipboard/text prepared for
+            // the previous location. No parse or reconnect after the recheck.
+            dialog[0]=paste;endpoint[0]=false;
+            join.run();join.run();
+            ok(dialog[0]==null&&retireCount.get()==2&&lookup.get()==1&&parse.get()==0);
+            endpoint[0]=true;dialog[0]=chooser;
+            DirectLanInvitationActions.finishCurrentDialog(dialog[0],chooser,usable,
+                ()->dialog[0]=later,selected,()->{throw new AssertionError("reentrant replacement executed old choice");});
+            ok(dialog[0]==later&&lookup.get()==1);
+            dialog[0]=chooser;pick.run();
+            ok(dialog[0]==paste&&lookup.get()==2&&retireCount.get()==3);
+            // A current deferred tap still works when Android no longer
+            // paints its alert. Visible state is deliberately not a policy.
+            join.run();join.run();
+            ok(joined.get()==1&&parse.get()==1&&lookup.get()==3&&retireCount.get()==4);
+            DirectLanWire.Event probe=new DirectLanWire.Event(1,33,1,0x55ac,2);
+            ok(replacement.other.send(probe));
+            DirectLanWire.Event[] received={null};
+            waitFor(()->(received[0]=replacement.here.poll())!=null);
+            same(probe,received[0]);
+            dialog[0]=menu;disable.run();
+            ok(replacement.here.isClosed()&&dialog[0]==null&&retireCount.get()==5);
+        }
+        System.out.println("PASS stale/manual Wi-Fi menu, network and paste callbacks cannot act on replacement");
     }
     private static void optInAndSubnet() throws Exception {
         DirectLanOptIn setup=new DirectLanOptIn(false);
@@ -344,6 +410,7 @@ public final class DirectLanTest {
         try{
             legacyCompatibility(localhost,km.getKeyManagers(),cert,e);
             wifiHandoffRejectsAuthorizedEOF(localhost,km.getKeyManagers(),cert,e);
+            queuedWifiDialogActions(localhost,km.getKeyManagers(),cert,e);
             try(DirectLanTls.Host h=new DirectLanTls.Host(localhost,km.getKeyManagers(),cert,true)){
                 final String code=h.invite.encode();
                 for(String bad:new String[]{code,code.replace("127.0.0.1","8.8.8.8"),
