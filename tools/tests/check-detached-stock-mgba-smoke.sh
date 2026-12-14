@@ -55,6 +55,7 @@ case $mode in
         if [[ $mode == extended ]]; then
             bash "$here/../../experiments/arm7-user-bank-transfers/check.sh" "$core"
             bash "$here/../../experiments/arm7-status-return/check.sh" "$core"
+            bash "$here/../../experiments/arm7-status-return-thumb/check.sh" "$core"
         fi
         echo 'PASS detached stock CPU/BIOS matrix';;
 esac
@@ -70,6 +71,7 @@ case $mode in
             oracle bg-enable-cpu-phase-mgba.c detached-bg-enable-cpu-phase.js
             oracle oam-hblank-cpu-phase-mgba.c detached-oam-hblank-cpu-phase.js
             oracle vram-hblank-cpu-phase-mgba.c detached-vram-hblank-cpu-phase.js
+            oracle obj-mosaic-width-mgba.c detached-obj-mosaic-width.js
         fi
         echo 'PASS detached stock PPU matrix';;
 esac
