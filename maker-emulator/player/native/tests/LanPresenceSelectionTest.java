@@ -39,6 +39,20 @@ public final class LanPresenceSelectionTest {
         presence.lost(first,ID,"Jugador B");
         check(!presence.selected(renamed)&&presence.select(ID)!=null,
             "old search selection/loss cannot affect fresh search");
+        long acceptedEpoch=epoch[0];
+        now[0]+=LanPresence.WINDOW_MS-1;
+        check(!presence.searching(first)&&presence.searching(acceptedEpoch),
+            "only the exact active search may publish a result");
+        presence.lost(acceptedEpoch,ID,"Jugador B");
+        check(presence.searching(acceptedEpoch),
+            "a valid acknowledgment still counts when its peer stops advertising");
+        now[0]++;
+        check(!presence.searching(acceptedEpoch),
+            "queued acknowledgment loses authority at the deadline without a previous tick");
+        check(presence.consent(LanPresence.Mode.SEARCH,true,true,true),"new search after expired result");
+        check(!presence.searching(acceptedEpoch)&&presence.searching(epoch[0]),
+            "old result cannot stop the replacement");
+        presence.heardUntilLost(epoch[0],ID,"Jugador B");
         LanPresence.Row last=presence.select(ID);
         now[0]+=LanPresence.WINDOW_MS;
         check(!presence.selected(last),"selection expired with its search window");

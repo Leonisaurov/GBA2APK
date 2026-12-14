@@ -51,6 +51,10 @@ final class LanPresence {
         rows.values().removeIf(r->now>=r.deadline);
     }
     long deadline() { return deadline; }
+    boolean searching(long callbackEpoch) {
+        tick();
+        return epoch==callbackEpoch&&mode==Mode.SEARCH;
+    }
     boolean available(long callbackEpoch) {
         tick();
         return epoch==callbackEpoch&&mode==Mode.AVAILABLE;

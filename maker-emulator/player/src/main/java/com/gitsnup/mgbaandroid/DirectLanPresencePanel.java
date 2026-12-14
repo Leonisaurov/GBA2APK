@@ -157,20 +157,29 @@ final class DirectLanPresencePanel {
                         for(InetAddress ip:s.getHostAddresses())if(ip instanceof Inet4Address&&subnet.test(ip)){target=ip;break;}
                     }
                     if(!(target instanceof Inet4Address)||!target.isSiteLocalAddress()||target.equals(address)||!subnet.test(target)){failed();return;}
-                    query(ticket,target,s.getPort(),id);
+                    query(current,ticket,target,s.getPort(),id);
                 }
             });
             handler.postDelayed(()->{if(ticket==attempt&&outgoing==null)failed();},4000);
         }catch(RuntimeException failure){failed();}
     }
-    private void query(int ticket,InetAddress target,int port,String id){
+    private boolean ownsOutgoing(Lease current,int ticket,DirectLanTls.AttemptSocket socket){
+        return lease==current&&ticket==attempt&&outgoing==socket;
+    }
+    private boolean currentSearch(Lease current){
+        if(stillLocal.getAsBoolean()&&presence.searching(current.epoch))return true;
+        stop();return false;
+    }
+    private void query(Lease current,int ticket,InetAddress target,int port,String id){
         DirectLanTls.AttemptSocket open=new DirectLanTls.AttemptSocket();outgoing=open;
         Thread worker=new Thread(()->{
             try{
                 int result=DirectLanRequest.send(target,port,id,network.getSocketFactory(),subnet,open);
                 handler.post(()->{
-                    if(ticket!=attempt||!stillLocal.getAsBoolean())return;
-                    outgoing=null;attempt++;
+                    if(!ownsOutgoing(current,ticket,open)||!currentSearch(current))return;
+                    // The peer may stop advertising after accepting; admission
+                    // requires this search window, not continued peer visibility.
+                    outgoing=null;attempt++;until=0;
                     presence.stop();
                     if(result!=DirectLanRequest.ACCEPT){
                         stop();Toast.makeText(activity,result==DirectLanRequest.BUSY?"Esa persona no está disponible.":"Solicitud no aceptada.",Toast.LENGTH_LONG).show();return;
@@ -179,7 +188,7 @@ final class DirectLanPresencePanel {
                         .setMessage("Pídele su invitación por un canal conocido para verificar con quién te enlazas.")
                         .setNegativeButton("Cerrar",null).setPositiveButton("Pegar invitación",(d,w)->manualInvite.run()).create());
                 });
-            }catch(java.io.IOException|RuntimeException failure){handler.post(()->{if(ticket==attempt)failed();});}
+            }catch(java.io.IOException|RuntimeException failure){handler.post(()->{if(ownsOutgoing(current,ticket,open)&&currentSearch(current))failed();});}
         },"LinkKnockSend");
         worker.setDaemon(true);worker.start();
     }
@@ -229,15 +238,17 @@ final class DirectLanPresencePanel {
             .setNegativeButton("Cerrar",null).setPositiveButton("Crear invitación",(d,w)->createInvite.run()).create());
     }
     private void refresh(){
+        // Discovery can retire the lease on this same deadline before this runnable.
+        if(until!=0&&SystemClock.elapsedRealtime()>=until){stop();return;}
         if(lease==null)return;
-        if(!stillLocal.getAsBoolean()||SystemClock.elapsedRealtime()>=until){stop();return;}
+        if(!stillLocal.getAsBoolean()){stop();return;}
         handler.postDelayed(refresh,500);
     }
     private void failed(){
         stop();Toast.makeText(activity,"No se pudo usar la búsqueda local. Puedes usar una invitación manual.",Toast.LENGTH_LONG).show();
     }
     void stop(){
-        handler.removeCallbacks(refresh);attempt++;browsing=false;presence.stop();
+        handler.removeCallbacks(refresh);attempt++;until=0;browsing=false;presence.stop();
         DirectLanTls.AttemptSocket socket=outgoing;outgoing=null;if(socket!=null)socket.stop();
         AlertDialog old=dialog;dialog=null;if(old!=null)old.dismiss();
     }
