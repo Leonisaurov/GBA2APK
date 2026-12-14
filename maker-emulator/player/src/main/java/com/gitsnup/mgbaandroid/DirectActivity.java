@@ -508,12 +508,17 @@ public final class DirectActivity extends Activity implements InputManager.Input
             if(display!=null)display.invalidate();
             return true;
         }
-        int fallback=androidKey(e.getKeyCode());
-        int bit=gamepad==null?fallback:gamepad.button(e,fallback);
-        if(bit==0)return super.dispatchKeyEvent(e);
         boolean down=action==KeyEvent.ACTION_DOWN;
         boolean hid=e.isFromSource(InputDevice.SOURCE_GAMEPAD)||e.isFromSource(InputDevice.SOURCE_JOYSTICK)
             ||GamepadBindings.eligible(e);
+        if(down&&(!hid||e.isCanceled())&&active&&hasWindowFocus()&&
+                input.consumeHeldHidFallbackDown(e.getDeviceId(),e.getKeyCode(),e.getDownTime(),e.isCanceled())){
+            if(display!=null)display.invalidate();
+            return true;
+        }
+        int fallback=androidKey(e.getKeyCode());
+        int bit=gamepad==null?fallback:gamepad.button(e,fallback);
+        if(bit==0)return super.dispatchKeyEvent(e);
         if(hid){
             if(!active||!hasWindowFocus())return super.dispatchKeyEvent(e);
             boolean accepted=input.hidKey(e.getDeviceId(),e.getKeyCode(),e.getDownTime(),down,

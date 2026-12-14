@@ -393,6 +393,48 @@ public final class DirectLanTest {
         }
         System.out.println("PASS same TCP consent admitted before, rejected at original discovery deadline");
     }
+    private static void completedDiscoveryRetiresOldWindow(InetAddress loop)throws Exception {
+        String id="0123456789abcdef0123456789abcdef";
+        DirectLanRequest.Host[] listener={null};
+        long[] now={105},epoch={0},timeout={0};
+        AtomicInteger stopped=new AtomicInteger(),shown=new AtomicInteger(),actions=new AtomicInteger();
+        Object old=new Object(),fresh=new Object(),stale=new Object();
+        Object[] dialog={old};
+        LanPresence presence=new LanPresence(new LanPresence.Port(){
+            @Override public void start(LanPresence.Mode mode,long generation){epoch[0]=generation;}
+            @Override public void stop(long generation){if(listener[0]!=null)listener[0].close();}
+        },()->now[0]);
+        ok(presence.consent(LanPresence.Mode.AVAILABLE,true,true,true));
+        long original=timeout[0]=presence.deadline();long window=epoch[0];
+        CountDownLatch accepted=new CountDownLatch(1);
+        try(DirectLanRequest.Host host=new DirectLanRequest.Host(loop,id,loop::equals,
+                peer->true,yes->{if(yes)accepted.countDown();})){
+            listener[0]=host;
+            ok(DirectLanRequest.send(loop,host.port(),id,SocketFactory.getDefault(),loop::equals,
+                    new DirectLanTls.AttemptSocket())==DirectLanRequest.ACCEPT);
+            ok(accepted.await(2,TimeUnit.SECONDS));
+            now[0]=original-1;
+            Runnable retire=()->{presence.stop();timeout[0]=0;dialog[0]=null;stopped.incrementAndGet();};
+            Runnable show=()->{
+                if(!host.server.isClosed()||timeout[0]!=0)throw new AssertionError("result still owns advertisement or timer");
+                dialog[0]=fresh;shown.incrementAndGet();
+            };
+            ok(presence.finishAccepted(window,LanPresence.Mode.AVAILABLE,retire,show));
+            now[0]=original;
+            presence.tick();
+            ok(dialog[0]==fresh&&shown.get()==1&&stopped.get()==1);
+            ok(!presence.finishAccepted(window,LanPresence.Mode.AVAILABLE,retire,show));
+            DirectLanInvitationActions.finishCurrentDialog(dialog[0],stale,()->true,retire,()->true,actions::incrementAndGet);
+            ok(dialog[0]==fresh&&actions.get()==0);
+            DirectLanInvitationActions.finishCurrentDialog(dialog[0],fresh,()->true,retire,()->true,actions::incrementAndGet);
+            DirectLanInvitationActions.finishCurrentDialog(dialog[0],fresh,()->true,retire,()->true,actions::incrementAndGet);
+            ok(dialog[0]==null&&actions.get()==1&&stopped.get()==2);
+            ok(presence.consent(LanPresence.Mode.SEARCH,true,true,true));long replacement=epoch[0];
+            ok(!presence.finishAccepted(window,LanPresence.Mode.AVAILABLE,retire,show));
+            ok(presence.searching(replacement));
+        }
+        System.out.println("PASS localhost presence acceptance stops advertising before its result; old expiry/duplicate actions inert");
+    }
     public static void main(String[] args) throws Exception {
         KeyStore store=KeyStore.getInstance("PKCS12");char[] pass="lab-only-password".toCharArray();
         try(InputStream in=Files.newInputStream(Paths.get(args[0]))){store.load(in,pass);}
@@ -405,6 +447,7 @@ public final class DirectLanTest {
         withdrawnDiscoveryRequestDismissesUnansweredPrompt(localhost);
         declineOneDiscoveryRequestKeepsOriginalListener(localhost);
         completeInvitationHasOneDeadline(localhost);
+        completedDiscoveryRetiresOldWindow(localhost);
         cancelAndRetry(localhost,km.getKeyManagers(),cert);
         ExecutorService e=Executors.newSingleThreadExecutor();
         try{

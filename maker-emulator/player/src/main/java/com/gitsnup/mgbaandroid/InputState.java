@@ -104,6 +104,14 @@ public final class InputState {
         return true;
     }
 
+    // A fallback DOWN must not replace a held physical gesture's mapping.
+    // Cancel can retire that exact gesture even when there is no default bit.
+    synchronized boolean consumeHeldHidFallbackDown(int device,int code,long downTime,boolean canceled){
+        if(!heldHidGesture.containsKey(keyIdentity(device,code)))return false;
+        if(canceled)hidKey(device,code,downTime,true,0,true,0);
+        return true;
+    }
+
     /** A retired release/repeat cannot act on a fresh gamepad press with the same Android handle. */
     synchronized boolean hidKey(int device,int code,long downTime,boolean down,int repeat,boolean canceled,int bit){
         if(downTime<=hidWindowSince)return false;

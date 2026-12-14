@@ -59,6 +59,15 @@ final class LanPresence {
         tick();
         return epoch==callbackEpoch&&mode==Mode.AVAILABLE;
     }
+    boolean finishAccepted(long callbackEpoch,Mode expected,Runnable retire,Runnable showResult) {
+        tick();
+        if(mode==Mode.OFF||mode!=expected||epoch!=callbackEpoch)return false;
+        // Retire the whole search/advertisement and its timers before
+        // mounting an informational result that no longer owns any NSD.
+        retire.run();
+        showResult.run();
+        return true;
+    }
     void heard(long callbackEpoch,String id,String alias) {
         add(callbackEpoch,id,alias,false);
     }

@@ -70,7 +70,8 @@ final class DirectLanPresencePanel {
             AlertDialog ask=new AlertDialog.Builder(activity).setTitle("¿Mostrarte en esta red?")
                 .setMessage("En esta red aparecerás como "+alias+" por un minuto. No se enviará ninguna invitación.")
                 .setNegativeButton("Cancelar",null)
-                .setPositiveButton("Disponible",(d,w)->start(true,hex,alias)).create();
+                .setPositiveButton("Disponible",(d,w)->DirectLanInvitationActions.runCurrentDialog(
+                    dialog,d,stillLocal,()->start(true,hex,alias))).create();
             mount(ask);return;
         }
         start(false,null,null);
@@ -104,7 +105,7 @@ final class DirectLanPresencePanel {
         }catch(RuntimeException e){failed();return;}
         until=presence.deadline();
         if(!available)next.getListView().setOnItemClickListener((p,v,i,k)->{
-            Lease listLease=active;if(lease!=listLease)return;
+            Lease listLease=active;if(dialog!=next||lease!=listLease)return;
             List<LanPresence.Row> rows=presence.visible();
             if(i<0||i>=listLease.displayed.size())return;
             String selected=listLease.displayed.get(i);
@@ -114,7 +115,7 @@ final class DirectLanPresencePanel {
                 AlertDialog info=new AlertDialog.Builder(activity).setTitle(row.alias)
                     .setMessage("Nombre sin verificar. Enviar una solicitud no conecta el juego.")
                     .setNegativeButton("Cancelar",null)
-                    .setNeutralButton("Pegar invitación",(q,w)->manualInvite.run())
+                    .setNeutralButton("Pegar invitación",(q,w)->fromPresenceDialog(q,manualInvite))
                     .setPositiveButton("Enviar solicitud",(q,w)->{}).create();
                 mount(info);
                 // Keep the owning dialog alive until send() replaces it, rather than
@@ -179,14 +180,13 @@ final class DirectLanPresencePanel {
                     if(!ownsOutgoing(current,ticket,open)||!currentSearch(current))return;
                     // The peer may stop advertising after accepting; admission
                     // requires this search window, not continued peer visibility.
-                    outgoing=null;attempt++;until=0;
-                    presence.stop();
                     if(result!=DirectLanRequest.ACCEPT){
                         stop();Toast.makeText(activity,result==DirectLanRequest.BUSY?"Esa persona no está disponible.":"Solicitud no aceptada.",Toast.LENGTH_LONG).show();return;
                     }
-                    mount(new AlertDialog.Builder(activity).setTitle("Solicitud aceptada")
-                        .setMessage("Pídele su invitación por un canal conocido para verificar con quién te enlazas.")
-                        .setNegativeButton("Cerrar",null).setPositiveButton("Pegar invitación",(d,w)->manualInvite.run()).create());
+                    presence.finishAccepted(current.epoch,LanPresence.Mode.SEARCH,this::stop,()->
+                        mount(new AlertDialog.Builder(activity).setTitle("Solicitud aceptada")
+                            .setMessage("Pídele su invitación por un canal conocido para verificar con quién te enlazas.")
+                            .setNegativeButton("Cerrar",null).setPositiveButton("Pegar invitación",(d,w)->fromPresenceDialog(d,manualInvite)).create()));
                 });
             }catch(java.io.IOException|RuntimeException failure){handler.post(()->{if(ownsOutgoing(current,ticket,open)&&currentSearch(current))failed();});}
         },"LinkKnockSend");
@@ -232,10 +232,17 @@ final class DirectLanPresencePanel {
                 .setNegativeButton("Cerrar",null).create());
             return;
         }
-        presence.stop();
-        mount(new AlertDialog.Builder(activity).setTitle("Solicitud aceptada")
-            .setMessage("Crea una invitación y compártela por un canal conocido para establecer el Link seguro.")
-            .setNegativeButton("Cerrar",null).setPositiveButton("Crear invitación",(d,w)->createInvite.run()).create());
+        // The advertisement has ended. Do not let its original expiry
+        // close this informational result or continue watching the network.
+        presence.finishAccepted(receiver.epoch,LanPresence.Mode.AVAILABLE,this::stop,()->
+            mount(new AlertDialog.Builder(activity).setTitle("Solicitud aceptada")
+                .setMessage("Crea una invitación y compártela por un canal conocido para establecer el Link seguro.")
+                .setNegativeButton("Cerrar",null).setPositiveButton("Crear invitación",(d,w)->fromPresenceDialog(d,createInvite)).create()));
+    }
+    private void fromPresenceDialog(android.content.DialogInterface clicked,Runnable action){
+        // A queued result on an old picker must not start a new manual
+        // pairing or expose an invitation after this panel has been retired.
+        DirectLanInvitationActions.finishCurrentDialog(dialog,clicked,stillLocal,this::stop,stillLocal,action);
     }
     private void refresh(){
         // Discovery can retire the lease on this same deadline before this runnable.

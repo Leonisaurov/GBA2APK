@@ -38,6 +38,7 @@ public final class GamepadHeldGestureTest {
         touchAfterPadDetach();
         replacementDownAfterMissingUp();
         releaseWithoutSourceOrMapping();
+        fallbackDownDuringOwnedGesture();
         System.out.println("PASS gamepad held gesture ownership on logically recycled IDs");
     }
     private static void sharedButtonAtDisconnect(){
@@ -179,6 +180,33 @@ public final class GamepadHeldGestureTest {
         s.disconnect(7,204);
         require(!s.consumeHeldHidRelease(7,97,203,false)&&s.frame()==0,
             "detach retires mapping, edge and exact ownership");
+    }
+    private static void fallbackDownDuringOwnedGesture(){
+        InputState old=new InputState();
+        old.hidKey(7,96,101,true,0,false,B);
+        old.frame();
+        old.key(7,96,A); // A source-less repeat was routed through keyboard fallback.
+        require(old.frame()==A,"legacy fallback overwrites the held remap with the default button");
+
+        InputState s=new InputState();
+        s.hidKey(7,96,101,true,0,false,B);
+        s.key(8,32,L);
+        require(s.frame()==(B|L),"pad and keyboard held");
+        require(s.consumeHeldHidFallbackDown(7,96,101,false)&&s.frame()==(B|L),
+            "source-less repeat must not change the active mapping");
+        require(s.consumeHeldHidFallbackDown(7,96,100,true)&&s.frame()==(B|L),
+            "older canceled DOWN cannot steal the current gesture");
+        require(s.consumeHeldHidFallbackDown(7,96,101,true)&&s.frame()==L,
+            "exact canceled DOWN retires the owned gesture even with no fallback mapping");
+        require(!s.consumeHeldHidFallbackDown(8,32,101,false),"normal keyboard still handled independently");
+        s.key(8,32,0);
+        require(s.frame()==0,"keyboard releases normally");
+
+        s.hidKey(7,97,103,true,0,false,R);
+        require(s.consumeHeldHidFallbackDown(7,97,103,true)&&s.frame()==0,
+            "exact cancellation before first frame revokes the provisional pulse");
+        require(!s.consumeHeldHidFallbackDown(7,97,103,false),"nothing left to consume after release");
+        require(s.hidKey(7,97,104,true,0,false,R)&&s.frame()==R,"next real HID gesture still accepted");
     }
     private static void replacementDownAfterMissingUp(){
         InputState s=new InputState();
