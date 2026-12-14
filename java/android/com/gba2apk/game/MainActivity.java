@@ -80,8 +80,14 @@ public final class MainActivity extends Activity {
                 new Game.AudioResources(){
                     public InputStream open(String name)throws IOException{return getAssets().open(name);}
                 });
-            saveFile=new AtomicFile(new File(getFilesDir(),Program.ROM_SHA256+".sav"));
-            try{game.loadSave(read(saveFile.openRead()));}
+            File legacySave=new File(getFilesDir(),Program.ROM_SHA256+".sav");
+            saveFile=new AtomicFile(game.hasSram32()?new File(getFilesDir(),Program.ROM_SHA256+".sram32.sav"):legacySave);
+            try{
+                try{game.loadSave(read(saveFile.openRead()));}
+                catch(FileNotFoundException initial){
+                    if(game.hasSram32())game.loadSave(read(new AtomicFile(legacySave).openRead()));
+                }
+            }
             catch(FileNotFoundException initial){/* fresh game */}
             catch(IOException|IllegalArgumentException bad){android.util.Log.w("GBA2APK","Guardado inválido",bad);}
             durable=game.save();

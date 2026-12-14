@@ -54,6 +54,14 @@ const javaPos = process.argv.indexOf("--java-dir");
 const javaDir = javaPos < 0 ? null : process.argv[javaPos + 1];
 if(rootedWram)rootedWram.requireStageOutput(javaDir,wramBase?"base":"trial");
 const noCartridge = process.argv.includes("--no-cartridge");
+const sram32=process.argv.includes("--sram32");
+if(sram32){
+  if(!noCartridge||!javaDir||javaDir.startsWith("--"))
+    throw Error("--sram32 requiere Java sin cartucho");
+  const markers=require("./java_backend").saveMedia(rom,true).markers;
+  if(!markers.some(m=>m.marker==="SRAM_V")||markers.some(m=>m.kind!==0))
+    throw Error("--sram32 requiere marcador SRAM_V sin marcadores Flash o EEPROM");
+}
 const headlessQuiet=process.argv.includes("--headless-quiet-checkpoints");
 if(headlessQuiet&&(!noCartridge||!javaDir))
   throw Error("--headless-quiet-checkpoints requiere Java sin cartucho (solo JVM de pruebas)");
@@ -6152,7 +6160,7 @@ ${musicSource}
   if(wramAdmitted)blocks.splice(0,blocks.length,...wramPlan.blocks);
   const rootedFastSetStage=rootedFastSetCli?.stage(rom,blocks);
   require("./java_backend")(javaDir, rom, entryTarget, blocks, noCartridge, cartFetchTiming,
-    !!(stackFlashLoops&&stackFlashLoops.kinds.size),stringResources,scopedStrings.copies,cpuCheckpoints,irqScalarBoundaries,irqTimerMmioBoundaries,experimentalLeaf,mixedTimerPrefix,wramAdmitted,workramBeatAccounting,strictHighCpuReads,observeHalfwordBoundaries,observeHalfwordBusTiming,observeThumbBranchRefill,observeArmBranchRefill,observeArmCallRefill);
+    !!(stackFlashLoops&&stackFlashLoops.kinds.size),stringResources,scopedStrings.copies,cpuCheckpoints,irqScalarBoundaries,irqTimerMmioBoundaries,experimentalLeaf,mixedTimerPrefix,wramAdmitted,workramBeatAccounting,strictHighCpuReads,observeHalfwordBoundaries,observeHalfwordBusTiming,observeThumbBranchRefill,observeArmBranchRefill,observeArmCallRefill,sram32);
   if(wramAdmitted)rootedWram.emitRegistration(javaDir,wramPlan);
   if(quietModule){
     const programFile=path.join(javaDir,"Program.java");
@@ -6287,7 +6295,8 @@ ${musicSource}
       rom,blocks,erasedTail,limit:maxBlocks,pending:pendingDirectAtLimit,discarded,
       emit:(dir,candidateBlocks)=>require("./java_backend")(dir,rom,entryTarget,candidateBlocks,noCartridge,cartFetchTiming,
         !!(stackFlashLoops&&stackFlashLoops.kinds.size),stringResources,scopedStrings.copies,cpuCheckpoints,
-        irqScalarBoundaries,irqTimerMmioBoundaries,experimentalLeaf,mixedTimerPrefix,false,workramBeatAccounting)
+        irqScalarBoundaries,irqTimerMmioBoundaries,experimentalLeaf,mixedTimerPrefix,false,workramBeatAccounting,
+        false,false,false,false,false,false,sram32)
     });
     summary.armSoftwareBurstCopy=require("./arm-burst-audit").inventory(rom,entryTarget,blocks);
     const ramBiosByService={};
@@ -6340,7 +6349,7 @@ ${musicSource}
       scope:"guarded original Thumb data reads with independently rooted BIOS asset provenance; not executable RAM admission",
       rows:typedCountedBiosRows
     };
-    summary.saveMedia=require("./java_backend").saveMedia(rom,noCartridge);
+    summary.saveMedia=require("./java_backend").saveMedia(rom,noCartridge,sram32);
     summary.timing={model:cartFetchTiming?"unbuffered-cart-fetch":"approximate-block-budget",cycleExact:false};
     if(workramBeatAccounting)summary.workramBeatAccounting={scope:"aligned scalar WRAM transfers from WS0, no prefetch or delivery",deviceRetirement:"legacy-block-boundary"};
     if(iwramByteCopyTiming)summary.timing={model:"iwram-arm-byte-copy-retire",

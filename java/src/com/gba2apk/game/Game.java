@@ -41,7 +41,7 @@ public final class Game {
     private transient MultiplayerSession sioSession;
     final byte[] rom, ewram=new byte[0x40000], iwram=new byte[0x8000], io=new byte[0x400],
         palette=new byte[1024], vram=new byte[0x18000], oam=new byte[1024], save;
-    private final boolean flash,serialEeprom;
+    private final boolean flash,serialEeprom,sram32;
     private int eepromBytes,eepromReadPage=-1,eepromPreferredBytes=512;
     private int flashBank, flashUnlock, flashNext;
     private boolean flashId, flashErase;
@@ -145,7 +145,8 @@ public final class Game {
         flash=Program.NO_CARTRIDGE?Program.SAVE_KIND==1||Program.SAVE_KIND==2:
             large||hasMarker(rom,"FLASH512_V")||hasMarker(rom,"FLASH_V");
         serialEeprom=Program.NO_CARTRIDGE?Program.SAVE_KIND==3:!flash&&hasMarker(rom,"EEPROM_V");
-        save=new byte[serialEeprom?8192:large?0x20000:0x10000];
+        sram32=Program.NO_CARTRIDGE&&Program.SAVE_KIND==4;
+        save=new byte[serialEeprom?8192:sram32?0x8000:large?0x20000:0x10000];
         Arrays.fill(save,(byte)255);
         sp[0x13]=0x03007fe0; sp[0x12]=0x03007fa0;
         R[13]=0x03007f00; R[15]=Program.ENTRY;
@@ -176,6 +177,7 @@ public final class Game {
     public int[] pixels(){return rgb.clone();}
     public byte[] save(){return serialEeprom?Arrays.copyOf(save,eepromBytes==0?eepromPreferredBytes:eepromBytes):save.clone();}
     boolean hasEeprom(){return serialEeprom;}
+    boolean hasSram32(){return sram32;}
     public void loadSave(byte[] bytes) {
         if(serialEeprom){
             if(bytes.length!=512&&bytes.length!=8192)throw new IllegalArgumentException("Guardado EEPROM: tamaño incorrecto");
@@ -187,7 +189,16 @@ public final class Game {
             eepromReadPage=-1;
             return;
         }
-        if(bytes.length!=save.length)throw new IllegalArgumentException("Guardado: tamaño incorrecto");
+        if(sram32&&bytes.length==0x10000){
+            // Only compact legacy saves with no independent upper payload.
+            boolean upperErased=true,upperMirrored=true;
+            for(int i=0;i<0x8000;i++){
+                upperErased&=bytes[i+0x8000]==(byte)255;
+                upperMirrored&=bytes[i+0x8000]==bytes[i];
+            }
+            if(!upperErased&&!upperMirrored)
+                throw new IllegalArgumentException("Guardado SRAM de 64 KiB con dos mitades distintas");
+        }else if(bytes.length!=save.length)throw new IllegalArgumentException("Guardado: tamaño incorrecto");
         revokeQueuedTileReceipts();
         System.arraycopy(bytes,0,save,0,save.length);
     }
@@ -1652,13 +1663,13 @@ public final class Game {
     }
     private int saveRead(int a){
         if(serialEeprom)return 255;
-        int off=a&0xffff;
+        int off=a&(sram32?0x7fff:0xffff);
         if(flash&&flashId&&off<2)return off==0 ? 0xc2 : save.length>65536 ? 0x09 : 0x1c;
         return save[flashBank*65536+off]&255;
     }
     private void saveWrite(int a,int val){
         if(serialEeprom)return;
-        int x=a&0xffff;val&=255;
+        int x=a&(sram32?0x7fff:0xffff);val&=255;
         if(!flash){save[x]=(byte)val;return;}
         if(flashNext==0xa0){save[flashBank*65536+x]&=(byte)val;flashNext=0;return;}
         if(flashNext==0xb0){

@@ -12,7 +12,7 @@ function saveKind(rom){
   for(const [marker,kind] of SAVE_MARKERS)if(kind!==0&&rom.indexOf(marker)>=0)return kind;
   return 0;
 }
-function saveMedia(rom,detached){
+function saveMedia(rom,detached,sram32=false){
   const markers=[];
   for(const [marker,kind] of SAVE_MARKERS){
     const offset=rom.indexOf(marker);
@@ -20,7 +20,8 @@ function saveMedia(rom,detached){
   }
   const kinds=new Set(markers.map(row=>row.kind));
   return {scope:"ASCII SDK markers only; no save-protocol, capacity handshake or physical chip verified",
-    detachedSaveKind:detached?(markers[0]?.kind??0):null,markers,
+    detachedSaveKind:detached?(sram32?4:(markers[0]?.kind??0)):null,markers,
+    ...(detached&&sram32?{explicitSramBytes:32768}:{}),
     status:kinds.size>1?"conflicting-markers":kinds.size?"marker-only":"no-marker"};
 }
 
@@ -379,7 +380,7 @@ function workramBeatOperation(rom,off,thumb){
   return kind&&((op>>>16)&15)<13&&((op>>>12)&15)<13&&(op&15)<13?kind:null;
 }
 
-module.exports = function emit(dir, rom, entry, blocks, noCartridge, cartFetchTiming, stackFlashLoops=false,strings=[],stringCopies=[],cpuCheckpoints=false,irqScalarBoundaries=false,irqTimerMmioBoundaries=false,experimentalLeaf=null,mixedTimerPrefix=false,fragmentedThumbEntry=false,workramBeatAccounting=false,strictHighCpuReads=false,observeHalfwordBoundaries=false,observeHalfwordBusTiming=false,observeThumbBranchRefill=false,observeArmBranchRefill=false,observeArmCallRefill=false) {
+module.exports = function emit(dir, rom, entry, blocks, noCartridge, cartFetchTiming, stackFlashLoops=false,strings=[],stringCopies=[],cpuCheckpoints=false,irqScalarBoundaries=false,irqTimerMmioBoundaries=false,experimentalLeaf=null,mixedTimerPrefix=false,fragmentedThumbEntry=false,workramBeatAccounting=false,strictHighCpuReads=false,observeHalfwordBoundaries=false,observeHalfwordBusTiming=false,observeThumbBranchRefill=false,observeArmBranchRefill=false,observeArmCallRefill=false,sram32=false) {
   if(fragmentedThumbEntry&&(!noCartridge||experimentalLeaf))throw Error("Registro WRAM requiere Java ordinario sin cartucho");
   if(mixedTimerPrefix&&!irqTimerMmioBoundaries)throw Error("Prefijo mixto requiere límites de temporizador");
   if(experimentalLeaf&&irqTimerMmioBoundaries)throw Error("No se pueden combinar ambos modos experimentales");
@@ -509,7 +510,7 @@ module.exports = function emit(dir, rom, entry, blocks, noCartridge, cartFetchTi
     fs.writeFileSync(path.join(dir, `JavaBlock${i}.java`), src.join("\n"));
   }
   const sha = crypto.createHash("sha256").update(rom).digest("hex");
-  const storage=noCartridge?saveKind(rom):0;
+  const storage=noCartridge?(sram32?4:saveKind(rom)):0;
   // Binary partition by key: logarithmic routing between shards; no opcode fetch.
   const lookup=(lo,hi,checkpoint=false)=>{
     if (lo===hi) return `return JavaBlock${lo}.${checkpoint?"checkpoint(g,k,index)":"run(g, k)"};`;

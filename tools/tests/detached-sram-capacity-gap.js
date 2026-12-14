@@ -5,7 +5,9 @@ const assert=require("node:assert/strict"),fs=require("node:fs"),os=require("nod
 const root=path.resolve(__dirname,"../.."), java=process.env.JAVA_HOME?
     path.join(process.env.JAVA_HOME,"bin/java"):"java";
 const oracle=process.argv[2]&&path.resolve(process.argv[2]);
-if(!oracle||process.argv.length>3)throw Error("usage: node detached-sram-capacity-gap.js trusted-mGBA-libretro.so");
+const sram32=process.argv[3]==="--sram32";
+if(!oracle||process.argv.length!==(sram32?4:3))
+    throw Error("usage: node detached-sram-capacity-gap.js trusted-mGBA-libretro.so [--sram32]");
 const tmp=fs.mkdtempSync(path.join(os.tmpdir(),"gba-sram-size-"));
 const base=0x08000000,sink=0x02000940,mark=0x345ecb91;
 // The same SDK marker identifies SRAM code but cannot attest chip capacity.
@@ -80,10 +82,37 @@ function fixture(thumb,layout){
 const probe=`package com.gba2apk.game;
 final class SramCapacityGap {
     public static void main(String[] args) {
-        if(!Program.NO_CARTRIDGE||Program.SAVE_KIND!=0)throw new AssertionError("cartridge still present");
+        if(!Program.NO_CARTRIDGE||Program.SAVE_KIND!=${sram32?4:0})throw new AssertionError("cartridge still present");
         Game g=new Game(new byte[0]);
         g.stepLogicFrame(50000);
         for(int i=0;i<${cases.length*observations+1};i++)System.out.printf("%08x ",g.rw(0x02000940+i*4));
+        verifySaveFormat();
+    }
+    static void verifySaveFormat(){
+        Game g=new Game(new byte[0]);
+        byte[] saved=g.save();
+        int n=${sram32?32768:65536};
+        if(saved.length!=n||g.hasSram32()!=${sram32})throw new AssertionError("wrong save capacity");
+        java.util.Arrays.fill(saved,(byte)0x32);
+        g.loadSave(saved);
+        if(!java.util.Arrays.equals(saved,g.save()))throw new AssertionError("save round trip");
+        if(!g.hasSram32())return;
+        byte[] legacy=new byte[65536];
+        java.util.Arrays.fill(legacy,(byte)255);
+        java.util.Arrays.fill(legacy,0,32768,(byte)0xac);
+        byte[] want=java.util.Arrays.copyOf(legacy,32768);
+        g.loadSave(legacy);
+        if(!java.util.Arrays.equals(g.save(),want))throw new AssertionError("lossless erased conversion");
+        System.arraycopy(legacy,0,legacy,32768,32768);
+        g.loadSave(legacy);
+        if(!java.util.Arrays.equals(g.save(),want))throw new AssertionError("lossless mirror conversion");
+        legacy[32768]=(byte)0x37;
+        try{
+            g.loadSave(legacy);
+            throw new AssertionError("lossy conversion accepted");
+        }catch(IllegalArgumentException expected){
+            if(!java.util.Arrays.equals(g.save(),want))throw new AssertionError("lossy import modified state");
+        }
     }
 }`;
 const python=String.raw`
@@ -121,18 +150,46 @@ try {
             console.log("mGBA matches: "+label);
         }
         run(process.execPath,["tools/recompiler.js",cart,"320","--profile","tools/profile-empty.json",
-            "--java-dir",gen,"--no-cartridge","--audit",path.join(d,"report.json")]);
+            "--java-dir",gen,"--no-cartridge","--audit",path.join(d,"report.json"),...(sram32?["--sram32"]:[])]);
+        const media=JSON.parse(fs.readFileSync(path.join(d,"report.json"),"utf8")).saveMedia;
+        assert.equal(media.detachedSaveKind,sram32?4:0);
+        assert.equal(media.explicitSramBytes,sram32?32768:undefined);
         fs.unlinkSync(cart);
         run(java,["-XX:-UsePerfData","-Xmx320m","-XX:ActiveProcessorCount=1",
             "-m","jdk.compiler/com.sun.tools.javac.Main","-source","8","-target","8","-d",classes,
             ...sources(gen),...sources(path.join(root,"java/src/com/gba2apk/game")),p]);
+        const sdk=process.env.GBA2APK_TEST_ANDROID_JAR;
+        if(sdk&&sram32&&label==="ARM layout=0"){
+            run(java,["-XX:-UsePerfData","-Xmx320m","-XX:ActiveProcessorCount=1",
+                "-m","jdk.compiler/com.sun.tools.javac.Main","-source","8","-target","8",
+                "-cp",[classes,path.resolve(sdk)].join(path.delimiter),"-d",classes,
+                ...sources(path.join(root,"java/android/com/gba2apk/game"))]);
+            console.log("Android front end compiles with the SRAM32 detached program.");
+        }
         const actual=decode(run(java,["-XX:-UsePerfData","-Xmx120m","-cp",classes,
             "com.gba2apk.game.SramCapacityGap"]));
-        for(const [i,expected] of f.detached.entries()){
+        for(const [i,expected] of (sram32?f.stock:f.detached).entries()){
             assert.deepEqual(actual[i],expected,`${label} write #${i}: ${JSON.stringify(cases[i])}`);
             for(const [j,value] of actual[i].entries())if(f.stock[i][j]!==value)contrasts++;
         }
     }
-    assert.equal(contrasts,128);
+    assert.equal(contrasts,sram32?0:128);
+    if(sram32){
+        const f=fixture(false,0).rom;
+        const reject=(payload,flags,diagnostic)=>{
+            const cart=path.join(tmp,"reject.gba"), output=path.join(tmp,"rejected");
+            fs.writeFileSync(cart,payload);
+            const result=spawnSync(process.execPath,["tools/recompiler.js",cart,"320","--profile",
+                "tools/profile-empty.json","--java-dir",output,"--sram32",...flags],{cwd:root,encoding:"utf8"});
+            assert.notEqual(result.status,0);
+            assert.ok(result.stderr.includes(diagnostic),result.stderr);
+            assert.equal(fs.existsSync(output),false);
+        };
+        reject(f,[],"requiere Java sin cartucho");
+        f.write("EEPROM_V",0x7040,"ascii");
+        reject(f,["--no-cartridge"],"sin marcadores Flash o EEPROM");
+        f.fill(0,0x7000,0x7050);
+        reject(f,["--no-cartridge"],"requiere marcador SRAM_V");
+    }
     console.log(`PASS ${cases.length*4} SRAM sequences, ${cases.length*observations*4} observations; ${contrasts} exact differences at the 32-KiB alias only.`);
 } finally { fs.rmSync(tmp,{recursive:true,force:true}); }
