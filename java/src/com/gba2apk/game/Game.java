@@ -2023,7 +2023,7 @@ public final class Game {
                 // Never merge the BUSY/READY status bits into an unrelated guest write.
                 int old=sioMultiplayer!=null&&sioMultiplayer.enabled()&&half>=SIO_DATA0&&half<SIO_CONTROL?
                     readMultiplayerHalf(half):raw16(io,half);
-                setIo(half,(off&1)==0?(old&0xff00)|(v&255):(old&255)|((v&255)<<8));
+                setIo(half,(off&1)==0?(old&0xff00)|(v&255):(old&255)|((v&255)<<8),(off&1)==0);
             }
             return;
         }
@@ -2552,7 +2552,8 @@ public final class Game {
         // Do not treat all unimplemented serial addresses as fixed zero.
         return off==0x136||off==0x142||off==0x15a;
     }
-    private void setIo(int off,int val) {
+    private void setIo(int off,int val){setIo(off,val,true);}
+    private void setIo(int off,int val,boolean lowLaneWritten) {
         if(unusedSerialHalf(off))return;
         if(off>=0x66&&off<=0x8a&&unusedPsgHalf(off))return;
         if(off==0)val&=0xfff7; // Preserve the other DISPCNT fields for every write width.
@@ -2670,13 +2671,13 @@ public final class Game {
         if(off>=0x90&&off<0xa0){
             putWaveByte(off-0x90,val);putWaveByte(off-0x8f,val>>>8);return;
         }
-        if(off==0x70||off==0x72||off==0x74){waveWrite(off,val);return;}
+        if(off==0x70||off==0x72||off==0x74){waveWrite(off,val,lowLaneWritten);return;}
         if(off==0x78||off==0x7c){
-            noiseWrite(off,val);
+            noiseWrite(off,val,lowLaneWritten);
             return;
         }
         if(off==0x62||off==0x64||off==0x68||off==0x6c){
-            squareWrite(off<0x68?0:1,off,val);
+            squareWrite(off<0x68?0:1,off,val,lowLaneWritten);
             return;
         }
         if(off>=0xa0&&off<=0xa6){
@@ -3134,11 +3135,12 @@ public final class Game {
         put16(io,0x64,(raw16(io,0x64)&0x4000)|next);
         if(nextSweep(params)>2047){squareOn[0]=false;updatePsgStatus();}
     }
-    private void squareWrite(int ch,int off,int val){
+    private void squareWrite(int ch,int off,int val,boolean lowLaneWritten){
         if((raw16(io,0x84)&0x80)==0)return;
         if(off==SQUARE_PARAMS[ch]){
             put16(io,off,val);
-            squareLength[ch]=64-(val&63);
+            // The independent envelope lane never reloads duration.
+            if(lowLaneWritten)squareLength[ch]=64-(val&63);
             if((val&0xf800)==0){squareOn[ch]=false;updatePsgStatus();}
             return;
         }
@@ -3160,11 +3162,11 @@ public final class Game {
             psgSampleTicks=psgSamplesToSequencer=psgSequencer=0;
         }
     }
-    private void noiseWrite(int off,int val){
+    private void noiseWrite(int off,int val,boolean lowLaneWritten){
         if((io[0x84]&0x80)==0)return;
         if(off==0x78){
             put16(io,off,val&0xff3f);
-            noiseLength=64-(val&63);
+            if(lowLaneWritten)noiseLength=64-(val&63);
             if((val&0xf800)==0){noiseOn=false;updatePsgStatus();}
             return;
         }
@@ -3211,7 +3213,7 @@ public final class Game {
         waveNibbles[mappedWave(bank,n*2)]=(byte)(v>>>4&15);
         waveNibbles[mappedWave(bank,n*2+1)]=(byte)(v&15);
     }
-    private void waveWrite(int off,int val){
+    private void waveWrite(int off,int val,boolean lowLaneWritten){
         if((io[0x84]&0x80)==0)return;
         if(off==0x70){
             if(((val^io[0x70])&0x20)!=0)materializeWaveRam();
@@ -3219,7 +3221,11 @@ public final class Game {
             if((val&0x80)==0){waveOn=false;updatePsgStatus();}
             return;
         }
-        if(off==0x72){put16(io,off,val&0xe0ff);waveLength=256-(val&255);return;}
+        if(off==0x72){
+            put16(io,off,val&0xe0ff);
+            if(lowLaneWritten)waveLength=256-(val&255);
+            return;
+        }
         put16(io,off,val&0x47ff);
         if((val&0x8000)==0)return;
         if(waveLength==0)waveLength=256;
