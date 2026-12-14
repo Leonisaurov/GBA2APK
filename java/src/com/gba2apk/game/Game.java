@@ -3507,7 +3507,8 @@ public final class Game {
                     if(lineNo==0)seedBackgroundEnable();
                     int backgroundMask=0;
                     for(int bg=0;bg<4;bg++)if(bgEnablePhase[bg]==BG_ACTIVE)backgroundMask|=1<<bg;
-                    raster[line+BG_ENABLE_SAMPLE]=backgroundMask;
+                    // Low four bits are BG enable; high three capture DISPCNT mode.
+                    raster[line+BG_ENABLE_SAMPLE]=backgroundMask|((io[0]&7)<<4);
                     boolean drawing=(io[0]&128)==0;
                     for(int bg=0;bg<2;bg++){
                         int off=0x20+16*bg,p=line+AFFINE_SAMPLE+bg*3,at=AFFINE_CURSOR+bg*2;
@@ -3645,7 +3646,7 @@ public final class Game {
     }
     private static int backgroundMask(int ctrl,int[] raster,int line){
         return raster==null||(raster[line+DISPLAY_SAMPLE]&3)==0?
-            (ctrl>>>8)&15:raster[line+BG_ENABLE_SAMPLE];
+            (ctrl>>>8)&15:raster[line+BG_ENABLE_SAMPLE]&15;
     }
     private static boolean forcedBlank(int ctrl,int[] raster,int y){
         int sample=raster==null?0:raster[y*RASTER_FIELDS+DISPLAY_SAMPLE]&3;
@@ -3766,15 +3767,20 @@ public final class Game {
         return (priority<<4)+bg+1;
     }
     private void bitmap(int ctrl,int mode,int[] raster){
-        int width=mode==5?160:240,height=mode==5?128:160;
         int dx=raw16(io,0x20)|(raw16(io,0x24)<<16),pb=(short)raw16(io,0x22),pd=(short)raw16(io,0x26);
         int cfg=raw16(io,12),ox=affineReference(0x28),oy=affineReference(0x2c);
         for(int y=0;y<H;y++){
             if((backgroundMask(ctrl,raster,y*RASTER_FIELDS)&4)==0)continue;
             int mh=bgMosaicSize(cfg,2,raster,y,false),mv=bgMosaicSize(cfg,2,raster,y,true);
-            int display=raster==null?0:raster[y*RASTER_FIELDS+DISPLAY_SAMPLE];
+            int row=y*RASTER_FIELDS;
+            int display=raster==null?0:raster[row+DISPLAY_SAMPLE];
             boolean secondPage=(display&3)==0?(ctrl&16)!=0:(display&BITMAP_PAGE_BIT)!=0;
-            int page=mode!=3&&secondPage?0xa000:0,p=bgRenderPriority(cfg,2,raster,y);
+            int sampledMode=(display&3)==0?mode:raster[row+BG_ENABLE_SAMPLE]>>>4;
+            // Switch among bitmap layouts without guessing a tile↔bitmap
+            // transition in the shared compositor.
+            int rowMode=sampledMode>=3&&sampledMode<=5?sampledMode:mode;
+            int width=rowMode==5?160:240,height=rowMode==5?128:160;
+            int page=rowMode!=3&&secondPage?0xa000:0,p=bgRenderPriority(cfg,2,raster,y);
             int sy=mosaicAnchor(y,mv),line=sy*RASTER_FIELDS+AFFINE_SAMPLE;
             int ix=raster==null?ox+sy*pb:raster[line],iy=raster==null?oy+sy*pd:raster[line+1];
             int step=raster==null?dx:raster[y*RASTER_FIELDS+AFFINE_SAMPLE+2],pa=(short)step,pc=step>>16;
@@ -3787,7 +3793,7 @@ public final class Game {
                 // when the overflow flag would wrap a tiled affine BG.
                 if(u<0||u>=width||v<0||v>=height)continue;
                 int pos=v*width+u,c;
-                if(mode==4){
+                if(rowMode==4){
                     int index=videoByte(video,page+pos);
                     if(index==0)continue;
                     c=raw16(colors,index*2);
