@@ -592,6 +592,39 @@ public final class DirectLinkLoopbackCutTest {
             expect(replacement,DirectLinkOwner.MODE,1,1);
         }
     }
+    static void retiredWireCannotPostLossOverReplacement()throws Exception {
+        DirectCableAttempt attempts=new DirectCableAttempt();
+        Core core=new Core();
+        DirectLinkOwner owner=new DirectLinkOwner(core);
+        java.util.ArrayDeque<Runnable> ui=new java.util.ArrayDeque<>();
+        java.util.List<String> shown=new java.util.ArrayList<>();
+        try(Pair old=new Pair();Pair replacement=new Pair()){
+            long first=attempts.reserve(DirectCableAttempt.Transport.WIFI);ready(owner,old,0);attempts.complete(first);
+            long observed=attempts.ticket();
+            old.peer.shutdownOutput();old.awaitClosed();
+            check(owner.render(1,0,new int[1],1)==DirectLinkOwner.SOLO,"old EOF retires real wire");
+            final String loss=owner.status();
+            check(loss.startsWith("Se perdió la conexión"),"the loss was not captured");
+            ui.add(()->attempts.reportIfCurrent(observed,loss,shown::add));
+            check(attempts.revoke(DirectCableAttempt.Transport.WIFI),"voluntary departure retires first UI ticket");
+            owner.stopByUser();
+            long next=attempts.reserve(DirectCableAttempt.Transport.BLUETOOTH);ready(owner,replacement,2);attempts.complete(next);
+            check(owner.running()&&attempts.current(next),"replacement transport owns UI ticket");
+            ui.remove().run();
+            check(shown.isEmpty(),"old EOF notified over an explicitly started replacement");
+            // The current wire still delivers its own remote EOF exactly as
+            // captured, even if its owner starts elsewhere before UI renders.
+            long current=attempts.ticket();
+            replacement.peer.shutdownOutput();replacement.awaitClosed();
+            check(owner.render(1,0,new int[1],3)==DirectLinkOwner.SOLO,"replacement gets genuine EOF");
+            final String recent=owner.status();
+            ui.add(()->attempts.reportIfCurrent(current,recent,shown::add));
+            owner.stopByUser(); // A mutable status read would now show the wrong result.
+            ui.remove().run();
+            check(shown.size()==1&&shown.get(0).equals(recent)&&recent.startsWith("Se perdió la conexión"),
+                    "current logical ticket did not report its captured loss");
+        }
+    }
     public static void main(String[] args)throws Exception{
         Core core=new Core();
         DirectLinkOwner link=new DirectLinkOwner(core);
@@ -642,6 +675,8 @@ public final class DirectLinkLoopbackCutTest {
         System.out.println("PASS LAN readiness waits for live core admission; rejection and EOF are not ready");
         closeRetiresLateEnqueueOnRealWire();
         System.out.println("PASS closed LAN wire discards late enqueue and leaves replacement independent");
+        retiredWireCannotPostLossOverReplacement();
+        System.out.println("PASS old cable EOF cannot present a late toast for the replacement, current loss retains exact cause");
         System.out.println("PASS Link RX backpressure preserves 35 TCP events in order and closes while saturated");
         System.out.println("PASS Link checks the full buffered receive batch before expiring, but notices do not extend the deadline");
         System.out.println("PASS Link back-to-back host clocks have independent timeouts; refused answers cannot extend wait");

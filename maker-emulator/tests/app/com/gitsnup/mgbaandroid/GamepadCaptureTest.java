@@ -59,6 +59,7 @@ public final class GamepadCaptureTest {
         check(!exactCancel.up(96,320,false),"exact canceled repeated DOWN did not retire press");
         analogCapture();
         dialogEpoch();
+        overlappingDigital();
         System.out.println("PASS remap cancellation, orphan release, exact downTime, focus reset and one-shot; checks="+checks);
     }
     private static void analogCapture(){
@@ -100,5 +101,21 @@ public final class GamepadCaptureTest {
         c.down(96,402,0,true);
         check(!c.up(96,401,false),"delayed release does not retire fresh in-dialog press");
         check(c.up(96,405,false),"a press from current dialog epoch remaps normally");
+    }
+    private static void overlappingDigital(){
+        GamepadCapture c=new GamepadCapture();
+        c.down(96,500,0,false);
+        c.down(97,501,0,false);
+        check(!c.up(97,501,false),"second edge of ambiguous digital chord must not assign");
+        c.down(98,502,0,false);
+        check(!c.up(96,499,false)&&!c.up(96,500,false),"delayed and exact releases cannot assign from chord");
+        c.down(98,502,1,true);
+        check(!c.up(98,502,false),"canceled chord member cannot assign later");
+        c.down(97,504,0,false);
+        check(c.up(97,504,false),"next isolated digital gesture can assign");
+        c=new GamepadCapture();
+        c.down(96,505,0,false);c.down(97,506,0,false);c.reset(510);
+        c.down(98,511,0,false);
+        check(c.up(98,511,false),"focus reset clears held chord");
     }
 }

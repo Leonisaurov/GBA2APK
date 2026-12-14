@@ -18,17 +18,40 @@ final class CatalogRomEdition {
         final String code,sha1; final long crc,size;
         Identity(String code,String sha1,long crc,long size){this.code=code;this.sha1=sha1;this.crc=crc;this.size=size;}
     }
-    private static final long MAX_AGE=24*60*60*1000L;
+    private static final long MAX_AGE=24*60*60*1000L, MAX_OFFLINE_AGE=7*MAX_AGE;
+    interface Fetch {byte[] load()throws IOException;}
     static String resolve(File rom,File cacheDirectory)throws IOException{
         Identity id=identifyLocally(rom);
         if(id==null)return null;
         File cached=cacheDirectory==null?null:new File(cacheDirectory,"no-intro-gba-editions-v1.dat");
-        if(cached!=null&&cached.isFile()&&cached.length()<=MAX_DAT){
-            long age=System.currentTimeMillis()-cached.lastModified();
-            if(age>=0&&age<MAX_AGE)try{
-                return match(java.nio.file.Files.readAllBytes(cached.toPath()),id);
-            }catch(IOException ignored){ /* Fetch again if the cache is unreadable. */ }
+        return resolve(id,cached,System.currentTimeMillis(),CatalogRomEdition::download);
+    }
+    static String resolve(Identity id,File cached,long now,Fetch fetch)throws IOException{
+        long modified=cached!=null&&cached.isFile()?cached.lastModified():0;
+        long age=modified>0&&modified<=now?now-modified:Long.MAX_VALUE;
+        if(age<MAX_AGE)try{
+            return readCache(cached,id);
+        }catch(IOException ignored){ /* Refresh an unreadable cache. */ }
+        byte[] snapshot;
+        try{snapshot=fetch.load();}
+        catch(IOException refreshFailed){
+            // Do not turn cancellation into a post-cancel presentation.
+            if(!Thread.currentThread().isInterrupted()&&age<MAX_OFFLINE_AGE)try{
+                String result=readCache(cached,id);
+                if(result!=null)return result;
+            }catch(IOException ignored){ /* Keep the refresh error. */ }
+            throw refreshFailed;
         }
+        // Fresh ambiguous/invalid data fails closed, never falls back.
+        String result=match(snapshot,id);
+        if(cached!=null)store(cached,snapshot);
+        return result;
+    }
+    private static String readCache(File cached,Identity id)throws IOException{
+        if(cached.length()>MAX_DAT)throw new IOException("Índice local de ediciones demasiado grande");
+        return match(java.nio.file.Files.readAllBytes(cached.toPath()),id);
+    }
+    private static byte[] download()throws IOException{
         HttpsURLConnection c=(HttpsURLConnection)new URL(SOURCE).openConnection();
         try {
             c.setInstanceFollowRedirects(false);c.setConnectTimeout(5000);c.setReadTimeout(5000);
@@ -45,10 +68,7 @@ final class CatalogRomEdition {
                         throw new IOException("Índice de ediciones demasiado grande o lento");
                     data.write(b,0,n);
                 }
-                byte[] snapshot=data.toByteArray();
-                String result=match(snapshot,id);
-                if(cached!=null)store(cached,snapshot);
-                return result;
+                return data.toByteArray();
             }
         }finally{c.disconnect();}
     }

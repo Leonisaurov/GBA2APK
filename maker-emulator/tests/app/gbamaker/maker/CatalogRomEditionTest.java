@@ -13,6 +13,11 @@ public final class CatalogRomEditionTest {
             name,i.size,i.crc,i.sha1,i.code);
     }
     static byte[] bytes(String s){return ("clrmamepro (\n)\n"+s).getBytes(StandardCharsets.UTF_8);}
+    interface Lookup{String get()throws IOException;}
+    static void refuse(Lookup test)throws IOException{
+        try{test.get();}catch(IOException expected){return;}
+        throw new AssertionError("expected offline error");
+    }
     public static void main(String[] args)throws Exception{
         if(args.length==1){
             byte[] dat=Files.readAllBytes(new File(args[0]).toPath());
@@ -31,6 +36,32 @@ public final class CatalogRomEditionTest {
             String es=row("Example - Edicion Local (Spain)",identity);
             byte[] dat=bytes(es+row("Example (USA)",new CatalogRomEdition.Identity("BPEE",identity.sha1,identity.crc,identity.size)));
             check("Example - Edicion Local (Spain)".equals(CatalogRomEdition.match(dat,identity)));
+            java.nio.file.Path cache=Files.createTempFile("edition-offline", ".dat");
+            try{
+                final long day=86_400_000L, now=System.currentTimeMillis();
+                Files.write(cache,dat);
+                check(cache.toFile().setLastModified(now-day/2));
+                check("Example - Edicion Local (Spain)".equals(CatalogRomEdition.resolve(identity,cache.toFile(),now,
+                    ()->{throw new AssertionError("fresh cache should not fetch");})));
+                check(cache.toFile().setLastModified(now-day*2));
+                CatalogRomEdition.Fetch offline=()->{throw new IOException("offline");};
+                check("Example - Edicion Local (Spain)".equals(CatalogRomEdition.resolve(identity,cache.toFile(),now,offline)));
+                CatalogRomEdition.Identity other=new CatalogRomEdition.Identity("BPEE",identity.sha1,identity.crc^1,identity.size);
+                refuse(()->CatalogRomEdition.resolve(other,cache.toFile(),now,offline));
+                Thread.currentThread().interrupt();
+                try{refuse(()->CatalogRomEdition.resolve(identity,cache.toFile(),now,offline));}
+                finally{Thread.interrupted();}
+                refuse(()->CatalogRomEdition.resolve(identity,cache.toFile(),now,()->bytes(es+row("Conflict",identity))));
+                byte[] revised=bytes(row("Replacement",other));
+                check(CatalogRomEdition.resolve(identity,cache.toFile(),now,()->revised)==null);
+                check(java.util.Arrays.equals(Files.readAllBytes(cache),revised));
+                Files.write(cache,dat);
+                check(cache.toFile().setLastModified(now-day*8));
+                refuse(()->CatalogRomEdition.resolve(identity,cache.toFile(),now,offline));
+                check(cache.toFile().setLastModified(now+day));
+                refuse(()->CatalogRomEdition.resolve(identity,cache.toFile(),now,offline));
+                System.out.println("PASS offline keeps exact bounded edition, fresh index overrides it, cancellation and unrelated ROM cannot reuse it");
+            }finally{Files.deleteIfExists(cache);}
             fixture[400]=1;Files.write(t.toPath(),fixture);
             check(CatalogRomEdition.match(dat,CatalogRomEdition.identifyLocally(t))==null);
             try{CatalogRomEdition.match(bytes(es+row("Unrelated",identity)),identity);throw new AssertionError();}

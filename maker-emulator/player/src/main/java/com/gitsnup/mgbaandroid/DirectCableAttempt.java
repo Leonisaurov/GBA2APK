@@ -20,6 +20,12 @@ final class DirectCableAttempt {
     }
 
     synchronized boolean starting() { return starting; }
+    synchronized long ticket() { return transport==null?0:epoch; }
+
+    /** UI thread: publish a snapshotted result only for the lease that generated it. */
+    void reportIfCurrent(long expected,String message,java.util.function.Consumer<String> show) {
+        if(current(expected))show.accept(message);
+    }
 
     synchronized void complete(long expected) {
         if (current(expected)) starting=false;

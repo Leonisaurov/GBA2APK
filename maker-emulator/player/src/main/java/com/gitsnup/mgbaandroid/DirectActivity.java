@@ -310,6 +310,7 @@ public final class DirectActivity extends Activity implements InputManager.Input
             motion.ownerFrame(core);
             final int keys=input.frame();
             final boolean linking=cable.running();
+            final long linkTicket=linking?cableAttempt.ticket():0;
             int frame=cable.render(core,keys,pixels,SystemClock.uptimeMillis());
             if(frame==DirectLinkOwner.PENDING){
                 // A slice is not a displayed frame; no clock/audio/save step.
@@ -318,7 +319,11 @@ public final class DirectActivity extends Activity implements InputManager.Input
             }
             if(linking && !cable.running()){
                 pacer.reset(SystemClock.uptimeMillis(),FramePacer.NORMAL);
-                runOnUiThread(()->{if(active && !closed)Toast.makeText(DirectActivity.this,cable.status(),Toast.LENGTH_SHORT).show();});
+                final String disconnected=cable.status();
+                runOnUiThread(()->{
+                    if(active&&!closed)cableAttempt.reportIfCurrent(linkTicket,disconnected,
+                            why->Toast.makeText(DirectActivity.this,why,Toast.LENGTH_SHORT).show());
+                });
             }
             if(frame==DirectLinkOwner.SOLO)frame=nativeFrame(core,keys,pixels);
             if(frame<0){stopCoop();active=false; motion.running(false);motion.ownerFrame(core); rumble.running(false);rumble.ownerFrame(core); status="Falló la ejecución del cuadro";display.postInvalidate();return;}

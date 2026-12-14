@@ -1,22 +1,36 @@
 package com.gitsnup.mgbaandroid;
 
+import java.util.HashMap;
+
 /** A remap requires a fresh non-repeated down and its exact uncanceled release. */
 final class GamepadCapture {
     private int key=-1;
     private long downTime;
     private long notBefore;
     private boolean committed;
+    private HashMap<Integer,Long> chord;
     void down(int code,long time,int repeats,boolean canceled){
         if(committed||time<notBefore)return;
+        if(chord!=null){
+            if(canceled)releaseChord(code,time);
+            else if(repeats==0)chord.merge(code,time,Math::max);
+            return;
+        }
         if(canceled){
             // Retire only this gesture, not a different button or a newer press.
             if(key==code&&downTime==time)clear();
             return;
         }
         if(repeats!=0||(key>=0&&time<downTime))return;
-        key=code;downTime=time;
+        if(key>=0&&key!=code){
+            // Choosing either member of a chord would assign the wrong button.
+            chord=new HashMap<>();
+            chord.put(key,downTime);chord.put(code,time);
+            key=-1;downTime=0;
+        }else{key=code;downTime=time;}
     }
     boolean up(int code,long time,boolean canceled){
+        if(chord!=null){releaseChord(code,time);return false;}
         // An older delayed UP belongs to a retired gesture, not the current press.
         if(committed||key<0||key!=code||time<downTime)return false;
         boolean accept=!canceled&&downTime==time;
@@ -24,7 +38,11 @@ final class GamepadCapture {
         if(accept)committed=true;
         return accept;
     }
-    void clear(){key=-1;downTime=0;}
+    private void releaseChord(int code,long time){
+        chord.remove(code,time);
+        if(chord.isEmpty())chord=null;
+    }
+    void clear(){key=-1;downTime=0;chord=null;}
     void reset(long uptimeMillis){
         clear();
         notBefore=Math.max(notBefore,uptimeMillis);

@@ -226,7 +226,7 @@ final class GamepadBindings {
             }
         };
         chooser.setTitle("Asignar "+GamepadProfile.LABELS[pos]);
-        chooser.setMessage("Pulsa y suelta un botón o gatillo del mando seleccionado. El stick sigue moviendo la cruceta.");
+        chooser.setMessage("Pulsa y suelta un solo botón o gatillo del mando seleccionado. El stick sigue moviendo la cruceta.");
         chooser.setButton(DialogInterface.BUTTON_NEGATIVE,"Cancelar",(DialogInterface.OnClickListener)null);
         chooser.setOnKeyListener((dialog,key,e)->{
             if(!captureReady(chooser,pad)){press.reset(SystemClock.uptimeMillis());return false;}
