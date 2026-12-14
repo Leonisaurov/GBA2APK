@@ -77,3 +77,14 @@ WAITCNT profile). The second interval already contains `N−S` more charged
 cycles, so applying an unconditional `N+S` correction would overcount it.
 These residual signatures are baseline observations, not assertions that
 must stay true after branch modeling improves.
+
+`--observe-thumb-branch-refill` is a second opt-in on top of the halfword bus
+experiment. On admitted direct Thumb B instructions in the same non-boundary
+ROM0 window, a quiet bus charges both target fills (N+S), then treats the next
+target fetch as sequential so its first access cannot charge N again. It
+does not change the guest PC or IRQ machinery. The guard falls back for
+unproved contexts, including 128 KiB boundary addresses, a different ISA,
+prefetch and master IRQ. The authored branch matrix asserts exact Timer0
+read-to-read deltas for the 36 Thumb branch paths, while all 72 straight
+paths remain exact and ARM branch timing is intentionally not extended.
+No absolute fetch phase or IRQ delivery has been validated.

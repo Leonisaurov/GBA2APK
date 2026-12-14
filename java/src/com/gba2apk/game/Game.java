@@ -191,22 +191,27 @@ public final class Game {
         revokeQueuedTileReceipts();
         System.arraycopy(bytes,0,save,0,save.length);
     }
+    private int keyIrqLast=0x400; // outside the ten-bit host key mask
     public void keys(int mask) {
         int before=(~raw16(io,0x130))&1023,pressed=mask&1023,control=raw16(io,0x132);
         put16(io,0x130,(~pressed)&1023);
-        if(pressed!=before&&keyIrqCondition(control,pressed)){
-            if(waitKind==3){
-                // Keypad wake is asynchronous in Stop, independent of IME.
-                // It does not set IF while the system clock is stopped.
-                if((raw16(io,0x200)&0x1000)!=0)waitKind=0;
-            }else flag(12);
-        }
+        if(waitKind==3){
+            // Keep the separate asynchronous Stop wake contract.
+            if(pressed!=before&&(control&0x4000)!=0&&(control&1023)!=0&&
+                    keyIrqMatches(control,pressed)&&(raw16(io,0x200)&0x1000)!=0)waitKind=0;
+        }else testKeypadIrq(control,pressed);
     }
-    private static boolean keyIrqCondition(int control,int pressed){
-        int mask=control&1023;
-        if((control&0x4000)==0||mask==0)return false;
-        int match=pressed&mask;
+    private static boolean keyIrqMatches(int control,int pressed){
+        int mask=control&1023, match=pressed&mask;
         return (control&0x8000)!=0?match==mask:match!=0;
+    }
+    private void testKeypadIrq(int control,int pressed){
+        if((control&0x4000)==0)return;
+        if(!keyIrqMatches(control,pressed)){keyIrqLast=0x400;return;}
+        // OR is level-sensitive at a poll; AND compares the full last
+        // accepted input, not the previous register value or raw host key.
+        if((control&0x8000)==0||keyIrqLast!=pressed)flag(12);
+        keyIrqLast=pressed;
     }
     public int keysRegister(){return rh(0x04000130);}
     /** Game-thread attachment. The caller owns and closes the transport off this thread. */
@@ -484,7 +489,7 @@ public final class Game {
         int t=serial,keysControl=raw16(io,0x132);
         // A held OR selection is rechecked once each frame. In AND
         // mode the input update or selector write makes the request.
-        if((keysControl&0x8000)==0&&keyIrqCondition(keysControl,~raw16(io,0x130)))flag(12);
+        if((keysControl&0x8000)==0)testKeypadIrq(keysControl,(~raw16(io,0x130))&1023);
         for(int i=0;i<budget;i++){
             while(timedRamDma!=null&&timedRamDma.busBusy()){
                 long delta=timedRamDma.nextDeadline()-timedRamDma.now();
@@ -651,6 +656,18 @@ public final class Game {
         int n=observedHalfwordBus(a)?workramCycles(a,2):0;
         wh(a,v);
         finishWorkramBeat(n,false);
+    }
+    // Only admitted direct Thumb B in the quiet ROM0 experiment. Charge
+    // both target slots now, then do not charge the next first fetch twice.
+    void observedThumbBranch(int source,int target){
+        if((CPSR&CPSR_T)==0||fetchWidth!=2||fetchNext!=source+2||
+            target<0x08000000||target>=0x0a000000||(target&0x1ffff)==0||
+            ((source^target)&~0x1ffff)!=0||((target^(target+2))&~0x1ffff)!=0||
+            !observedHalfwordBus(target))return;
+        int wait=raw16(io,0x204);
+        fetchCycles+=unbufferedCartCycles(target,2,false,wait)+
+                     unbufferedCartCycles(target+2,2,true,wait);
+        fetchNext=target;
     }
     boolean endBlock(){return true;}
     void unsupported(String reason) {
@@ -2558,7 +2575,8 @@ public final class Game {
             int before=raw16(io,off),pressed=(~raw16(io,0x130))&1023;
             val&=0xc3ff;
             put16(io,off,val);
-            if(keyIrqCondition(val,pressed)&&((val&0x8000)==0||val!=before))flag(12);
+            if(keyIrqLast<0x400)keyIrqLast&=(before|~val);
+            testKeypadIrq(val,pressed);
             return;
         }
         if(off==0x200){put16(io,off,val&IRQ_MASK);return;}

@@ -76,8 +76,28 @@ final class TimerCounterRetirement {
         int[] plain={0,0,0,timer,0},p=busGate(false,plain),q=busGate(true,plain);
         if(q[0]!=p[0]+4||q[1]!=p[1])throw new AssertionError("proved timer read positive missing");
     }
+    private static int refillGate(boolean observed,int wait,int ime,int source,int target,int width){
+        Game g=new Game(new byte[0]);
+        g.CPSR=width==2?0xff:0xdf;
+        g.wh(0x04000204,wait);g.wh(0x04000208,ime);
+        g.startFetchBlock();g.fetchTick(source,width);
+        if(observed)g.observedThumbBranch(source,target);
+        g.fetchTick(target,width);
+        return g.endFetchBlock();
+    }
+    private static void refillGuards(){
+        int[][] deny={{0,0,0x08000600,0x08020008,2},{0,0,0x08000600,0x08000000,2},
+            {0,0,0x0801fff0,0x0801fffe,2},{0x4000,0,0x08000600,0x08000800,2},
+            {0,1,0x08000600,0x08000800,2},{0,0,0x08000600,0x08000800,4}};
+        for(int[] row:deny)if(refillGate(false,row[0],row[1],row[2],row[3],row[4])!=
+            refillGate(true,row[0],row[1],row[2],row[3],row[4]))
+            throw new AssertionError("branch timing gate not quiet "+java.util.Arrays.toString(row));
+        if(refillGate(true,0,0,0x08000600,0x08000800,2)-refillGate(false,0,0,0x08000600,0x08000800,2)!=6)
+            throw new AssertionError("expected N+S charge with N-S credit");
+    }
     public static void main(String[] a)throws Exception{
-        if(a.length>1&&a[1].equals("timed-control"))guards();
+        if(a.length>1&&(a[1].equals("timed-control")||a[1].equals("refill-control")))guards();
+        if(a.length>1&&a[1].equals("refill-control"))refillGuards();
         if(!Program.NO_CARTRIDGE)throw new AssertionError("not detached");
         for(String s:Files.readAllLines(Paths.get(a[0]))){
             int k=Integer.parseUnsignedInt(s.split(" ")[0],16),out=a.length==4?Integer.decode(a[3]):0x02000000,timer=0x04000100;
@@ -120,8 +140,10 @@ final class TimerCounterRetirement {
     const builds=[["ordinary",[]],["cart-fetch",["--cart-fetch-timing"]],
         ["timer-mmio-boundaries",["--cart-fetch-timing","--irq-timer-mmio-boundaries"]],
         ["halfword-boundaries",["--cart-fetch-timing","--observe-halfword-boundaries"]],
-        ["halfword-bus-timing",["--cart-fetch-timing","--observe-halfword-boundaries","--observe-halfword-bus-timing"]]];
-    if(busMatrix.length)builds.splice(0,builds.length-2);
+        ["halfword-bus-timing",["--cart-fetch-timing","--observe-halfword-boundaries","--observe-halfword-bus-timing"]],
+        ["thumb-branch-refill",["--cart-fetch-timing","--observe-halfword-boundaries","--observe-halfword-bus-timing",
+            "--observe-thumb-branch-refill"]]];
+    if(busMatrix.length)builds.splice(0,builds.length-3);
     for(let i=0;i<builds.length;i++){
         const gen=path.join(tmp,"gen"+i);
         run(process.execPath,["tools/recompiler.js",cart,"2048","--profile",profile,"--java-dir",gen,
@@ -130,12 +152,14 @@ final class TimerCounterRetirement {
     fs.unlinkSync(cart);
     const java=process.env.JAVA_HOME?path.join(process.env.JAVA_HOME,"bin/java"):"java";
     let totalCollapsed=0;
+    const armBranchBaseline=new Map();
     for(let i=0;i<builds.length;i++){
         const gen=path.join(tmp,"gen"+i),classes=path.join(tmp,"classes"+i);
         fs.mkdirSync(classes);
         run(java,["-Xmx260m","-XX:ActiveProcessorCount=2","-m","jdk.compiler/com.sun.tools.javac.Main",
             "-source","8","-target","8","-d",classes,...src(gen),...src(path.join(root,"java/src/com/gba2apk/game")),probe]);
-        const timed=builds[i][0]==="halfword-bus-timing";
+        const refill=builds[i][0]==="thumb-branch-refill";
+        const timed=refill||builds[i][0]==="halfword-bus-timing";
         const observed=timed||builds[i][0]==="halfword-boundaries";
         if(observed){
             const code=src(gen).map(n=>fs.readFileSync(n,"utf8")).join("\n");
@@ -143,7 +167,7 @@ final class TimerCounterRetirement {
                 assert(!code.includes("case 0x"+key.toString(16)+":"),"unsafe continuation emitted");
         }
         const guest=parse(run(java,["-Xmx96m","-cp",classes,"com.gba2apk.game.TimerCounterRetirement",vectors,
-            ...(observed?[timed?"timed-control":"ewram-control"]:[])]));
+            ...(observed?[refill?"refill-control":timed?"timed-control":"ewram-control"]:[])]));
         assert.equal(guest.length,cases.length);
         let flat=0;
         for(let j=0;j<cases.length;j++){
@@ -160,7 +184,7 @@ final class TimerCounterRetirement {
             const residual=new Set(),branchResiduals=new Set();
             for(const {wait,dest,args,native} of busMatrix){
                 const jrows=parse(run(java,["-Xmx96m","-cp",classes,
-                    "com.gba2apk.game.TimerCounterRetirement",vectors,timed?"timed-control":"ewram-control",...args]));
+                    "com.gba2apk.game.TimerCounterRetirement",vectors,refill?"refill-control":timed?"timed-control":"ewram-control",...args]));
                 assert.equal(jrows.length,cases.length);
                 for(let j=0;j<cases.length;j++){
                     const c=cases[j],nd=delta(native[j]),jd=delta(jrows[j]);
@@ -188,7 +212,14 @@ final class TimerCounterRetirement {
                     if(!c.split){
                         if(timed)assert.deepEqual(jd,nd,"read-to-read parity for proved bus profiles");
                         mismatch.forEach(d=>residual.add(d));
-                    }else branchResiduals.add(mismatch.join("/"));
+                    }else{
+                        const key=wait+":"+dest+":"+c.key;
+                        if(!c.thumb){
+                            if(timed&&!refill)armBranchBaseline.set(key,jd);
+                            if(refill)assert.deepEqual(jd,armBranchBaseline.get(key),"ARM branch behavior changed");
+                        }else if(refill)assert.deepEqual(jd,nd,"Thumb B refill parity");
+                        branchResiduals.add(mismatch.join("/"));
+                    }
                     console.log(JSON.stringify({build:builds[i][0]+"-matrix",wait,dest,...c,
                         nativeInstructionCosts:{load,store,scalar,branch:[b0,b1]},stock:nd,java:jd,mismatch}));
                 }

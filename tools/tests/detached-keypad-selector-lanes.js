@@ -1,9 +1,11 @@
 "use strict";
 // Compare host-input/translated-MMIO ordering with an independent
-// selected-key model. No frame-level reassertion or STOP timing claim.
+// selected-key model, and optionally a pinned stock mGBA history trace.
+// No frame-level reassertion or STOP timing claim.
 const assert=require("node:assert/strict"),fs=require("node:fs"),os=require("node:os"),path=require("node:path");
 const {spawnSync}=require("node:child_process");
 const root=path.resolve(__dirname,"../.."),tmp=fs.mkdtempSync(path.join(os.tmpdir(),"gba-keypad-selector-"));
+const stock=process.argv[2]&&path.resolve(process.argv[2]);
 const java=process.env.JAVA_HOME?path.join(process.env.JAVA_HOME,"bin/java"):"java";
 function run(bin,args,check=true){
     const r=spawnSync(bin,args,{cwd:tmp,encoding:"utf8",timeout:90000});
@@ -12,6 +14,20 @@ function run(bin,args,check=true){
     return r;
 }
 const sources=d=>fs.readdirSync(d).filter(f=>f.endsWith(".java")).map(f=>path.join(d,f));
+const K=0x132,F=0x202, P=0x130, history=[];
+const reset=()=>history.push([5,0,0]), host=h=>history.push([0,0,h]);
+const put=(w,a,v)=>history.push([w,a,v]), ack=()=>put(2,F,0x1000);
+for(const h of [1,2,0x100,0x200]){
+    reset();host(h|4);put(2,K,0xc000|h);ack();
+    put(2,K,0xc004|h);ack();put(2,K,0xc000|h);ack(); // add/retract a held selector
+    host(h|4);host(h);ack();host(0);host(h);
+    reset();host(h);put(2,K,0x4000|h);ack();host(h);ack(); // repeated OR callback
+    put(2,K,0xc000|h);ack();host(h);host(0);host(h);
+    reset();put(4,P,(0xc000|h)<<16);host(h);ack();
+    put(1,K+1,0x80|(h>>>8));host(0);host(h);
+    put(1,K+1,0xc0|(h>>>8));ack();host(h);
+}
+reset();put(2,K,0xc000);ack();host(0);host(2);ack();host(2);
 function fixture(thumb){
     const rom=Buffer.alloc(0x400,255), keys=[], base=thumb?0x242:0x13c,
         step=thumb?4:8, rd=thumb?4:2, rn=thumb?5:3;
@@ -27,7 +43,10 @@ function fixture(thumb){
     const d=fs.mkdtempSync(path.join(tmp,"fixture-")),romFile=path.join(d,"fixture.gba"),
         profile=path.join(d,"profile.json"),gen=path.join(d,"gen"),cls=path.join(d,"cls"),probe=path.join(d,"KeypadSelector.java");
     fs.writeFileSync(romFile,rom);fs.writeFileSync(profile,JSON.stringify({seeds:keys,relocations:[]}));
-    run(process.execPath,[path.join(root,"tools/recompiler.js"),romFile,"96","--java-dir",gen,"--profile",profile,"--no-cartridge"]);
+    run(process.execPath,[path.join(root,"tools/recompiler.js"),romFile,"96","--java-dir",gen,"--profile",profile,"--no-cartridge","--audit",path.join(d,"audit.json")]);
+    const vectors=path.join(d,"history");
+    fs.writeFileSync(vectors,history.map(([w,a,v])=>[w,a.toString(16),v.toString(16)].join(" ")).join("\n")+"\n");
+    const native=stock&&run(stock,[romFile,Number(thumb).toString(),vectors]).stdout.trim().split("\n");
     fs.unlinkSync(romFile);
     fs.writeFileSync(probe,`
 package com.gba2apk.game;
@@ -41,7 +60,7 @@ final class KeypadSelector {
     static String mutant="";
     static Method advance;
     static final class KeyModel {
-        int selector,held,events=8; // independent pending Timer 0 event
+        int selector,held,previousMatch=-1,events=8; // independent pending Timer 0 event
         boolean qualifies(){
             if((selector&0x4000)==0)return false;
             int possible=0,down=0;
@@ -49,15 +68,22 @@ final class KeypadSelector {
                 possible++;
                 if((held&(1<<k))!=0)down++;
             }
-            return down!=0&&((selector&0x8000)==0||down==possible);
+            return (selector&0x8000)==0?down!=0:down==possible;
         }
-        void host(int mask){
-            int previous=held;held=mask&0x3ff;
-            if(held!=previous&&qualifies())events|=0x1000;
+        void poll(){
+            if((selector&0x4000)==0)return;
+            if(!qualifies()){previousMatch=-1;return;}
+            if((selector&0x8000)==0||held!=previousMatch)events|=0x1000;
+            previousMatch=held;
         }
+        void host(int mask){held=mask&0x3ff;poll();}
         void select(int mask){
             int previous=selector;selector=mask&0xc3ff;
-            if(qualifies()&&((selector&0x8000)==0||selector!=previous))events|=0x1000;
+            if(previousMatch>=0){
+                for(int k=0;k<10;k++)if((previous&(1<<k))==0&&(selector&(1<<k))!=0)
+                    previousMatch&=~(1<<k);
+            }
+            poll();
         }
         void guest(int w,int a,int v){
             if(a==SELECT&&w==2){select(v);return;}
@@ -81,6 +107,16 @@ final class KeypadSelector {
         if(Program.run(g,k)==0)throw new AssertionError("missing translated keypad MMIO");
         eq(g.R[15],0x080000c0,"guest return");
         return g.R[RD];
+    }
+    static void trace(String path)throws Exception{
+        Game g=null;
+        for(String line:java.nio.file.Files.readAllLines(java.nio.file.Paths.get(path))){
+            String[] s=line.split(" ");int w=Integer.parseInt(s[0]),a=Integer.parseInt(s[1],16),v=Integer.parseInt(s[2],16);
+            if(w==5)g=new Game(new byte[0]);
+            else if(w==0)g.keys(v);
+            else guest(g,false,w,IO+a,v);
+            System.out.printf("%04x %04x %04x%n",g.rh(INPUT),g.rh(SELECT),g.rh(IF));
+        }
     }
     static void put(Game g,KeyModel m,int w,int a,int v){guest(g,false,w,a,v);m.guest(w,a,v);}
     static void host(Game g,KeyModel m,int h){g.keys(h);m.host(h);}
@@ -131,13 +167,14 @@ final class KeypadSelector {
         // Reserved bits differ in the write, but not in the effective selector.
         put(g,m,1,SELECT+1,(cfg>>>8)|0x3c);snap(g,m,"same selector OR/AND rewrite");
         put(g,m,2,IF,0x1000);
-        host(g,m,h);snap(g,m,"same held mask has no new event");
+        host(g,m,h);snap(g,m,"same held mask repeats only OR");
         host(g,m,0);host(g,m,h|1);snap(g,m,"new selected edge with unselected key");
         cases++;
     }
     public static void main(String[] args)throws Exception{
         if(!Program.NO_CARTRIDGE)throw new AssertionError("detached output required");
         advance=Game.class.getDeclaredMethod("advance",int.class);advance.setAccessible(true);
+        if(args.length==2){trace(args[1]);return;}
         if(args.length>0){mutant=args[0];mixedSelectors(0,8,0);return;}
         for(int h=8;h<10;h++){
             for(int k=0;k<8;k++)for(int order=0;order<3;order++)mixedSelectors(k,h,order);
@@ -150,6 +187,13 @@ final class KeypadSelector {
     run(java,["-Xmx300m","-XX:ActiveProcessorCount=2","-m","jdk.compiler/com.sun.tools.javac.Main","-source","8","-target","8",
         "-d",cls,...sources(gen),...sources(path.join(root,"java/src/com/gba2apk/game")),probe]);
     const cmd=["-cp",cls,"com.gba2apk.game.KeypadSelector"];
+    if(stock){
+        const out=run(java,[...cmd,"trace",vectors]).stdout.trim().split("\n");
+        assert.equal(out.length,native.length);
+        for(const [i,row] of native.entries())
+            assert.equal(out[i],row,`stock history row ${i} [${history[i]}], Thumb=${thumb}`);
+        console.log(`PASS ${out.length} stock keypad history transitions, Thumb=${thumb}`);
+    }
     console.log(run(java,cmd).stdout.trim());
     for(const [name,label] of [["atomic","intermediate match"],["ack","selective keypad ACK IF"]]){
         const r=run(java,[...cmd,name],false);
