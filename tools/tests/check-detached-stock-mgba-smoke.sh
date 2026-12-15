@@ -63,6 +63,7 @@ case $mode in
             node "$here/detached-thumb-sp-relative-stock.js" "$core"
             node "$here/detached-arm-user-transfer-stock.js" "$core"
             node "$here/detached-thumb-bl-pair-stock.js" "$core"
+            node "$here/detached-arm-multiple-user-bank-stock.js" "$core"
             node "$here/detached-bios-dynamic-copy-source.js"
         fi
         echo 'PASS detached stock CPU/BIOS matrix';;
@@ -83,6 +84,7 @@ case $mode in
             oracle bg-enable-cpu-phase-mgba.c detached-bg-enable-cpu-phase.js
             oracle oam-hblank-cpu-phase-mgba.c detached-oam-hblank-cpu-phase.js
             oracle vram-hblank-cpu-phase-mgba.c detached-vram-hblank-cpu-phase.js
+            oracle dma-pram-pixels-mgba.c detached-dma-pram-pixels.js
             oracle obj-mosaic-width-mgba.c detached-obj-mosaic-width.js
             oracle display-mode-crossing-mgba.c detached-display-mode-crossing.js
             oracle text-affine-crossing-mgba.c detached-text-affine-crossing.js
