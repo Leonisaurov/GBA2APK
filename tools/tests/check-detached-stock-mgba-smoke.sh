@@ -64,6 +64,7 @@ case $mode in
             node "$here/detached-arm-user-transfer-stock.js" "$core"
             node "$here/detached-thumb-bl-pair-stock.js" "$core"
             node "$here/detached-arm-multiple-user-bank-stock.js" "$core"
+            node "$here/detached-arm-str-pc-stock.js" "$core"
             node "$here/detached-bios-dynamic-copy-source.js"
         fi
         echo 'PASS detached stock CPU/BIOS matrix';;
@@ -76,6 +77,7 @@ case $mode in
             oracle affine-slopes-cpu-phase-mgba.c detached-affine-slopes-cpu-phase.js
             oracle affine-pairs-cpu-phase-mgba.c detached-affine-pairs-cpu-phase.js
             oracle bitmap-obj-page-cpu-phase-mgba.c detached-bitmap-obj-page-cpu-phase.js
+            oracle bitmap-clip-alpha-mgba.c detached-bitmap-clip-alpha.js
             oracle obj-plane-cpu-phase-mgba.c detached-obj-plane-cpu-phase.js
             oracle obj-mapping-cpu-phase-mgba.c detached-obj-mapping-cpu-phase.js
             GBA_OBJ_ODD_TILE=1 node "$here/detached-obj-mapping-cpu-phase.js" "$tmp/oracle"
