@@ -148,7 +148,7 @@ def model(row):
     return ((value >> ror) | (value << (32-ror))) & 0xFFFFFFFF
 
 
-def snapshot(core_path, rom):
+def snapshot(core_path, rom, frames=4):
     core = c.CDLL(str(core_path))
     env = c.CFUNCTYPE(c.c_bool, c.c_uint, c.c_void_p)
     video = c.CFUNCTYPE(None, c.c_void_p, c.c_uint, c.c_uint, c.c_size_t)
@@ -183,7 +183,7 @@ def snapshot(core_path, rom):
     try:
         assert core.retro_load_game(c.byref(game)), "did not accept original GBA fixture"
         try:
-            for _ in range(4):
+            for _ in range(frames):
                 core.retro_run()
             buf = c.create_string_buffer(core.retro_serialize_size())
             assert core.retro_serialize(buf, len(buf))

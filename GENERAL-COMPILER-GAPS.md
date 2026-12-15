@@ -321,3 +321,18 @@ La prueba JVM usa ARM y Thumb, dirección canónica y espejo, y compara
 las marcas y bytes antes/después del rechazo. La rama IRQ de arranque legado por DMA3 también comprueba su tramo antes de
 publicar bytes o marcas; no se revierten las escrituras anteriores de MMIO o
 de la tabla de callbacks. La prueba no abarca otras rutas IRQ/DMA.
+
+## Datos inicializados por GNU CRT
+
+Reconocer la rutina del enlazador permite acotar qué región va de ROM a RAM,
+pero no basta para reconstruir su contenido. La ruta nueva reconoce una
+fila `.data` enteramente a cero, hasta 4096 bytes, en el arranque GNU
+devkitARM con publicación de heap y constructores. Emite una constante,
+conserva el bucle de escritura y comprueba en vivo sus límites, origen,
+destino y llamada. No habilita las filas con datos mixtos ni las de código
+instalado. El oráculo compara dos disposiciones, palabras vecinas y un
+control con un byte no cero en la misma familia.
+
+El [diagnóstico de Pong](java/tests/PONG-DETACHED-FRONTIER.md) sigue
+separado de esta prueba positiva. Identificar una región en ese juego
+no hace que su contenido mixto pase a tener un dueño demostrado.

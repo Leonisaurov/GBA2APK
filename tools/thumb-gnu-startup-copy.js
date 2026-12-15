@@ -393,6 +393,19 @@ function collect(rom,{experimentalScalarGain=false,experimentalPaletteSentinel=f
             r.src<p.src+p.bytes&&p.src<r.src+r.bytes||r.dst<p.end&&p.dst<r.end)))return [];
         const data=rows.find(r=>r.section==="data"&&r.bytes);
         if(!data)return [];
+        // An all-zero .data row is a fill, not a generic cartridge word
+        // source. Do not bless a partly classified row: one nonzero byte
+        // requires its own typed owner. Never admit .iwram/.ewram code
+        // rows on the strength of zeros in their payload.
+        if(newer&&data.bytes<=MAX_BYTES){
+            const at=data.src-ROM;
+            let zero=true;
+            for(let i=0;i<data.bytes;i+=4){
+                if(rom.readUInt32LE(at+i)!==0){zero=false;break;}
+            }
+            if(zero)return [{site:data.site,link:data.link,src:data.src,dst:data.dst,
+                end:data.end,copyEnd:data.end,kind:"zeroDataFill"}];
+        }
         const plans=newlibBins(rom,data);
         if(experimentalNewlibHeader||experimentalNewlibBins)
             for(const q of alternateNewlibOwners(rom,data,{header:experimentalNewlibHeader,bins:experimentalNewlibBins}))
@@ -425,7 +438,11 @@ function guard(plans){
 }
 function emitJava(dir,plans){
     const fs=require("node:fs"),path=require("node:path");
-    const methods=plans.map((p,i)=>p.kind==="newlibMallocBins"
+    const methods=plans.map((p,i)=>p.kind==="zeroDataFill"
+        ?`static int word${i}(int index){
+if(index<0||index>=${(p.end-p.dst)/4})throw new IllegalStateException("Inicializador cero GNU CRT fuera de rango");
+return 0;}`
+        :p.kind==="newlibMallocBins"
         ?`static int word${i}(int index){
 if(index<0||index>=258)throw new IllegalStateException("Newlib malloc bin fuera de rango");
 return index<2?0:${p.dst}+8*((index-2)>>>1);}`
