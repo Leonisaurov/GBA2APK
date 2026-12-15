@@ -45,6 +45,12 @@ final class DirectCableAttempt {
         if (current(expected)) starting=false;
     }
 
+    /** UI reserves departure; true means the core-owner queue actually owns the close. */
+    boolean depart(Transport only,java.util.function.Predicate<Runnable> post,Runnable close){
+        if(!revoke(only))return false;
+        return post.test(close);
+    }
+
     /** A scoped revocation may not invalidate the other transport's generation. */
     synchronized boolean revoke(Transport only) {
         if (only != null && transport != only) return false;

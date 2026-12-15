@@ -64,6 +64,45 @@ public final class DirectLanTest {
         }
         public void close(){other.close();here.close();}
     }
+    private static void refusedOwnerDepartureClosesPeerAndAllowsNewWire(InetAddress local,KeyManager[] keys,
+            X509Certificate cert,ExecutorService worker) throws Exception {
+        DirectCableAttempt cable=new DirectCableAttempt();
+        try(AuthorizedPair old=new AuthorizedPair(local,keys,cert,worker)){
+            long oldLease=cable.reserve(DirectCableAttempt.Transport.WIFI);
+            cable.complete(oldLease);
+            AtomicInteger queued=new AtomicInteger();
+            DirectLanInvitationActions.leaveCable(old.here,()->cable.depart(DirectCableAttempt.Transport.WIFI,
+                    task->{queued.incrementAndGet();return false;},
+                    ()->{throw new AssertionError("no core owner available");}));
+            if(!old.here.isClosed())throw new AssertionError("refused owner departure stranded the authorized wire");
+            waitFor(old.other::isClosed);
+            ok(queued.get()==1&&!cable.current(oldLease));
+            try(AuthorizedPair fresh=new AuthorizedPair(local,keys,cert,worker)){
+                long freshLease=cable.reserve(DirectCableAttempt.Transport.WIFI);
+                cable.complete(freshLease);
+                old.here.close();
+                AtomicInteger unrelated=new AtomicInteger();
+                ok(!cable.depart(DirectCableAttempt.Transport.BLUETOOTH,
+                        task->{unrelated.incrementAndGet();return true;},fresh.here::close));
+                ok(unrelated.get()==0&&cable.current(freshLease)&&!old.invite.equals(fresh.invite));
+                DirectLanWire.Event offer=new DirectLanWire.Event(1,1,1,0x1357,2);
+                DirectLanWire.Event answer=new DirectLanWire.Event(2,1,1,0x2468,2);
+                DirectLanWire.Event[] received={null};
+                ok(fresh.here.send(offer));
+                waitFor(()->(received[0]=fresh.other.poll())!=null);same(offer,received[0]);
+                ok(fresh.other.send(answer));
+                waitFor(()->(received[0]=fresh.here.poll())!=null);same(answer,received[0]);
+                // The healthy owner still performs close on its own queue.
+                java.util.ArrayDeque<Runnable> owner=new java.util.ArrayDeque<>();
+                DirectLanInvitationActions.leaveCable(fresh.here,()->cable.depart(
+                        DirectCableAttempt.Transport.WIFI,owner::offer,fresh.here::close));
+                ok(owner.size()==1&&!fresh.here.isClosed()&&!fresh.other.isClosed());
+                owner.remove().run();waitFor(fresh.other::isClosed);
+            }
+        }
+        System.out.println("PASS retired owner cannot strand TLS peer; fresh invitation exchanges both cable words");
+    }
+
     private static void wifiHandoffRejectsAuthorizedEOF(InetAddress local,KeyManager[] keys,
             X509Certificate cert,ExecutorService worker) throws Exception {
         for(boolean duringDismiss:new boolean[]{false,true}){
@@ -807,6 +846,7 @@ public final class DirectLanTest {
         try{
             failedTlsJoinReleasesOnlyItsTransport(localhost,km.getKeyManagers(),cert,e);
             legacyCompatibility(localhost,km.getKeyManagers(),cert,e);
+            refusedOwnerDepartureClosesPeerAndAllowsNewWire(localhost,km.getKeyManagers(),cert,e);
             wifiHandoffRejectsAuthorizedEOF(localhost,km.getKeyManagers(),cert,e);
             queuedWifiDialogActions(localhost,km.getKeyManagers(),cert,e);
             try(DirectLanTls.Host h=new DirectLanTls.Host(localhost,km.getKeyManagers(),cert,true)){

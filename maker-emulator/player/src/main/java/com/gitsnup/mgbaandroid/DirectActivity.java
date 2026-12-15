@@ -114,10 +114,10 @@ public final class DirectActivity extends Activity implements InputManager.Input
     }
     private void stopLanLink(){stopLink(DirectCableAttempt.Transport.WIFI);}
     private boolean leaveLinkByUser(DirectCableAttempt.Transport transport){
-        if(queue==null||!cableAttempt.revoke(transport))return false;
-        // Close on the cable owner, after recording the local decision.
-        // A panel must not convert its own close into an apparent peer EOF.
-        queue.post(()->cable.stopByUser());
+        final Handler scheduler=queue;
+        // Close on the cable owner when it accepts work. If it has already
+        // exited, return ownership of the wire close to the exact panel.
+        if(scheduler==null||!cableAttempt.depart(transport,scheduler::post,cable::stopByUser))return false;
         Toast.makeText(this,"Saliste de Link. Tu partida local continúa.",Toast.LENGTH_SHORT).show();
         return true;
     }

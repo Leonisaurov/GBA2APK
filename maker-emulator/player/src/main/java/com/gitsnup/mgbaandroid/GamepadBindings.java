@@ -176,7 +176,7 @@ final class GamepadBindings {
             String detail=GamepadProfile.bindingDescription(stored,pad.descriptor,
                 GamepadProfile.TARGETS[pos],GamepadBindings::physicalKeyLabel);
             CompactPlayerDialog.Action row=new CompactPlayerDialog.Action(GamepadProfile.LABELS[pos],detail,true,
-                ()->capture(pad,pos));
+                ()->capture(pad,label,pos));
             if(i<buttons.length)buttons[i]=row;else directions[i-buttons.length]=row;
         }
         track(pad,new CompactPlayerDialog(activity,label).showSections(
@@ -251,12 +251,20 @@ final class GamepadBindings {
         return editor==dialog&&dialog.isShowing()&&live(pad)
             &&window!=null&&window.getDecorView().hasWindowFocus();
     }
-    private void finishCapture(Dialog chooser,PadRegistry.Pad pad,int pos,int key){
+    private void returnFromCapture(Dialog chooser,PadRegistry.Pad pad,String label){
+        if(editor!=chooser)return;
+        chooser.dismiss();
+        if(!foreground||clear==null)return;
+        if(live(pad))select(pad,label);
+        else{refresh(-1);drawList();}
+    }
+    private void finishCapture(Dialog chooser,PadRegistry.Pad pad,String label,int pos,int key){
+        if(!captureReady(chooser,pad))return;
         prefs.edit().putInt(GamepadProfile.bindingKey(pad.descriptor,key),GamepadProfile.TARGETS[pos]).apply();
-        clear.run();chooser.dismiss();
+        clear.run();returnFromCapture(chooser,pad,label);
         Toast.makeText(activity,"Botón asignado",Toast.LENGTH_SHORT).show();
     }
-    private void capture(PadRegistry.Pad pad,int pos) {
+    private void capture(PadRegistry.Pad pad,String label,int pos) {
         if(!live(pad)){closeEditor();drawList();return;}
         long opening=SystemClock.uptimeMillis();
         GamepadCapture.Mixed gesture=new GamepadCapture.Mixed(opening,
@@ -279,7 +287,7 @@ final class GamepadBindings {
                     int key=gesture.sample(i<history?e.getHistoricalEventTime(i):e.getEventTime(),
                         triggerSample(e,left,i,history),triggerSample(e,right,i,history));
                     if(key>=0){
-                        finishCapture(this,pad,pos,key);
+                        finishCapture(this,pad,label,pos,key);
                         break;
                     }
                 }
@@ -288,14 +296,14 @@ final class GamepadBindings {
         };
         chooser.setTitle("Asignar "+GamepadProfile.LABELS[pos]);
         chooser.setMessage("Pulsa y suelta un solo botón o gatillo del mando seleccionado. El stick sigue moviendo la cruceta.");
-        chooser.setButton(DialogInterface.BUTTON_NEGATIVE,"Cancelar",(DialogInterface.OnClickListener)null);
+        chooser.setButton(DialogInterface.BUTTON_NEGATIVE,"Cancelar",(dialog,which)->returnFromCapture(chooser,pad,label));
         chooser.setOnKeyListener((dialog,key,e)->{
             if(!captureReady(chooser,pad)){gesture.reset(SystemClock.uptimeMillis());return false;}
             if(!eligible(e)||!ownsEvent(pad,e.getDevice(),e.getDeviceId()))return false;
             if(e.getAction()==KeyEvent.ACTION_DOWN)gesture.down(key,e.getDownTime(),e.getRepeatCount(),e.isCanceled());
             if(e.getAction()==KeyEvent.ACTION_UP){
                 int accepted=gesture.up(key,e.getDownTime(),e.isCanceled());
-                if(accepted>=0)finishCapture(chooser,pad,pos,accepted);
+                if(accepted>=0)finishCapture(chooser,pad,label,pos,accepted);
             }
             return true;
         });
