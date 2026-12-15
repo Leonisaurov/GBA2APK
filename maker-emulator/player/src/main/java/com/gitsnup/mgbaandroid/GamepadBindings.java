@@ -149,13 +149,29 @@ final class GamepadBindings {
         list=new CompactPlayerDialog(activity,"Mando físico").showSections(new CompactPlayerDialog.Section(
             "Reconocidos por Android",rows.toArray(new CompactPlayerDialog.Action[0])));
     }
+    private static String physicalKeyLabel(int key){
+        switch(key){
+            case KeyEvent.KEYCODE_DPAD_UP:return "Cruceta ↑";
+            case KeyEvent.KEYCODE_DPAD_DOWN:return "Cruceta ↓";
+            case KeyEvent.KEYCODE_DPAD_LEFT:return "Cruceta ←";
+            case KeyEvent.KEYCODE_DPAD_RIGHT:return "Cruceta →";
+            case KeyEvent.KEYCODE_DPAD_CENTER:return "Centro de cruceta";
+            default:
+                if(!KeyEvent.isGamepadButton(key))return null;
+                String name=KeyEvent.keyCodeToString(key);
+                return name.startsWith("KEYCODE_BUTTON_")?"Mando "+name.substring(15).replace('_',' '):name;
+        }
+    }
     private void select(PadRegistry.Pad pad,String label) {
         if(!live(pad)){drawList();return;}
+        java.util.Map<String,?> stored=prefs.getAll();
         CompactPlayerDialog.Action[] buttons=new CompactPlayerDialog.Action[6];
         CompactPlayerDialog.Action[] directions=new CompactPlayerDialog.Action[GamepadProfile.LABELS.length-buttons.length];
         for(int i=0;i<GamepadProfile.LABELS.length;i++){
             final int pos=i;
-            CompactPlayerDialog.Action row=new CompactPlayerDialog.Action(GamepadProfile.LABELS[pos],"",true,
+            String detail=GamepadProfile.bindingDescription(stored,pad.descriptor,
+                GamepadProfile.TARGETS[pos],GamepadBindings::physicalKeyLabel);
+            CompactPlayerDialog.Action row=new CompactPlayerDialog.Action(GamepadProfile.LABELS[pos],detail,true,
                 ()->capture(pad,pos));
             if(i<buttons.length)buttons[i]=row;else directions[i-buttons.length]=row;
         }

@@ -265,7 +265,11 @@ final class DirectLinkOwner {
             int r=api.work(core,keys,STEPS,argb);
             if(channel.isClosed())return transportLost(r);
             if(r==NATIVE_END) {
-                if(linked && !api.multi(core))return leaveLocalMode()?PENDING:SOLO;
+                boolean leftMode=linked && !api.multi(core);
+                // A mode sample after END can race the receive worker.
+                // Do not classify an observed transport loss as a game exit.
+                if(channel.isClosed())return transportLost(r);
+                if(leftMode)return leaveLocalMode()?PENDING:SOLO;
                 fail("El cable se interrumpió; la partida local continúa");
                 return SOLO;
             }

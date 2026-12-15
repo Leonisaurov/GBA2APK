@@ -11,6 +11,30 @@ final class GamepadProfile {
     static String bindingPrefix(String descriptor){return descriptor+"/";}
     static String bindingKey(String descriptor,int code){return bindingPrefix(descriptor)+code;}
 
+    static String bindingDescription(java.util.Map<String,?> stored,String descriptor,int target,
+                                     java.util.function.IntFunction<String> keyName){
+        String prefix=bindingPrefix(descriptor);
+        java.util.SortedSet<Integer> codes=new java.util.TreeSet<>();
+        for(java.util.Map.Entry<String,?> entry:stored.entrySet()){
+            if(!Integer.valueOf(target).equals(entry.getValue())||!entry.getKey().startsWith(prefix))continue;
+            String suffix=entry.getKey().substring(prefix.length());
+            try{
+                int code=Integer.parseInt(suffix);
+                if(code>0&&Integer.toString(code).equals(suffix))codes.add(code);
+            }catch(NumberFormatException malformed){/* not a canonical binding key */}
+        }
+        StringBuilder text=new StringBuilder();
+        int count=0;
+        for(int code:codes){
+            String label=keyName.apply(code);
+            if(label==null||label.isEmpty())continue;
+            if(count<3)text.append(count==0?"Personalizado: ":", ").append(label);
+            count++;
+        }
+        if(count>3)text.append(" y ").append(count-3).append(" más");
+        return text.toString();
+    }
+
     static int mapped(int stored,int fallback) {
         for(int bit:TARGETS)if(stored==bit)return bit;
         return fallback;

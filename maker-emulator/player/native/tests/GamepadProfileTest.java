@@ -54,6 +54,7 @@ public final class GamepadProfileTest {
         keySourceOwnership();
         compositeMotionSource();
         buttonSourceMotion();
+        bindingDescriptions();
         System.out.println("PASS "+checks+" gamepad checks");
     }
     private static void directionalCalibrationPrecision(){
@@ -115,6 +116,31 @@ public final class GamepadProfileTest {
         expect(!GamepadProfile.buttonSourceCarriesMotion(mouse,gamepad,dpad,true));
         expect(!GamepadProfile.buttonSourceCarriesMotion(gamepad|mouse,gamepad,dpad,true));
         expect(!GamepadProfile.buttonSourceCarriesMotion(gamepad|touch,gamepad,dpad,true));
+    }
+    private static void bindingDescriptions(){
+        java.util.Map<String,Object> prefs=new java.util.HashMap<>();
+        prefs.put("same/105",B);
+        prefs.put("same/98",B);
+        prefs.put("same/97",B);
+        prefs.put("same/96",B);
+        prefs.put("same/15",A);
+        prefs.put("other/22",B);
+        prefs.put("same-other/22",B);
+        prefs.put("same//19",B);
+        prefs.put("same/099",B);
+        prefs.put("same/0",B);
+        prefs.put("same/100",""+B);
+        prefs.put("same/102",3);
+        java.util.function.IntFunction<String> names=code->"botón "+code;
+        String first=GamepadProfile.bindingDescription(prefs,"same",B,names);
+        expect(first.equals("Personalizado: botón 96, botón 97, botón 98 y 1 más"));
+        expect(GamepadProfile.bindingDescription(prefs,"same",A,names).equals("Personalizado: botón 15"));
+        expect(GamepadProfile.bindingDescription(prefs,"same",UP,names).isEmpty());
+        expect(GamepadProfile.bindingDescription(prefs,"other",B,names).equals("Personalizado: botón 22"));
+        expect(GamepadProfile.bindingDescription(prefs,"same",B,names).equals(first)); // new handle, same descriptor
+        prefs.keySet().removeIf(k->k.startsWith(GamepadProfile.bindingPrefix("same")));
+        expect(GamepadProfile.bindingDescription(prefs,"same",B,names).isEmpty());
+        expect(!GamepadProfile.bindingDescription(prefs,"other",B,names).isEmpty());
     }
     private static void keySourceOwnership(){
         expect(!GamepadProfile.remappableKey(true,false,false,true)); // composite keyboard arrow

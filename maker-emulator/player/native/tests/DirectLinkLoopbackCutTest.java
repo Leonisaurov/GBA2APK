@@ -1165,7 +1165,53 @@ public final class DirectLinkLoopbackCutTest {
         }
     }
 
+    static void tcpLossDuringEndModeCheckKeepsTransportCause()throws Exception{
+        class EndCore extends Core {
+            boolean endNext, sampledEnd;
+            Pair cut;
+            @Override public int work(long h,int k,int b,int[] pixels){
+                if(!endNext)return super.work(h,k,b,pixels);
+                endNext=false;sampledEnd=true;work++;
+                return DirectLinkOwner.NATIVE_END;
+            }
+            @Override public boolean multi(long h){
+                if(sampledEnd&&cut!=null){
+                    Pair old=cut;cut=null;
+                    try{old.peer.shutdownOutput();old.awaitClosed();}
+                    catch(Exception ex){throw new AssertionError("EOF unavailable during END mode sample",ex);}
+                }
+                return true;
+            }
+            @Override public void cancel(long h){sampledEnd=false;super.cancel(h);}
+        }
+        EndCore core=new EndCore();
+        DirectLinkOwner link=new DirectLinkOwner(core);
+        int[] pixels=new int[1];
+        try(Pair old=new Pair();Pair fresh=new Pair()){
+            ready(link,old,0);
+            old.send(mode(1,true));
+            check(link.render(1,0,pixels,1)==DirectLinkOwner.PENDING&&link.running(),"first cable linked");
+            core.endNext=true;core.cut=old;
+            check(link.render(1,0,pixels,2)==DirectLinkOwner.SOLO&&!link.running()&&core.cancels==1,
+                "ended Link did not retire exactly once");
+            check(link.status().contains("Se perdió la conexión"),
+                "Link END mode check hid the real TCP loss behind a game interruption");
+            check(old.in.read()==-1,"ended Link did not close its transport");
+
+            ready(link,fresh,3);
+            fresh.send(mode(1,true));
+            check(link.render(1,0,pixels,4)==DirectLinkOwner.PENDING&&link.running(),"fresh cable linked");
+            core.endNext=true;
+            check(link.render(1,0,pixels,5)==DirectLinkOwner.SOLO&&!link.running()&&core.cancels==2
+                    &&link.status().contains("El cable se interrumpió"),
+                "an END with no transport loss should keep its own reason");
+            check(fresh.in.read()==-1,"fresh cable did not close independently");
+        }
+    }
+
     public static void main(String[] args)throws Exception{
+        tcpLossDuringEndModeCheckKeepsTransportCause();
+        System.out.println("PASS TCP loss during the END mode sample preserves its reason without disturbing new admission");
         goodRoundsRearmOnlyTheOutOfRoundBudget();
         System.out.println("PASS native round progress clears old refusals; repeated MODE does not hide an invalid burst");
         refusedOwnerPostReleasesOldAdmission();
