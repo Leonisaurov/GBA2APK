@@ -162,6 +162,9 @@ final class DirectLinkOwner {
         if(peerLeftDuringClock)return true;
         for(int n=0;n<RX_BATCH;n++){
             Packet p=channel.poll();
+            // A packet already dequeued by the owner is not authority to
+            // change the core once the receive worker has observed closure.
+            if(channel.isClosed())return fail(TRANSPORT_LOST);
             if(p==null)return true;
             if(!p.valid())return fail("Llegó un paquete de enlace no válido");
             if(p.epoch<epoch)continue;

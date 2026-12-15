@@ -42,6 +42,7 @@ public final class GamepadHeldGestureTest {
         untaggedKeyAfterDisconnectOrFocus();
         fallbackDownRecognizedAsHidAtRelease();
         completedGestureDoesNotCrossClassification();
+        fallbackTapOverlappingHeldPad();
         System.out.println("PASS gamepad held gesture ownership on logically recycled IDs");
     }
     private static void sharedButtonAtDisconnect(){
@@ -243,6 +244,38 @@ public final class GamepadHeldGestureTest {
         s.disconnect(7,120);
         require(!s.fallbackKey(7,96,120,A,1)&&s.frame()==0,"orphan repeat cannot start a replacement gesture");
         require(s.fallbackKey(7,96,120,A)&&s.frame()==A,"recycled device can start its own gesture");
+    }
+    private static void fallbackTapOverlappingHeldPad(){
+        InputState s=new InputState();
+        s.hidKey(7,96,100,true,0,false,A);
+        require(s.frame()==A,"first pad holds A in an earlier frame");
+        require(s.fallbackKey(8,96,110,A)&&s.consumeOwnedRelease(8,96,110,false),
+            "independent pad taps A before Android supplies its metadata");
+        s.disconnect(7,120);
+        require(s.held()==0&&s.frame()==A&&s.frame()==0,
+            "the independent short fallback tap reaches exactly one frame");
+
+        s.hidKey(7,96,130,true,0,false,A);
+        s.frame();
+        s.fallbackKey(8,96,140,A);
+        require(s.consumeOwnedRelease(8,96,140,true),"owner retires a canceled fallback tap");
+        s.disconnect(7,150);
+        require(s.frame()==0,"cancellation revokes this overlapping fallback edge");
+
+        s.fallbackKey(8,96,160,A);
+        require(s.consumeOwnedRelease(8,96,160,true)&&s.frame()==0,
+            "canceled non-overlapping fallback gesture does not leave a pulse either");
+        require(s.fallbackKey(8,96,161,A)&&s.consumeOwnedRelease(8,96,161,false),
+            "fresh normal gesture follows the cancellation");
+        require(s.frame()==A&&s.frame()==0,"fresh gesture remains exactly one frame");
+
+        s.hidKey(7,97,180,true,0,false,LEFT);
+        s.frame();
+        s.fallbackKey(8,96,181,LEFT);
+        s.consumeOwnedRelease(8,96,181,false);
+        s.disconnect(7,190);
+        s.hidKey(9,96,191,true,0,false,RIGHT);
+        require(s.frame()==RIGHT,"an overlapped fallback direction cannot mask a live opposite");
     }
     private static void fallbackDownDuringOwnedGesture(){
         InputState old=new InputState();

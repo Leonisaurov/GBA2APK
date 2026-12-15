@@ -504,7 +504,7 @@ public final class DirectActivity extends Activity implements InputManager.Input
         int action=e.getAction();
         if((action!=KeyEvent.ACTION_DOWN&&action!=KeyEvent.ACTION_UP)||!active||!hasWindowFocus())
             return super.dispatchKeyEvent(e);
-        if(action==KeyEvent.ACTION_UP&&
+        if((action==KeyEvent.ACTION_UP||e.isCanceled())&&
                 input.consumeOwnedRelease(e.getDeviceId(),e.getKeyCode(),e.getDownTime(),e.isCanceled())){
             if(display!=null)display.invalidate();
             return true;
@@ -524,7 +524,8 @@ public final class DirectActivity extends Activity implements InputManager.Input
             boolean accepted=input.hidKey(e.getDeviceId(),e.getKeyCode(),e.getDownTime(),down,
                     e.getRepeatCount(),e.isCanceled(),bit);
             if(accepted&&down&&!e.isCanceled()&&gamepad!=null)gamepad.used(e.getDevice());
-        }else input.fallbackKey(e.getDeviceId(),e.getKeyCode(),e.getDownTime(),down&&!e.isCanceled()?bit:0,e.getRepeatCount());
+        }else input.fallbackKey(e.getDeviceId(),e.getKeyCode(),e.getDownTime(),
+                down?bit:0,e.getRepeatCount(),e.isCanceled());
         if(display!=null)display.invalidate();
         return true;
     }

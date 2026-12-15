@@ -892,7 +892,52 @@ public final class DirectLinkLoopbackCutTest {
         }
     }
 
+    static void hostFinAfterPollDoesNotApplyBufferedAnswer()throws Exception{
+        Core core=new Core();
+        core.sendOffer=true;
+        DirectLinkOwner link=new DirectLinkOwner(core);
+        int[] pixels=new int[1];
+        try(Pair old=new Pair();Pair replacement=new Pair()){
+            DirectLinkOwner.Channel afterPollCut=new DirectLinkOwner.Channel(){
+                public boolean send(DirectLinkOwner.Packet p){return old.channel.send(p);}
+                public DirectLinkOwner.Packet poll(){
+                    DirectLinkOwner.Packet p=old.channel.poll();
+                    if(p!=null&&p.kind==DirectLinkOwner.ANSWER){
+                        try{old.peer.shutdownOutput();old.awaitClosed();}
+                        catch(Exception e){throw new AssertionError("TCP FIN was not observed after poll",e);}
+                    }
+                    return p;
+                }
+                public boolean isClosed(){return old.channel.isClosed();}
+                public void close(){old.channel.close();}
+            };
+            check(link.start(1,0,afterPollCut),"initial host admission failed");
+            old.send(mode(1,true));
+            check(link.render(1,0,pixels,10)==DirectLinkOwner.PENDING,"initial offer not pending");
+            expect(old,DirectLinkOwner.MODE,1,1);
+            expect(old,DirectLinkOwner.OFFER,1,7);
+            int work=core.work;
+            old.send(answer(1,0x1234));
+            check(link.render(1,0,pixels,11)==DirectLinkOwner.SOLO&&!link.running()
+                    &&link.status().contains("Se perdió la conexión"),"old wire did not retire on FIN");
+            check(core.accepts==0&&core.work==work&&core.cancels==1&&old.in.read()==-1,
+                    "owner passed a buffered answer from an already closed wire to native state");
+
+            ready(link,replacement,12);
+            replacement.send(mode(1,true));
+            check(link.render(1,0,pixels,13)==DirectLinkOwner.PENDING,"new offer not pending");
+            expect(replacement,DirectLinkOwner.OFFER,1,7);
+            replacement.send(answer(1,0x5678));
+            check(link.render(1,0,pixels,14)==DirectLinkOwner.PENDING&&link.running()
+                    &&core.accepts==1&&core.begins==2&&core.cancels==1,"new wire failed to deliver its own answer");
+            link.stop();
+            check(core.cancels==2&&replacement.in.read()==-1,"new wire did not close independently");
+        }
+    }
+
     public static void main(String[] args)throws Exception{
+        hostFinAfterPollDoesNotApplyBufferedAnswer();
+        System.out.println("PASS FIN observed after polling a real TCP answer prevents native apply on the retired wire");
         hostFinInsideOfferTakePreservesFrame();
         System.out.println("PASS FIN inside native host offer take discards output and publishes the copied frame once");
         for(int at=1;at<=3;at++)peerFinFencesSameWireEpochReset(at);

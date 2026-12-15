@@ -19,8 +19,8 @@ public final class InputState {
     // A latched edge survives a short release, but only its source should
     // be retired by a controller disconnect or an Android touch cancel.
     private final Map<Integer,Integer> pendingDevices=new HashMap<>(), pendingMotion=new HashMap<>();
-    // Provisional HID edges can be revoked until their exact gesture is released or exposed to a frame.
-    private final Map<Long,Integer> pendingHidActive=new HashMap<>(),pendingHidReleased=new HashMap<>();
+    // Provisional owned key edges can be revoked until their exact gesture is released or exposed to a frame.
+    private final Map<Long,Integer> pendingKeyActive=new HashMap<>(),pendingKeyReleased=new HashMap<>();
     private final Map<Integer,Long> canceledMotionAt=new HashMap<>();
     private final Map<Integer,long[]> lastMotionTimes=new HashMap<>();
     private int held,pendingTouch;
@@ -44,8 +44,8 @@ public final class InputState {
             pendingTouch&=~conflicted;
             clearPendingDirections(pendingDevices,conflicted);
             clearPendingDirections(pendingMotion,conflicted);
-            clearPendingDirections(pendingHidActive,conflicted);
-            clearPendingDirections(pendingHidReleased,conflicted);
+            clearPendingDirections(pendingKeyActive,conflicted);
+            clearPendingDirections(pendingKeyReleased,conflicted);
         }
         next=normalize(next);
         int edges=next&~held;
@@ -53,7 +53,7 @@ public final class InputState {
             pendingTouch|=edges&touchBits;
             for(Map.Entry<Long,Integer> entry:key.entrySet()){
                 long identity=entry.getKey();
-                if(heldHidGesture.containsKey(identity))latch(pendingHidActive,identity,edges&entry.getValue());
+                if(heldHidGesture.containsKey(identity)||heldFallbackGesture.containsKey(identity))latch(pendingKeyActive,identity,edges&entry.getValue());
                 else latch(pendingDevices,(int)(identity>>32),edges&entry.getValue());
             }
             for(Map.Entry<Integer,Integer> entry:axis.entrySet())latch(pendingMotion,entry.getKey(),edges&entry.getValue());
@@ -96,21 +96,30 @@ public final class InputState {
 
     /** A queued key without Android HID metadata still belongs to its original input epoch. */
     synchronized boolean fallbackKey(int device,int code,long downTime,int bit){
-        return fallbackKey(device,code,downTime,bit,0);
+        return fallbackKey(device,code,downTime,bit,0,false);
     }
     synchronized boolean fallbackKey(int device,int code,long downTime,int bit,int repeats){
+        return fallbackKey(device,code,downTime,bit,repeats,false);
+    }
+    synchronized boolean fallbackKey(int device,int code,long downTime,int bit,int repeats,boolean canceled){
         if(downTime<=hidWindowSince)return false;
         Long retired=retiredHidBefore.get(device);
         if(retired!=null&&downTime<retired)return false;
         long identity=keyIdentity(device,code);
         Long live=heldFallbackGesture.get(identity);
-        if(bit==0){
+        if(bit==0||canceled){
             if(live==null||downTime!=live)return false;
+            finishKeyEdge(identity,canceled);
             heldFallbackGesture.remove(identity);
+            bit=0;
             rememberCompletedGesture(identity,downTime);
         }else{
             Long completed=completedKeyGesture.get(identity);
             if(repeats!=0||(live!=null&&downTime<=live)||(completed!=null&&downTime<=completed))return false;
+            pendingKeyActive.remove(identity);
+            // A source-less pad tap still belongs to this gesture, not the
+            // other pad that already held the virtual button.
+            latch(pendingKeyActive,identity,bit&held&~(H|V));
             heldFallbackGesture.put(identity,downTime);
         }
         key(device,code,bit);
@@ -122,7 +131,7 @@ public final class InputState {
     synchronized boolean consumeOwnedRelease(int device,int code,long downTime,boolean canceled){
         if(consumeHeldHidRelease(device,code,downTime,canceled))return true;
         if(!heldFallbackGesture.containsKey(keyIdentity(device,code)))return false;
-        fallbackKey(device,code,downTime,0);
+        fallbackKey(device,code,downTime,0,0,canceled);
         // Even an older foreign UP must not fall through to another mapping.
         return true;
     }
@@ -167,20 +176,23 @@ public final class InputState {
             // for this physical key (e.g. its UP was lost). Its button
             // remains a new provisional edge even if its predecessor was
             // still holding the same mapping.
-            pendingHidActive.remove(identity);
-            latch(pendingHidActive,identity,bit&held&~(H|V));
+            pendingKeyActive.remove(identity);
+            latch(pendingKeyActive,identity,bit&held&~(H|V));
             heldHidGesture.put(identity,downTime);
             set(key,identity,bit);
         }else{
             if(live==null||downTime!=live)return false;
-            Integer edge=pendingHidActive.remove(identity);
-            if(edge!=null&&!canceled)latch(pendingHidReleased,identity,edge);
+            finishKeyEdge(identity,canceled);
             heldHidGesture.remove(identity);
             rememberCompletedGesture(identity,downTime);
             set(key,identity,0);
         }
         changed();
         return true;
+    }
+    private void finishKeyEdge(long identity,boolean canceled){
+        Integer edge=pendingKeyActive.remove(identity);
+        if(edge!=null&&!canceled)latch(pendingKeyReleased,identity,edge);
     }
     // A gesture keeps its completion when its Android source classification changes.
     private void rememberCompletedGesture(long identity,long downTime){
@@ -332,8 +344,8 @@ public final class InputState {
         heldHidGesture.keySet().removeIf(identity->(int)(identity>>32)==device);
         heldFallbackGesture.keySet().removeIf(identity->(int)(identity>>32)==device);
         completedKeyGesture.keySet().removeIf(identity->(int)(identity>>32)==device);
-        pendingHidActive.keySet().removeIf(identity->(int)(identity>>32)==device);
-        pendingHidReleased.keySet().removeIf(identity->(int)(identity>>32)==device);
+        pendingKeyActive.keySet().removeIf(identity->(int)(identity>>32)==device);
+        pendingKeyReleased.keySet().removeIf(identity->(int)(identity>>32)==device);
         clearMotion(device);canceledMotionAt.remove(device);lastMotionTimes.remove(device);pendingDevices.remove(device);changed();
     }
     public synchronized void cancelTouch(){
@@ -344,20 +356,20 @@ public final class InputState {
         clear();
     }
     public synchronized void clear(){
-        touch.clear();key.clear();heldHidGesture.clear();heldFallbackGesture.clear();canceledMotionAt.clear();lastMotionTimes.clear();axis.clear();hat.clear();physicalTriggers.clear();mappedTriggers.clear();pendingDevices.clear();pendingMotion.clear();pendingHidActive.clear();pendingHidReleased.clear();held=pendingTouch=0;
+        touch.clear();key.clear();heldHidGesture.clear();heldFallbackGesture.clear();canceledMotionAt.clear();lastMotionTimes.clear();axis.clear();hat.clear();physicalTriggers.clear();mappedTriggers.clear();pendingDevices.clear();pendingMotion.clear();pendingKeyActive.clear();pendingKeyReleased.clear();held=pendingTouch=0;
     }
     public synchronized int frame(){
         // Presses shorter than a render clock tick still affect one guest frame.
         int pending=pendingTouch;
         for(int bits:pendingDevices.values())pending|=bits;
         for(int bits:pendingMotion.values())pending|=bits;
-        for(int bits:pendingHidActive.values())pending|=bits;
-        for(int bits:pendingHidReleased.values())pending|=bits;
+        for(int bits:pendingKeyActive.values())pending|=bits;
+        for(int bits:pendingKeyReleased.values())pending|=bits;
         // A short, finished direction may still be latched when the stick
         // reverses. It must not mask the currently held opposite.
         if((held&H)!=0)pending&=~H;
         if((held&V)!=0)pending&=~V;
-        pendingDevices.clear();pendingMotion.clear();pendingHidActive.clear();pendingHidReleased.clear();pendingTouch=0;
+        pendingDevices.clear();pendingMotion.clear();pendingKeyActive.clear();pendingKeyReleased.clear();pendingTouch=0;
         return normalize(held|pending);
     }
     public synchronized int held(){return held;}
