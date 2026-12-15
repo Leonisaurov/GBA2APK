@@ -15,7 +15,7 @@ public final class Game {
     private static final int VISIBLE_COMPLETE=AFFINE_CURSOR+4;
     private static final int OBJ_WINDOW_SAMPLE=1<<31;
     private static final int OBJ_MAPPING_SAMPLE=1<<29,OBJ_ENABLE_SAMPLE=1<<30,OBJ_BITMAP_FLOOR=1<<31;
-    private static final int BG_ACTIVE=4;
+    private static final int BG_ACTIVE=4, STOCK_OBJ_HBLANK_FREE=1<<7;
     private transient int[] activeRaster;
     // Renderer-only latch lives for the visible portion of a frame.
     private final byte[] bgEnablePhase=new byte[4];
@@ -133,12 +133,22 @@ public final class Game {
     private java.util.BitSet virtualCrtCode,lockedCrtBank,crtForwarderStarts;
     public interface AudioResources { java.io.InputStream open(String name)throws java.io.IOException; }
     private final AudioResources audioResources;
+    private final boolean stockWholeObjBudget;
     public Game(byte[] input) {
         this(input,new AudioResources(){
             public java.io.InputStream open(String name){return Game.class.getResourceAsStream("/"+name);}
         });
     }
     public Game(byte[] input,AudioResources audioResources) {
+        this(input,audioResources,false);
+    }
+    // Pinned stock-renderer comparison, not an option on the ordinary game path.
+    static Game stockObjBudgetProbe() {
+        if(!Program.NO_CARTRIDGE)throw new IllegalStateException("Detached stock-renderer probes only");
+        return new Game(new byte[0],name->Game.class.getResourceAsStream("/"+name),true);
+    }
+    private Game(byte[] input,AudioResources audioResources,boolean stockWholeObjBudget) {
+        this.stockWholeObjBudget=stockWholeObjBudget;
         if(Program.NO_CARTRIDGE&&input.length!=0)
             throw new IllegalArgumentException("Esta compilación no admite datos de cartucho en ejecución");
         if (!Program.NO_CARTRIDGE&&!digest(input).equals(Program.ROM_SHA256))
@@ -3539,8 +3549,9 @@ public final class Game {
                     if(lineNo==0)seedBackgroundEnable();
                     int backgroundMask=0;
                     for(int bg=0;bg<4;bg++)if(bgEnablePhase[bg]==BG_ACTIVE)backgroundMask|=1<<bg;
-                    // Low four bits are BG enable; high three capture DISPCNT mode.
-                    raster[line+BG_ENABLE_SAMPLE]=backgroundMask|((io[0]&7)<<4);
+                    // Bits 0..3: BG enable, 4..6: mode, 7: comparison budget.
+                    raster[line+BG_ENABLE_SAMPLE]=backgroundMask|((io[0]&7)<<4)|
+                        (stockWholeObjBudget&&(io[0]&32)!=0?STOCK_OBJ_HBLANK_FREE:0);
                     boolean drawing=(io[0]&128)==0;
                     for(int bg=0;bg<2;bg++){
                         int off=0x20+16*bg,p=line+AFFINE_SAMPLE+bg*3,at=AFFINE_CURSOR+bg*2;
@@ -3682,7 +3693,7 @@ public final class Game {
     }
     private static int backgroundMode(int ctrl,int[] raster,int line){
         return raster==null||(raster[line+DISPLAY_SAMPLE]&3)==0?
-            ctrl&7:raster[line+BG_ENABLE_SAMPLE]>>>4;
+            ctrl&7:(raster[line+BG_ENABLE_SAMPLE]>>>4)&7;
     }
     private static boolean forcedBlank(int ctrl,int[] raster,int y){
         int sample=raster==null?0:raster[y*RASTER_FIELDS+DISPLAY_SAMPLE]&3;
@@ -3937,7 +3948,44 @@ public final class Game {
         }
         if(first<H)objectsInRows(ctrl,mode,maskOnly,raster,oam,first,H);
     }
+    // Compatible only with the measured stock whole-sprite result, including
+    // its invisible horizontal equality edge. Unsupported rows stay on
+    // the ordinary renderer instead of imposing a speculative budget.
+    private int stockObjCutoff(int ctrl,int[] raster,byte[] attributes,int y){
+        int line=y*RASTER_FIELDS;
+        int sampled=raster==null?0:raster[line+DISPLAY_SAMPLE]&3;
+        int mode=sampled==0?ctrl&7:(raster[line+BG_ENABLE_SAMPLE]>>>4)&7;
+        if(mode!=0||rectangleEnable(ctrl,raster,line)!=0||objectWindowEnable(ctrl,raster,line)||
+            !objectPlaneEnable(ctrl,raster,line))return 128;
+        boolean free=sampled==0?(ctrl&32)!=0:
+            (raster[line+BG_ENABLE_SAMPLE]&STOCK_OBJ_HBLANK_FREE)!=0;
+        int remaining=free?954:1210,cutoff=128;
+        for(int i=0;i<128;i++){
+            int a0=raw16(attributes,i*8),a1=raw16(attributes,i*8+2);
+            boolean affine=(a0&0x100)!=0;
+            if(!affine&&(a0&0x200)!=0)continue;
+            int shape=a0>>>14;
+            if(shape>=3)return 128;
+            int size=a1>>>14,scale=affine&&(a0&0x200)!=0?2:1;
+            int bw=SW[shape][size]*scale,bh=SH[shape][size]*scale;
+            int x=a1&511,dy=(y-(a0&255))&255;
+            if(dy>=bh||(x>=W&&x+bw<512))continue;
+            // Budget has not been proved for indexed 8-bit, OBJ-window,
+            // semi-transparent, prohibited or mosaicked participants.
+            if((a0&0x3c00)!=0)return 128;
+            if(cutoff==128){
+                remaining-=affine?10+2*bw:bw;
+                if(remaining<=0)cutoff=i+1;
+            }
+        }
+        return cutoff;
+    }
     private void objectsInRows(int ctrl,int mode,boolean maskOnly,int[] raster,byte[] attributes,int first,int last){
+        int[] cutoffs=null;
+        if(stockWholeObjBudget&&!maskOnly){
+            cutoffs=new int[last-first];
+            for(int y=first;y<last;y++)cutoffs[y-first]=stockObjCutoff(ctrl,raster,attributes,y);
+        }
         int fixedHeight=1+((io[0x4d]>>>4)&15);
         int fixedMasks=maskOnly?currentWindowMasks():0;
         for(int i=0;i<128;i++){
@@ -3956,6 +4004,7 @@ public final class Game {
             int base=a2&1023,prio=((a2>>>10&3)<<4);boolean deep=(a0&8192)!=0;
             if(deep)base&=~1;
             for(int y=Math.max(0,first-oy),ys=Math.min(bh,last-oy);y<ys;y++){
+              if(cutoffs!=null&&i>=cutoffs[oy+y-first])continue;
               // Keep the true output bounds and Y. Sample a screen-aligned
               // line, clamped to this OBJ's top, before either transform.
               int line=(oy+y)*RASTER_FIELDS;

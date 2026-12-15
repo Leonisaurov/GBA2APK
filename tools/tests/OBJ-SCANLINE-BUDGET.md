@@ -51,3 +51,13 @@ the latter cases. This differs from the exact horizontal boundary above.
 A CPU store changes HBlank-free at line 0, so a one-line overlap cannot
 consume a subsequent scanline's budget. The stock and Java-specific
 models are compared independently; no physical cost is assumed.
+
+The detached harness also invokes `Game.stockObjBudgetProbe()`, an
+explicit stock-compatibility comparison path. It applies the stock
+whole-OBJ cutoff only in enabled Mode 0 rows without windows, and only
+with measured ordinary/affine 4-bit OBJ participants. The ordinary
+constructor is unchanged; it does not enable this approximation. An
+unsupported participant, such as a mosaicked sprite, leaves that row
+on the ordinary renderer. OAM generations and per-line DISPCNT sampling
+are preserved. This mode exists to compare against the pinned renderer,
+not to claim hardware timing or change generated Android applications.

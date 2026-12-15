@@ -22,11 +22,12 @@ public final class ObjScanlineBudget {
             int thumb=Integer.parseInt(a[0]),phase=Integer.parseInt(a[1]),cut=Integer.parseInt(a[2]);
             int width=Integer.parseInt(a[3]),count=Integer.parseInt(a[4]),
                 old=Integer.parseInt(a[5]),next=Integer.parseInt(a[6]),partial=Integer.parseInt(a[7]),affine=Integer.parseInt(a[8]),ghostX=Integer.parseInt(a[9]),ghostY=Integer.parseInt(a[10]),addr=IO;
-            Game g=new Game(new byte[0]);
+            boolean compare=args.length>=3,unsupported=args.length==4;
+            Game g=compare?Game.stockObjBudgetProbe():new Game(new byte[0]);
             if(g.rom.length!=0)throw new AssertionError("cartridge payload");
             g.wh(IO,old);g.wh(0x05000000,0x6208);g.wh(0x05000202,0x2010);g.wh(0x05000204,0x4108);
             for(int i=0;i<128;i++)g.wh(0x07000000+i*8,0x0200);
-            int attr=affine==1?0x100:affine==2?0x300:0;
+            int attr=(affine==1?0x100:affine==2?0x300:0)|(unsupported?0x1000:0);
             if(affine!=0){
                 g.wh(0x07000006,0x0100);g.wh(0x0700000e,0);
                 g.wh(0x07000016,0);g.wh(0x0700001e,0x0100);
@@ -141,7 +142,11 @@ try{
         fs.unlinkSync(cart);fs.mkdirSync(classes);
         run(java,["-Xmx300m","-XX:ActiveProcessorCount=2","-m","jdk.compiler/com.sun.tools.javac.Main","-source","8","-target","8",
             "-d",classes,...src(gen),...src(path.join(root,"java/src/com/gba2apk/game")),file]);
-        check(run(java,["-Xmx96m","-cp",classes,"com.gba2apk.game.ObjScanlineBudget",p.toString(16),matrix]),rows,unbounded,"detached JVM without OBJ budget "+off);
+        const args=["-Xmx96m","-cp",classes,"com.gba2apk.game.ObjScanlineBudget",p.toString(16),matrix];
+        check(run(java,args),rows,unbounded,"ordinary detached JVM (unchanged) "+off);
+        check(run(java,[...args,"stock"]),rows,stock,"stock-compatibility detached JVM "+off);
+        if(!partial&&!affineRun&&!xRun&&!yRun)
+            check(run(java,[...args,"stock","mosaic"]),rows,unbounded,"unsupported mosaic participant falls back "+off);
     }
     console.log(yRun?"APKC_GBA_OBJ_Y_BUDGET_DIAGNOSTIC 128 cases, 56 expected divergences; wrap rows only charged":
         xRun?"APKC_GBA_OBJ_X_BUDGET_DIAGNOSTIC 128 cases, 64 expected divergences; exact wrap edge is charged by stock":
