@@ -13,13 +13,20 @@ const cases=[
     [1,0,0x1234],[1,2,0x8e94],[0,3,0x0c],[1,2,0x8d57],
     [2,0,0xa5ef7231],[0,3,0x0c],[2,0,0x04aeb124],[1,2,0x0d20]
 ], observations=8;
+// Sweep the timing nibble in both directions and cross it with a changing
+// high nibble. Readback bits are not evidence of EWRAM access timing.
+for(let n=0;n<16;n++){
+    const hi=(n<<4)|(15-n);
+    cases.push([0,3,hi],[1,2,(hi<<8)|(n*17)],[2,0,((hi<<24)|0x00ab5621)>>>0]);
+}
+
 function run(cmd,args){
     const p=spawnSync(cmd,args,{cwd:root,encoding:"utf8",timeout:65000});
     if(p.error)throw p.error;
     assert.equal(p.status,0,p.stdout+p.stderr);return p.stdout.trim();
 }
 function fixture(thumb,layout){
-    const rom=Buffer.alloc(0x8000), boot=layout?0x1c0:0xc0,
+    const rom=Buffer.alloc(0x10000), boot=layout?0x1c0:0xc0,
         entry=layout?(thumb?0x512:0x510):0x400, step=0x100;
     const regs=layout?[6,3,4]:[0,1,2], [io,val,out]=regs;
     const w=(at,v)=>rom.writeUInt32LE(v>>>0,at);
@@ -120,6 +127,10 @@ try {
         }
         run(process.execPath,["tools/recompiler.js",cart,"320","--profile","tools/profile-empty.json",
             "--java-dir",gen,"--no-cartridge","--audit",path.join(d,"report.json")]);
+        const audit=JSON.parse(fs.readFileSync(path.join(d,"report.json"),"utf8"));
+        assert.equal(audit.findings.missingStaticEdges,0);
+        assert.equal(audit.findings.unloweredSites,0);
+        assert.equal(audit.budgetReached,false);
         fs.unlinkSync(cart);
         run(java,["-XX:-UsePerfData","-Xmx320m","-XX:ActiveProcessorCount=1",
             "-m","jdk.compiler/com.sun.tools.javac.Main","-source","8","-target","8","-d",classes,
