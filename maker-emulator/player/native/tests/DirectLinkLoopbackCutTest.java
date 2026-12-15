@@ -779,7 +779,57 @@ public final class DirectLinkLoopbackCutTest {
         }
     }
 
+    static final class DuringEpochReset extends Core {
+        Pair cut;
+        int at;
+        private void loseWire(int checkpoint){
+            if(cut==null||at!=checkpoint)return;
+            Pair old=cut;
+            cut=null;
+            try{old.peer.shutdownOutput();old.awaitClosed();}
+            catch(Exception e){throw new AssertionError("real TCP FIN did not retire the epoch",e);}
+        }
+        @Override public int transfer(long c){loseWire(1);return super.transfer(c);}
+        @Override public void cancel(long c){super.cancel(c);loseWire(2);}
+        @Override public int begin(long c,long g,int r){
+            int rc=super.begin(c,g,r);
+            if(rc==1)loseWire(3);
+            return rc;
+        }
+    }
+    static void peerFinFencesSameWireEpochReset(int checkpoint)throws Exception{
+        DuringEpochReset core=new DuringEpochReset();
+        DirectLinkOwner link=new DirectLinkOwner(core);
+        int[] pixels=new int[1];
+        try(Pair cut=new Pair();Pair replacement=new Pair()){
+            ready(link,cut,0);
+            cut.send(mode(1,true));
+            check(link.render(1,0,pixels,1)==DirectLinkOwner.PENDING&&link.running(),"old wire failed to become linked");
+            int work=core.work;
+            core.at=checkpoint;
+            core.cut=cut;
+            cut.send(mode(1,false));
+            check(link.render(1,0,pixels,2)==DirectLinkOwner.SOLO&&!link.running()
+                    &&link.status().contains("Se perdió la conexión")&&core.work==work,
+                    "old epoch reported the wrong failure or advanced after real FIN at "+checkpoint);
+            int reservations=checkpoint==3?2:1;
+            check(core.begins==reservations&&core.cancels==reservations&&!core.held,
+                    "observed FIN acquired or leaked a native reservation at "+checkpoint);
+            check(cut.in.read()==-1,"retired wire published a new MODE");
+            core.sendOffer=true;
+            ready(link,replacement,3);
+            replacement.send(mode(1,true));
+            check(link.render(1,0,pixels,4)==DirectLinkOwner.PENDING&&link.running()
+                    &&core.generation==reservations+1,"separately admitted replacement was disturbed");
+            expect(replacement,DirectLinkOwner.OFFER,1,7);
+            link.stop();
+            check(core.cancels==reservations+1&&replacement.in.read()==-1,"fresh reservation did not close separately");
+        }
+    }
+
     public static void main(String[] args)throws Exception{
+        for(int at=1;at<=3;at++)peerFinFencesSameWireEpochReset(at);
+        System.out.println("PASS TCP FIN fences same-wire native epoch renewal before, during and after release");
         guestCutBetweenNativeAcceptAndAnswerDrain();
         System.out.println("PASS guest never drains a native answer after the receive-side TCP cut; a fresh admission replies");
         peerFinDuringFinalAuthorizationCannotPublishAdmission();

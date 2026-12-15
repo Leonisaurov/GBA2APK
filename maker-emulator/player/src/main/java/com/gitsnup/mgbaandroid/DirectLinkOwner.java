@@ -139,9 +139,16 @@ final class DirectLinkOwner {
     }
     private boolean nextEpoch() {
         if(epoch==Long.MAX_VALUE)return fail("Se agotó la sesión de enlace");
+        // A protocol reentry keeps the existing authorized wire. A cut
+        // observed while checking the old clock or releasing its native
+        // reservation must not create (or announce) a new epoch on it.
+        if(channel.isClosed())return fail(TRANSPORT_LOST);
         releaseNative();
+        if(channel.isClosed())return fail(TRANSPORT_LOST);
         ++epoch;
-        return beginEpoch() && mode();
+        if(!beginEpoch())return false;
+        if(channel.isClosed())return fail(TRANSPORT_LOST);
+        return mode();
     }
     private boolean leaveLocalMode() {
         if(!send(new Packet(MODE,epoch,0,0,0)))return false;

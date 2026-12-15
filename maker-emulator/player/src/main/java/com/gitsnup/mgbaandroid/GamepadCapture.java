@@ -79,7 +79,10 @@ final class GamepadCapture {
         }
         private void inspect(){
             int held=triggers.held();
-            if(((held&Trigger.LEFT)!=0&&keys.holdsOther(leftKey))
+            // A chord can already have been rejected within either stream.
+            // An alias arriving after its first release must not revive it.
+            if(keys.chord!=null||triggers.blocked
+                ||((held&Trigger.LEFT)!=0&&keys.holdsOther(leftKey))
                 ||((held&Trigger.RIGHT)!=0&&keys.holdsOther(rightKey)))ambiguous=true;
         }
         private int result(int code){

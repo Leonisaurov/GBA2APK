@@ -65,7 +65,43 @@ public final class GamepadCaptureTest {
         triggerCancelChronology();
         mixedTransportChords();
         analogHysteresisChords();
+        rejectedAnalogChordCannotCaptureDigitalAlias();
         System.out.println("PASS remap cancellation, orphan release, exact downTime, focus reset and one-shot; checks="+checks);
+    }
+    private static void rejectedAnalogChordCannotCaptureDigitalAlias(){
+        int L2=104,R2=105,A=96;
+        GamepadCapture.Mixed m=new GamepadCapture.Mixed(1200,L2,R2);
+        m.sample(1201,0,0);
+        m.sample(1202,1,1);
+        m.sample(1203,1,0); // Only the rejected chord's left trigger is still held.
+        m.down(L2,1204,0,false);
+        check(m.up(L2,1204,false)<0,
+            "digital alias cannot capture a member of a rejected analog chord");
+        check(m.sample(1205,0,0)<0,"last analog release retires the rejected chord without assigning");
+        m.down(A,1206,0,false);
+        check(m.up(A,1206,false)==A,"a fresh digital gesture works after the entire chord retires");
+
+        GamepadCapture.Mixed next=new GamepadCapture.Mixed(1250,L2,R2);
+        next.sample(1251,0,0);
+        next.sample(1252,1,1);
+        next.sample(1253,0,1);
+        next.down(R2,1254,0,false);
+        check(next.up(R2,1254,true)<0,"canceled alias cannot assign");
+        check(next.sample(1255,0,0)<0,"analog neutral after cancel does not assign");
+        check(next.sample(1256,0,1)<0&&next.sample(1257,0,0)==R2,
+            "a new analog gesture after neutral can assign the same trigger");
+
+        GamepadCapture.Mixed inverse=new GamepadCapture.Mixed(1300,L2,R2);
+        inverse.sample(1301,0,0);
+        inverse.down(L2,1302,0,false);
+        inverse.down(A,1303,0,false);
+        check(inverse.up(A,1303,false)<0,"first release cannot assign a rejected digital chord");
+        inverse.sample(1304,1,0);
+        check(inverse.sample(1305,0,0)<0,
+            "analog alias cannot capture a member of a rejected digital chord");
+        check(inverse.up(L2,1302,false)<0,"last key release retires the rejected chord without assigning");
+        inverse.down(L2,1306,0,false);
+        check(inverse.up(L2,1306,false)==L2,"a fresh alias is accepted after both streams are clear");
     }
     private static void analogHysteresisChords(){
         float missing=Float.NaN;
