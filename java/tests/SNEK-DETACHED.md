@@ -12,7 +12,12 @@ Both paths press Start from zero-based index 120 through 129. The second
 holds Up from index 201 through 249. The JVM test requires the four-segment
 initial state, head coordinates and axis-correct movement, a top-wall
 collision/reset, and that the horizontal control is still playing at that
-point. The optional mGBA comparator checks RGB5 equality at neutral title
+point. The script also repeats the wall path in two new detached Java
+games. With a second Start the four-segment board returns and the snake
+moves again; the no-input control stays at the title. It emits a
+temporary audit and removes its copy of the cartridge before either Java
+run. The supplied author's cartridge is read separately by the optional
+mGBA reference, which checks RGB5 equality at neutral title
 F120 and matching initial board (JVM F198 / mGBA F199). It does not assert
 identical animation phases or cycle timing after movement: separately
 observed first movement was JVM F231 / mGBA F239, and reset on the Up path
