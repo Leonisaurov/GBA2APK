@@ -99,8 +99,11 @@ múltiples privilegiadas al banco de usuario y restauración de estado al
 escribir PC. El modelo de registros y mGBA se comparan con Java en frío
 sin ROM; no se verifica la secuencia física de entrada de una interrupción.
 
-Dos comprobaciones en frío adicionales usan el libretro fijado con
+Tres comprobaciones en frío adicionales usan el libretro fijado con
 `--extended`: llamadas ARM condicionales hacia delante y atrás, observando
-LR dentro de la función y tras el retorno, y sumas/copias Thumb con
-registros altos y ambas alineaciones de PC. Se contrastan contra un modelo
-independiente y Java sin el cartucho. No miden tiempos de Timer0.
+LR dentro de la función y tras el retorno; sumas/copias Thumb con
+registros altos y ambas alineaciones de PC; y 24 casos Thumb de ajuste
+escalado de SP y acceso a marcos de pila en IWRAM y EWRAM. Se contrastan
+contra un modelo independiente y Java sin el cartucho. La prueba de pila
+modifica solo el cálculo de una dirección y comprueba que ni el valor
+guardado ni las banderas cambien. Estas pruebas no miden tiempos de Timer0.

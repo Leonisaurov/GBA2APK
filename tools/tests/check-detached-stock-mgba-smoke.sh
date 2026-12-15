@@ -59,6 +59,7 @@ case $mode in
             node "$here/detached-arm-predicated-call-stock.js" "$core"
             node "$here/detached-thumb-high-register-stock.js" "$core"
             node "$here/detached-thumb-sp-relative-stock.js" "$core"
+            node "$here/detached-arm-user-transfer-stock.js" "$core"
         fi
         echo 'PASS detached stock CPU/BIOS matrix';;
 esac
@@ -73,6 +74,7 @@ case $mode in
             oracle obj-plane-cpu-phase-mgba.c detached-obj-plane-cpu-phase.js
             oracle obj-mapping-cpu-phase-mgba.c detached-obj-mapping-cpu-phase.js
             GBA_OBJ_ODD_TILE=1 node "$here/detached-obj-mapping-cpu-phase.js" "$tmp/oracle"
+            oracle obj-palette-bank-cpu-phase-mgba.c detached-obj-palette-bank-cpu-phase.js
             oracle bg-enable-cpu-phase-mgba.c detached-bg-enable-cpu-phase.js
             oracle oam-hblank-cpu-phase-mgba.c detached-oam-hblank-cpu-phase.js
             oracle vram-hblank-cpu-phase-mgba.c detached-vram-hblank-cpu-phase.js
