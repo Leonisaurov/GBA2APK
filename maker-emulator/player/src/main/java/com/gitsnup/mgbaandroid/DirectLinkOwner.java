@@ -209,7 +209,11 @@ final class DirectLinkOwner {
     private boolean flush(long nowMs) {
         for(int i=0;i<MAX_IO;i++){
             if(channel.isClosed())return fail(TRANSPORT_LOST);
-            if(!api.take(core,event))return true;
+            boolean taken=api.take(core,event);
+            // Even an empty native dequeue may return after the reader
+            // published EOF. Keep the copied frame, but retire now.
+            if(channel.isClosed())return fail(TRANSPORT_LOST);
+            if(!taken)return true;
             if(event[0]!=nativeGeneration || event[2]<0 || event[2]>0xffff ||
                event[3]!=(role==0?OFFER:ANSWER) || event[4]<0 || event[4]>3)
                 return fail("Salida de cable GBA no válida");

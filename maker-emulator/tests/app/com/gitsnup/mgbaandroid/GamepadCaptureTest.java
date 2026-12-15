@@ -67,7 +67,30 @@ public final class GamepadCaptureTest {
         analogHysteresisChords();
         rejectedAnalogChordCannotCaptureDigitalAlias();
         canceledDigitalAliasCannotCaptureAnalogRelease();
+        lostChordReleaseDoesNotLockChooser();
         System.out.println("PASS remap cancellation, orphan release, exact downTime, focus reset and one-shot; checks="+checks);
+    }
+    private static void lostChordReleaseDoesNotLockChooser(){
+        int A=96,B=97,X=99,L2=104,R2=105;
+        GamepadCapture.Mixed m=new GamepadCapture.Mixed(1500,L2,R2);
+        m.down(A,1501,0,false);
+        m.down(B,1502,0,false);
+        check(m.up(A,1500,true)<0,"older release cannot end A's chord participation");
+        check(m.up(B,1502,false)<0,"exact release of B cannot choose either chord member");
+        m.down(X,1503,0,false);
+        check(m.up(X,1503,false)<0,"still-held A prevents a fresh remap");
+        // The first A release and next A DOWN were lost. Seeing the
+        // newer A release proves that the older press is no longer held.
+        check(m.up(A,1504,false)<0,"newer orphan A release cannot select a mapping");
+        m.down(X,1505,0,false);
+        check(m.up(X,1505,false)==X,"later orphan release drains the chord and unlocks the chooser");
+
+        GamepadCapture c=new GamepadCapture();
+        check(!c.up(A,1601,true),"first-seen canceled release cannot assign");
+        c.down(A,1601,0,false);
+        check(!c.up(A,1601,false),"orphan cancellation fences the identical later DOWN");
+        c.down(A,1602,0,false);
+        check(c.up(A,1602,false),"fresh gesture after orphan can assign");
     }
     private static void canceledDigitalAliasCannotCaptureAnalogRelease(){
         int L2=104,R2=105;

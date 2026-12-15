@@ -10,7 +10,7 @@ final class GamepadCapture {
     private boolean committed;
     private HashMap<Integer,Long> chord;
     // The chooser admits only Android's gamepad/D-pad key set. Remember
-    // delivered initial gestures for its lifetime, even across focus resets.
+    // observed gestures for its lifetime, even across focus resets.
     private final HashMap<Integer,Long> lastDown=new HashMap<>();
     void down(int code,long time,int repeats,boolean canceled){
         if(committed||time<notBefore)return;
@@ -21,7 +21,7 @@ final class GamepadCapture {
             lastDown.put(code,time);
         }
         if(chord!=null){
-            if(canceled)releaseChord(code,time);
+            if(canceled)releaseChord(code,time,false);
             else if(repeats==0)chord.merge(code,time,Math::max);
             return;
         }
@@ -39,16 +39,23 @@ final class GamepadCapture {
         }else{key=code;downTime=time;}
     }
     boolean up(int code,long time,boolean canceled){
-        if(chord!=null){releaseChord(code,time);return false;}
+        if(committed||time<notBefore)return false;
+        // If the device delivered UP first, replaying its DOWN later must
+        // not revive that already finished gesture.
+        lastDown.merge(code,time,Math::max);
+        if(chord!=null){releaseChord(code,time,true);return false;}
         // An older delayed UP belongs to a retired gesture, not the current press.
-        if(committed||key<0||key!=code||time<downTime)return false;
+        if(key<0||key!=code||time<downTime)return false;
         boolean accept=!canceled&&downTime==time;
         clear();
         if(accept)committed=true;
         return accept;
     }
-    private void releaseChord(int code,long time){
-        chord.remove(code,time);
+    private void releaseChord(int code,long time,boolean fromUp){
+        Long heldAt=chord.get(code);
+        // A newer UP can retire an earlier press of this button whose UP
+        // was lost, but it is never eligible for assignment.
+        if(heldAt!=null&&(time==heldAt||(fromUp&&time>heldAt)))chord.remove(code);
         if(chord.isEmpty())chord=null;
     }
     void clear(){key=-1;downTime=0;chord=null;}

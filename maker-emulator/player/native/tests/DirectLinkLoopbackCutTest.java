@@ -875,6 +875,47 @@ public final class DirectLinkLoopbackCutTest {
         }
     }
 
+    // A completed frame can have no pending serial output. An empty
+    // native queue observation still crosses the transport lifecycle.
+    static void finDuringEmptyOutputSampleRetiresCopiedFrameOnce()throws Exception {
+        class CoreWithEmptyOutput extends Core {
+            Pair cut;
+            @Override public int work(long h,int k,int b,int[] pixels){
+                pixels[0]=0x3100+work;
+                return ++work;
+            }
+            @Override public boolean take(long h,long[] e){
+                if(cut!=null && work==1){
+                    Pair old=cut;cut=null;
+                    try{old.peer.shutdownOutput();old.awaitClosed();}
+                    catch(Exception ex){throw new AssertionError("TCP FIN unavailable during empty output sample",ex);}
+                }
+                return false;
+            }
+        }
+        CoreWithEmptyOutput core=new CoreWithEmptyOutput();
+        DirectLinkOwner link=new DirectLinkOwner(core);
+        int[] pixels=new int[1];
+        try(Pair old=new Pair();Pair fresh=new Pair()){
+            check(link.start(1,0,old.channel),"first empty-output cable failed admission");
+            old.send(mode(1,true));
+            core.cut=old;
+            check(link.render(1,0,pixels,10)==1&&pixels[0]==0x3100,
+                    "empty output sample lost a copied frame");
+            check(!link.running()&&core.cancels==1&&link.status().contains("Se perdió la conexión"),
+                    "host stayed linked after TCP FIN during its empty native output sample");
+            check(link.render(1,0,pixels,11)==DirectLinkOwner.SOLO&&core.work==1,
+                    "old cable republished or advanced its frame");
+            check(link.start(1,0,fresh.channel),"independent replacement was not admitted");
+            fresh.send(mode(1,true));
+            check(link.render(1,0,pixels,12)==2&&pixels[0]==0x3101&&link.running(),
+                    "clean empty output retired the live replacement");
+            expect(fresh,DirectLinkOwner.MODE,1,1);
+            link.stop();
+            check(core.cancels==2&&fresh.in.read()==-1,"fresh reservation did not close separately");
+        }
+    }
+
     static final class HostFinDuringOfferTake extends Core {
         Pair cut;
         int pulled,frames;
@@ -1057,6 +1098,8 @@ public final class DirectLinkLoopbackCutTest {
         System.out.println("PASS FIN during mode sampling cannot make a retired wire ready in native");
         hostFinAfterPollDoesNotApplyBufferedAnswer();
         System.out.println("PASS FIN observed after polling a real TCP answer prevents native apply on the retired wire");
+        finDuringEmptyOutputSampleRetiresCopiedFrameOnce();
+        System.out.println("PASS TCP FIN during empty native output sampling retires Link without losing a copied frame");
         hostFinInsideOfferTakePreservesFrame();
         System.out.println("PASS FIN inside native host offer take discards output and publishes the copied frame once");
         for(int at=1;at<=3;at++)peerFinFencesSameWireEpochReset(at);
