@@ -50,5 +50,20 @@ final class DirectLanInvitationActions {
             try{return done.await(timeout,unit)&&accepted;}
             finally{cancel();}
         }
+        boolean awaitWhileConnected(long timeout,java.util.concurrent.TimeUnit unit,
+                                    DirectLanTls.PendingPeer peer)throws InterruptedException,java.io.IOException {
+            long deadline=System.nanoTime()+unit.toNanos(timeout);
+            try{
+                while(done.getCount()!=0){
+                    if(deadline-System.nanoTime()<=0)return false;
+                    peer.check();
+                    long left=deadline-System.nanoTime();
+                    if(left<=0)return false;
+                    done.await(Math.min(left,java.util.concurrent.TimeUnit.MILLISECONDS.toNanos(100)),
+                               java.util.concurrent.TimeUnit.NANOSECONDS);
+                }
+                return deadline-System.nanoTime()>0&&accepted;
+            }finally{cancel();}
+        }
     }
 }

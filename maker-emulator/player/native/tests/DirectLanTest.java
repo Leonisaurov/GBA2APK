@@ -502,6 +502,79 @@ public final class DirectLanTest {
         System.out.println("PASS rejected duplicate discovery send cannot detach original TCP socket from cancellation");
     }
 
+    private static void manualTlsConsentTracksWaitingGuest(InetAddress loop,KeyManager[] keys,
+                                                           X509Certificate cert)throws Exception {
+        ExecutorService peers=Executors.newFixedThreadPool(2);
+        try{
+            for(boolean alreadyAccepted:new boolean[]{false,true}){
+                DirectLanInvitationActions.Approval decision=new DirectLanInvitationActions.Approval();
+                DirectLanTls.AttemptSocket cancellation=new DirectLanTls.AttemptSocket();
+                CountDownLatch prompted=new CountDownLatch(1),continueHandoff=new CountDownLatch(1);
+                try(DirectLanTls.Host host=new DirectLanTls.Host(loop,keys,cert,true)){
+                    Future<Void> rejected=peers.submit(()->{
+                        try(DirectLanTls.AuthorizedStream ignored=host.acceptChannelWhileConnected(loop::equals,waiting->{
+                            prompted.countDown();
+                            try{
+                                if(alreadyAccepted){
+                                    // Freeze the recorded Yes before the wire acknowledgment.
+                                    if(!decision.await(3,TimeUnit.SECONDS)
+                                            ||!continueHandoff.await(5,TimeUnit.SECONDS))
+                                        throw new AssertionError("decision or handoff not reached");
+                                    return true;
+                                }
+                                return decision.awaitWhileConnected(20,TimeUnit.SECONDS,waiting);
+                            }catch(InterruptedException interrupted){
+                                Thread.currentThread().interrupt();throw new InterruptedIOException();
+                            }
+                        })){throw new AssertionError("departed TLS guest was handed to the core");}
+                        catch(IOException expected){return null;}
+                    });
+                    Future<Void> left=peers.submit(()->{
+                        try(SSLSocket ignored=DirectLanTls.join(host.invite,SocketFactory.getDefault(),cancellation)){
+                            throw new AssertionError("departed TLS guest was admitted");
+                        }
+                        catch(IOException expected){return null;}
+                    });
+                    try{
+                        if(!prompted.await(8,TimeUnit.SECONDS))throw new AssertionError("TLS prompt not reached");
+                        if(alreadyAccepted)decision.respond(true,true,true);
+                        cancellation.stop();
+                        left.get(3,TimeUnit.SECONDS);
+                        continueHandoff.countDown();
+                        try{rejected.get(2,TimeUnit.SECONDS);}
+                        catch(TimeoutException dangling){throw new AssertionError("TLS consent outlived its disconnected guest",dangling);}
+                        if(!alreadyAccepted){
+                            decision.respond(true,true,true);
+                            ok(!decision.await(0,TimeUnit.MILLISECONDS));
+                        }
+                    }finally{decision.cancel();continueHandoff.countDown();}
+                }
+            }
+            // A quiet, live peer still survives repeated liveness samples and
+            // can become a new authorized connection for ordinary Link data.
+            DirectLanInvitationActions.Approval nextDecision=new DirectLanInvitationActions.Approval();
+            CountDownLatch threeSamples=new CountDownLatch(3);
+            try(DirectLanTls.Host host=new DirectLanTls.Host(loop,keys,cert,true)){
+                Future<DirectLanTls.AuthorizedStream> accepted=peers.submit(()->host.acceptChannelWhileConnected(
+                    loop::equals,waiting->{
+                        try{return nextDecision.awaitWhileConnected(8,TimeUnit.SECONDS,()->{
+                            waiting.check();threeSamples.countDown();
+                        });}
+                        catch(InterruptedException interrupted){Thread.currentThread().interrupt();throw new InterruptedIOException();}
+                    }));
+                Future<DirectLanTls.AuthorizedStream> guest=peers.submit(()->DirectLanTls.joinChannel(host.invite));
+                ok(threeSamples.await(8,TimeUnit.SECONDS));nextDecision.respond(true,true,true);
+                try(DirectLanWire first=new DirectLanWire(accepted.get(8,TimeUnit.SECONDS));
+                    DirectLanWire second=new DirectLanWire(guest.get(8,TimeUnit.SECONDS))){
+                    DirectLanWire.Event sent=new DirectLanWire.Event(1,9,1,0x374a,1);
+                    DirectLanWire.Event[] received={null};ok(first.send(sent));
+                    waitFor(()->(received[0]=second.poll())!=null);same(sent,received[0]);
+                }
+            }finally{nextDecision.cancel();}
+        }finally{peers.shutdownNow();}
+        System.out.println("PASS manual localhost TLS withdrawal retires consent and cannot cross handoff; live replacement sends");
+    }
+
     public static void main(String[] args) throws Exception {
         KeyStore store=KeyStore.getInstance("PKCS12");char[] pass="lab-only-password".toCharArray();
         try(InputStream in=Files.newInputStream(Paths.get(args[0]))){store.load(in,pass);}
@@ -518,6 +591,7 @@ public final class DirectLanTest {
         completedDiscoveryRetiresOldWindow(localhost);
         duplicateDiscoverySendCannotReleaseFirstSocket(localhost);
         cancelAndRetry(localhost,km.getKeyManagers(),cert);
+        manualTlsConsentTracksWaitingGuest(localhost,km.getKeyManagers(),cert);
         ExecutorService e=Executors.newSingleThreadExecutor();
         try{
             legacyCompatibility(localhost,km.getKeyManagers(),cert,e);

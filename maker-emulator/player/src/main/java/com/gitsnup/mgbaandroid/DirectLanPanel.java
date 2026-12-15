@@ -285,7 +285,7 @@ final class DirectLanPanel {
                     });
                 }
             });
-            return host.acceptChannel(local::reaches,()->{
+            return host.acceptChannelWhileConnected(local::reaches,waitingGuest->{
                 activity.runOnUiThread(()->{
                     if(!currentOnNetwork(p,local)){p.approval.cancel();return;}
                     show(new AlertDialog.Builder(activity).setTitle("¿Aceptar al invitado?")
@@ -296,7 +296,7 @@ final class DirectLanPanel {
                         })
                         .setOnCancelListener(d->p.approval.respond(dialog==d,current(p),false)).create());
                 });
-                try{return p.approval.await(20,TimeUnit.SECONDS)&&!p.cancelled;}
+                try{return p.approval.awaitWhileConnected(20,TimeUnit.SECONDS,waitingGuest)&&!p.cancelled;}
                 catch(InterruptedException ex){Thread.currentThread().interrupt();return false;}
             });
         }finally{p.host=null;}

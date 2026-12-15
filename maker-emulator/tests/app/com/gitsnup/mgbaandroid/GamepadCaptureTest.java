@@ -64,7 +64,34 @@ public final class GamepadCaptureTest {
         independentTriggerChronology();
         triggerCancelChronology();
         mixedTransportChords();
+        analogHysteresisChords();
         System.out.println("PASS remap cancellation, orphan release, exact downTime, focus reset and one-shot; checks="+checks);
+    }
+    private static void analogHysteresisChords(){
+        float missing=Float.NaN;
+        GamepadCapture.Trigger t=new GamepadCapture.Trigger(900);
+        t.sample(901,0,0);t.sample(902,1,missing);
+        t.sample(903,.43f,missing);t.sample(904,missing,1);
+        check(t.sample(905,0,missing)==0&&t.sample(906,missing,0)==0,
+            "analog overlap across source batches must reject a still-held trigger in hysteresis");
+        t.sample(907,1,missing);
+        check(t.sample(908,0,missing)==GamepadCapture.Trigger.LEFT,
+            "fresh analog gesture can follow complete neutral");
+
+        t=new GamepadCapture.Trigger(920);
+        t.sample(921,1,1); // Both are already held when this chooser opens.
+        t.sample(922,.43f,.43f);
+        t.sample(923,0,missing);t.sample(924,1,missing);
+        check(t.sample(925,0,missing)==0,"an unarmed trigger can still be physically held during a chord");
+        check(t.sample(926,missing,0)==0,"finishing the original chord cannot itself capture");
+        t.sample(927,missing,1);
+        check(t.sample(928,missing,0)==GamepadCapture.Trigger.RIGHT,
+            "both neutral samples allow the next independent trigger");
+
+        t=new GamepadCapture.Trigger(940);
+        t.sample(941,0,1);t.sample(942,missing,.43f);
+        t.sample(943,1,missing);
+        check(t.sample(944,0,missing)==0,"reject a new chord with an unarmed trigger held at open");
     }
     private static void mixedTransportChords(){
         final int A=96,B=97,L2=104,R2=105;

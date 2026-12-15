@@ -22,6 +22,9 @@ final class DirectLanTls {
     private static final Base64.Decoder DECODER=Base64.getUrlDecoder();
     private static final String VERSION="gbalink1";
 
+    interface PendingPeer { void check() throws IOException; }
+    interface PendingApproval { boolean ask(PendingPeer peer) throws IOException; }
+
     /** Only a peer that completed authentication and approval can reach the game wire. */
     static final class AuthorizedStream implements Closeable {
         private final InputStream input;
@@ -132,9 +135,27 @@ final class DirectLanTls {
         AuthorizedStream acceptChannel(Predicate<InetAddress> permitAddress,BooleanSupplier approve) throws IOException {
             return authorize(accept(permitAddress,approve));
         }
+        AuthorizedStream acceptChannelWhileConnected(Predicate<InetAddress> permitAddress,
+                                                       PendingApproval approve) throws IOException {
+            return authorize(accept(permitAddress,approve,true));
+        }
+        private void checkPending(SSLSocket socket) throws IOException {
+            synchronized(this){if(closed)throw new IOException("Invitación cerrada");}
+            socket.setSoTimeout(25);
+            // Before consent the guest waits for one decision byte; any data, EOF
+            // or a failed TLS read retires this exact, single-use invitation.
+            try{
+                socket.getInputStream().read();
+                throw new EOFException("El invitado ya no espera la aprobación");
+            }catch(SocketTimeoutException stillWaiting){}
+        }
         // Network thread only. Caller explicitly approves matching invite on host.
         SSLSocket accept(BooleanSupplier approve) throws IOException {return accept(a->true,approve);}
         SSLSocket accept(Predicate<InetAddress> permitAddress,BooleanSupplier approve) throws IOException {
+            return accept(permitAddress,peer->approve.getAsBoolean(),false);
+        }
+        private SSLSocket accept(Predicate<InetAddress> permitAddress,PendingApproval approve,
+                                 boolean checkConnected) throws IOException {
             synchronized(this){
                 if(used||closed)throw new IOException("Invitación cerrada");
                 used=true;
@@ -159,10 +180,13 @@ final class DirectLanTls {
                     if(!(MessageDigest.isEqual(h,HELLO)&MessageDigest.isEqual(t,invite.token)))
                         throw new IOException("Invitación equivocada");
                 }finally{Arrays.fill(t,(byte)0);}
-                if(!approve.getAsBoolean()){
+                SSLSocket candidate=socket;
+                PendingPeer pending=()->checkPending(candidate);
+                if(!approve.ask(pending)){
                     out.write(0);out.flush();
                     throw new IOException("Invitación rechazada");
                 }
+                if(checkConnected)pending.check();
                 out.write(1);out.flush();socket.setSoTimeout(0);
                 synchronized(this){
                     if(closed)throw new IOException("Invitación cerrada");

@@ -148,11 +148,13 @@ final class GamepadCapture {
             int high=(leftLevel>=.55f?LEFT:0)|(rightLevel>=.55f?RIGHT:0);
             physicalHeld=(physicalHeld|high)&~neutral;
             if(blocked){
-                if(high==0&&(neutral&ready)==ready){blocked=false;ready=neutral;}
+                if(physicalHeld==0&&(neutral&ready)==ready){blocked=false;ready=neutral;}
                 return 0;
             }
             ready|=neutral;
-            if(high==(LEFT|RIGHT)||(active!=0&&(high&~active)!=0)){
+            // A trigger latched above the press threshold stays held until it
+            // crosses the lower release threshold, even before it was armed.
+            if(physicalHeld==(LEFT|RIGHT)||(active!=0&&(high&~active)!=0)){
                 blocked=true;
                 active=0;
                 return 0;
