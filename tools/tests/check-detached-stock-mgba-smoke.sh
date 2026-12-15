@@ -58,6 +58,7 @@ case $mode in
             bash "$here/../../experiments/arm7-status-return-thumb/check.sh" "$core"
             node "$here/detached-arm-predicated-call-stock.js" "$core"
             node "$here/detached-thumb-high-register-stock.js" "$core"
+            node "$here/detached-thumb-sp-relative-stock.js" "$core"
         fi
         echo 'PASS detached stock CPU/BIOS matrix';;
 esac
