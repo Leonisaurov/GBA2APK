@@ -196,6 +196,56 @@ public final class DirectLanTest {
         ok(!DirectLanOptIn.sameEndpoint(wifi,us,24,null,null,0));
         ok(!DirectLanOptIn.sameEndpoint(wifi,us,0,wifi,us,0));
     }
+    private static void failedTlsJoinReleasesOnlyItsTransport(InetAddress localhost,KeyManager[] keys,
+                                                           X509Certificate cert,ExecutorService worker)
+            throws Exception {
+        DirectLanTls.AttemptSocket attempt=new DirectLanTls.AttemptSocket();
+        try(DirectLanTls.Host denied=new DirectLanTls.Host(localhost,keys,cert,true)){
+            Future<?> rejected=worker.submit(()->{
+                fail(()->denied.acceptChannel(()->false));return null;
+            });
+            fail(()->DirectLanTls.joinChannel(denied.invite,SocketFactory.getDefault(),attempt));
+            rejected.get(8,TimeUnit.SECONDS);
+        }
+
+        // No new approval or socket survived the previous denial. An
+        // otherwise-live cancellation lease can oversee a newly approved join.
+        try(DirectLanTls.Host fresh=new DirectLanTls.Host(localhost,keys,cert,true)){
+            AtomicInteger approvals=new AtomicInteger();
+            Future<DirectLanTls.AuthorizedStream> accepted=worker.submit(()->fresh.acceptChannel(()->{
+                approvals.incrementAndGet();return true;
+            }));
+            try(DirectLanWire guest=new DirectLanWire(
+                    DirectLanTls.joinChannel(fresh.invite,SocketFactory.getDefault(),attempt));
+                DirectLanWire host=new DirectLanWire(accepted.get(8,TimeUnit.SECONDS))){
+                attempt.release(); // UI handoff
+                attempt.stop();    // delayed cancellation must not stop the handed-off stream
+                DirectLanWire.Event event=new DirectLanWire.Event(1,1,1,0x7531,2);
+                ok(guest.send(event));
+                DirectLanWire.Event[] incoming={null};
+                waitFor(()->(incoming[0]=host.poll())!=null);
+                same(event,incoming[0]);
+                ok(approvals.get()==1&&!host.isClosed()&&!guest.isClosed());
+            }finally{accepted.cancel(true);}
+        }finally{attempt.stop();}
+        Socket late=new Socket();
+        fail(()->{attempt.register(late);return null;});
+        ok(late.isClosed());
+        DirectLanTls.AttemptSocket pending=new DirectLanTls.AttemptSocket();
+        try(DirectLanTls.Host fresh=new DirectLanTls.Host(localhost,keys,cert,true)){
+            Future<DirectLanTls.AuthorizedStream> accepted=worker.submit(()->fresh.acceptChannel(()->true));
+            try(DirectLanWire guest=new DirectLanWire(
+                    DirectLanTls.joinChannel(fresh.invite,SocketFactory.getDefault(),pending));
+                DirectLanWire host=new DirectLanWire(accepted.get(8,TimeUnit.SECONDS))){
+                fail(()->DirectLanTls.joinChannel(fresh.invite,SocketFactory.getDefault(),pending));
+                ok(!guest.isClosed()&&!host.isClosed());
+                pending.stop(); // duplicate release must not disown the first pre-handoff stream
+                waitFor(()->guest.isClosed()&&host.isClosed());
+            }finally{accepted.cancel(true);}
+        }finally{pending.stop();}
+        System.out.println("PASS declined TLS join retires only its failed socket; fresh approval transfers data");
+    }
+
     private static void cancelAndRetry(InetAddress localhost,KeyManager[] km,X509Certificate cert)
             throws Exception {
         ExecutorService both=Executors.newFixedThreadPool(2);
@@ -755,6 +805,7 @@ public final class DirectLanTest {
         manualTlsConsentTracksWaitingGuest(localhost,km.getKeyManagers(),cert);
         ExecutorService e=Executors.newSingleThreadExecutor();
         try{
+            failedTlsJoinReleasesOnlyItsTransport(localhost,km.getKeyManagers(),cert,e);
             legacyCompatibility(localhost,km.getKeyManagers(),cert,e);
             wifiHandoffRejectsAuthorizedEOF(localhost,km.getKeyManagers(),cert,e);
             queuedWifiDialogActions(localhost,km.getKeyManagers(),cert,e);

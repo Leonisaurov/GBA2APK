@@ -24,6 +24,10 @@ public final class PadRegistryTest {
         check(r.refresh(Collections.emptyList(),-1)&&!r.owns(replacement)&&!r.note(9,"other"));
         profileReconnect();
         inputBeforeAddCallback();
+        check(a.matchesCurrent("alpha","Game Pad"));
+        check(a.matchesCurrent("alpha","Game\nPad\u202e"));
+        check(!a.matchesCurrent("alpha","Bluetooth Controller"));
+        check(!a.matchesCurrent("different","Game Pad"));
         System.out.println("PASS HID registry labels, activity, duplicates, device change, removal, ID reuse and foreground rebuild; profile reuse, twin edit lock, released held and pending input");
     }
 

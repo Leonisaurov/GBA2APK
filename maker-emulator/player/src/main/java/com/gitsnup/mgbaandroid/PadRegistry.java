@@ -11,6 +11,9 @@ final class PadRegistry {
         final int id;
         final String descriptor,name;
         Pad(int id,String descriptor,String name){this.id=id;this.descriptor=descriptor;this.name=label(name);}
+        boolean matchesCurrent(String descriptor,String reportedName){
+            return this.descriptor.equals(descriptor)&&name.equals(label(reportedName));
+        }
         boolean same(Pad p){return p!=null&&id==p.id&&descriptor.equals(p.descriptor)&&name.equals(p.name);}
         private static String label(String name){
             String value=name==null?"":name.replaceAll("[\\p{Cc}\\p{Cf}\\p{Zl}\\p{Zp}]"," ").trim();

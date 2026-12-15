@@ -95,7 +95,9 @@ final class GamepadBindings {
     private boolean live(PadRegistry.Pad pad){
         if(!foreground||!registry.editable(pad)||manager==null)return false;
         InputDevice d=manager.getInputDevice(pad.id);
-        if(!visible(d)||!pad.descriptor.equals(d.getDescriptor()))return false;
+        // The manager's current record can change before its listener runs.
+        // Keep the saved profile, but do not authorize the stale picker row.
+        if(!visible(d)||!pad.matchesCurrent(d.getDescriptor(),d.getName()))return false;
         for(int other:manager.getInputDeviceIds())if(other!=pad.id){
             InputDevice second=manager.getInputDevice(other);
             if(visible(second)&&pad.descriptor.equals(second.getDescriptor()))return false;

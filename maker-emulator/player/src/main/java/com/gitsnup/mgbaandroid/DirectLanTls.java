@@ -271,7 +271,19 @@ final class DirectLanTls {
             socket.setSoTimeout(APPROVAL_MS);
             if(socket.getInputStream().read()!=1)throw new IOException("El anfitrión no aceptó la conexión");
             socket.setSoTimeout(0);ok=true;return socket;
-        }finally{if(!ok){try{if(socket!=null)socket.close();}finally{tcp.close();}}}
+        }finally{
+            if(!ok){
+                try{if(socket!=null)socket.close();}
+                finally{
+                    try{tcp.close();}
+                    finally{
+                        // Retire only the failed attempt's raw transport.
+                        // Success stays cancellable up to the UI handoff.
+                        if(cancellation!=null)cancellation.release(tcp);
+                    }
+                }
+            }
+        }
     }
     private static String[] strongProtocols(String[] supported){
         return Arrays.stream(supported).filter(x->x.equals("TLSv1.3")||x.equals("TLSv1.2")).toArray(String[]::new);
