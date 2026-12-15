@@ -40,8 +40,8 @@ int main(int argc,char **argv) {
     const uint32_t p=(uint32_t)strtoul(argv[2],NULL,16);
     FILE *rows=fopen(argv[3],"r");
     if(!rows)return 5;
-    unsigned thumb,blank,cut,width,count,old,newV,partial,affine,ghostX;
-    while(fscanf(rows,"%u %u %u %u %u %u %u %u %u %u",&thumb,&blank,&cut,&width,&count,&old,&newV,&partial,&affine,&ghostX)==10){
+    unsigned thumb,blank,cut,width,count,old,newV,partial,affine,ghostX,ghostY;
+    while(fscanf(rows,"%u %u %u %u %u %u %u %u %u %u %u",&thumb,&blank,&cut,&width,&count,&old,&newV,&partial,&affine,&ghostX,&ghostY)==11){
         c->reset(c);
         uint32_t address=0x04000000,status=0xa00000df|(thumb?32:0),pc=p+8*thumb;
         c->busWrite16(c,address,old);
@@ -55,13 +55,13 @@ int main(int argc,char **argv) {
             c->busWrite16(c,0x07000016,0);c->busWrite16(c,0x0700001e,0x0100);
         }
         for(unsigned i=0;i<count;i++){
-            c->busWrite16(c,0x07000000+i*8,40|attr);
+            c->busWrite16(c,0x07000000+i*8,ghostY|attr);
             c->busWrite16(c,0x07000002+i*8,(width==64?0xc000:0x8000)|ghostX);
             c->busWrite16(c,0x07000004+i*8,0);
         }
         uint32_t end=0x07000000+count*8;
         const unsigned size=partial?(width==64?0xc000:0x8000):0;
-        c->busWrite16(c,end,40);c->busWrite16(c,end+2,size|88);c->busWrite16(c,end+4,128);
+        c->busWrite16(c,end,ghostY==40?40:0);c->busWrite16(c,end+2,size|88);c->busWrite16(c,end+4,128);
         for(unsigned i=0;i<64*32/2;i++)c->busWrite16(c,0x06010000+i*2,0);
         for(unsigned i=0;i<64*32/2;i++)c->busWrite16(c,0x06011000+i*2,0);
         for(unsigned i=0;i<(partial?(width/8)*16:16);i++)c->busWrite16(c,0x06011000+i*2,0x1111);

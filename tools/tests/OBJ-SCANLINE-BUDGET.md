@@ -42,3 +42,12 @@ Both 32- and 64-pixel widths, both budgets and both switch directions are
 covered in 128 cases; 64 differ in Java. This exact-edge asymmetry makes
 the fixture useful for distinguishing a stock-model port from a hardware
 claim. It does not establish a physical chip's OAM clipping or fetch cost.
+
+`GBA_OBJ_BUDGET_Y=1` compares vertical box ends 255, 256, 257 and 260
+while an independent sentinel spans lines 0–7. Stock charges neither
+fully invisible vertical box, including the exact Y+height=256 edge. It
+charges the full width only on the one or four wrapped visible lines in
+the latter cases. This differs from the exact horizontal boundary above.
+A CPU store changes HBlank-free at line 0, so a one-line overlap cannot
+consume a subsequent scanline's budget. The stock and Java-specific
+models are compared independently; no physical cost is assumed.

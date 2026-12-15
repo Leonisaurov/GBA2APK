@@ -21,7 +21,7 @@ public final class ObjScanlineBudget {
             String[] a=row.split(" ");
             int thumb=Integer.parseInt(a[0]),phase=Integer.parseInt(a[1]),cut=Integer.parseInt(a[2]);
             int width=Integer.parseInt(a[3]),count=Integer.parseInt(a[4]),
-                old=Integer.parseInt(a[5]),next=Integer.parseInt(a[6]),partial=Integer.parseInt(a[7]),affine=Integer.parseInt(a[8]),ghostX=Integer.parseInt(a[9]),addr=IO;
+                old=Integer.parseInt(a[5]),next=Integer.parseInt(a[6]),partial=Integer.parseInt(a[7]),affine=Integer.parseInt(a[8]),ghostX=Integer.parseInt(a[9]),ghostY=Integer.parseInt(a[10]),addr=IO;
             Game g=new Game(new byte[0]);
             if(g.rom.length!=0)throw new AssertionError("cartridge payload");
             g.wh(IO,old);g.wh(0x05000000,0x6208);g.wh(0x05000202,0x2010);g.wh(0x05000204,0x4108);
@@ -32,13 +32,13 @@ public final class ObjScanlineBudget {
                 g.wh(0x07000016,0);g.wh(0x0700001e,0x0100);
             }
             for(int i=0;i<count;i++){
-                g.wh(0x07000000+i*8,40|attr);
+                g.wh(0x07000000+i*8,ghostY|attr);
                 g.wh(0x07000002+i*8,(width==64?0xc000:0x8000)|ghostX);
                 g.wh(0x07000004+i*8,0);
             }
             int end=0x07000000+count*8;
             int size=partial!=0?(width==64?0xc000:0x8000):0;
-            g.wh(end,40);g.wh(end+2,size|88);g.wh(end+4,128);
+            g.wh(end,ghostY==40?40:0);g.wh(end+2,size|88);g.wh(end+4,128);
             for(int i=0;i<(partial!=0?(width/8)*16:16);i++)g.wh(VRAM+0x11000+i*2,0x1111);
             if(partial!=0){
                 g.wh(end+8,40);g.wh(end+10,176);g.wh(end+12,224);
@@ -69,28 +69,30 @@ public final class ObjScanlineBudget {
 `;
 const rgb=p=>[p&31,(p>>>5)&31,p>>>10].map(n=>n.toString(32)).join("");
 const partial=process.env.GBA_OBJ_BUDGET_PARTIAL==="1",affineRun=process.env.GBA_OBJ_BUDGET_AFFINE==="1",
-    xRun=process.env.GBA_OBJ_BUDGET_X==="1";
-assert(Number(partial)+Number(affineRun)+Number(xRun)<=1,"run matrices separately");
+    xRun=process.env.GBA_OBJ_BUDGET_X==="1",yRun=process.env.GBA_OBJ_BUDGET_Y==="1";
+assert(Number(partial)+Number(affineRun)+Number(xRun)+Number(yRun)<=1,"run matrices separately");
 function fixtures(){
     const rows=[],stock=[],unbounded=[],clip=[];
     for(const thumb of [0,1])for(const width of (affineRun?[32]:[32,64]))
     for(const affine of (affineRun?[1,2]:[0])){
       const cost=affine?10+2*width*affine:width;
       for(const ghostX of (xRun?[240,511-width,512-width,513-width]:[8]))
-      for(const count of (xRun?[Math.ceil(954/cost),Math.ceil(1210/cost)]:
+      for(const ghostY of (yRun?[255-width,256-width,257-width,260-width]:[40]))
+      for(const count of (xRun||yRun?[Math.ceil(954/cost),Math.ceil(1210/cost)] :
         partial?[Math.floor(954/cost),Math.floor(1210/cost)]:
         [Math.floor(954/cost),Math.ceil(954/cost),Math.floor(1210/cost),Math.ceil(1210/cost)]))
-      for(const shorter of [false,true])for(const cut of (xRun?[42]:[42,44])){
+      for(const shorter of [false,true])for(const cut of (yRun?[0]:xRun?[42]:[42,44])){
         const long=0x1040,short=0x1060;
-        rows.push([thumb,1,cut,width,count,shorter?long:short,shorter?short:long,Number(partial),affine,ghostX].join(" "));
+        rows.push([thumb,1,cut,width,count,shorter?long:short,shorter?short:long,Number(partial),affine,ghostX,ghostY].join(" "));
         let expected="",current="",hypothetical="";
         for(let y=0;y<160;y++)for(let x=0;x<240;x++){
             const limit=(y>cut)===shorter?954:1210,
                 // The stock screen-culling model treats equality at 512
                 // differently from the immediately preceding invisible box.
-                remaining=limit-(ghostX>=240&&ghostX+width<512?0:count*cost),
-                sentinelWidth=partial?width:8;
-            const sentinel=y>=40&&y<48&&x>=88&&x<88+sentinelWidth;
+                activeY=!yRun||((y-ghostY)&255)<width,
+                remaining=limit-(!activeY||ghostX>=240&&ghostX+width<512?0:count*cost),
+                sentinelWidth=partial?width:8,top=yRun?0:40;
+            const sentinel=y>=top&&y<top+8&&x>=88&&x<88+sentinelWidth;
             const late=partial&&y>=40&&y<48&&x>=176&&x<184;
             current+=rgb(sentinel?0x2010:late?0x4108:0x6208);
             expected+=rgb(sentinel&&remaining>0?0x2010:late&&remaining>sentinelWidth?0x4108:0x6208);
@@ -119,7 +121,7 @@ try{
     const file=path.join(tmp,"ObjScanlineBudget.java");
     fs.writeFileSync(file,probe);
     const {rows,stock,unbounded,clip}=fixtures();
-    assert.equal(stock.filter((image,i)=>image!==unbounded[i]).length,partial||xRun?32:48);
+    assert.equal(stock.filter((image,i)=>image!==unbounded[i]).length,yRun?28:partial||xRun?32:48);
     if(partial)assert.equal(stock.filter((image,i)=>image!==clip[i]).length,32);
     const matrix=path.join(tmp,"rows");
     fs.writeFileSync(matrix,rows.join("\n")+"\n");
@@ -141,7 +143,8 @@ try{
             "-d",classes,...src(gen),...src(path.join(root,"java/src/com/gba2apk/game")),file]);
         check(run(java,["-Xmx96m","-cp",classes,"com.gba2apk.game.ObjScanlineBudget",p.toString(16),matrix]),rows,unbounded,"detached JVM without OBJ budget "+off);
     }
-    console.log(xRun?"APKC_GBA_OBJ_X_BUDGET_DIAGNOSTIC 128 cases, 64 expected divergences; exact wrap edge is charged by stock":
+    console.log(yRun?"APKC_GBA_OBJ_Y_BUDGET_DIAGNOSTIC 128 cases, 56 expected divergences; wrap rows only charged":
+        xRun?"APKC_GBA_OBJ_X_BUDGET_DIAGNOSTIC 128 cases, 64 expected divergences; exact wrap edge is charged by stock":
         affineRun?"APKC_GBA_AFFINE_OBJ_SCANLINE_BUDGET_DIAGNOSTIC 128 cases, 96 expected divergent frames":
         partial?"APKC_GBA_OBJ_PARTIAL_BUDGET_DIAGNOSTIC 64 cases, stock draws crossing OBJ whole and drops following OBJ":
         "APKC_GBA_OBJ_SCANLINE_BUDGET_DIAGNOSTIC 128 cases, 96 expected divergent frames");
