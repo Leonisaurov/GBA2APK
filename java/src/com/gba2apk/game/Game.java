@@ -2592,7 +2592,15 @@ public final class Game {
         if(off>=0x66&&off<=0x8a&&unusedPsgHalf(off))return;
         if(off==0)val&=0xfff7; // Preserve the other DISPCNT fields for every write width.
         if(off>=8&&off<=0x52)val&=displayControlMask(off);
-        if(off==SIO_RCNT)val&=SIO_RCNT_MASK;
+        if(off==SIO_RCNT){
+            val&=SIO_RCNT_MASK;
+            int previous=raw16(io,SIO_RCNT);
+            // In an already selected driverless serial mode the four low
+            // bits report pins: an RCNT write is not a pin update. Do not
+            // reinterpret GPIO/JoyBus transitions or an attached link.
+            if(sioMultiplayer==null&&((previous|val)&0x8000)==0)
+                val=(val&~15)|(previous&15);
+        }
         if((off>=SIO_DATA0&&off<=SIO_SEND||off==SIO_RCNT)&&writeMultiplayerHalf(off,val))return;
         if(off==SIO_CONTROL&&sioMultiplayer==null&&(raw16(io,SIO_RCNT)&0x8000)==0&&(val&0x3000)==0x2000){
             // mGBA's disconnected multiplayer register fallback. These
@@ -4002,7 +4010,6 @@ public final class Game {
             int a=(short)raw16(attributes,matrix),b=(short)raw16(attributes,matrix+8),
                 cMat=(short)raw16(attributes,matrix+16),d=(short)raw16(attributes,matrix+24);
             int base=a2&1023,prio=((a2>>>10&3)<<4);boolean deep=(a0&8192)!=0;
-            if(deep)base&=~1;
             for(int y=Math.max(0,first-oy),ys=Math.min(bh,last-oy);y<ys;y++){
               if(cutoffs!=null&&i>=cutoffs[oy+y-first])continue;
               // Keep the true output bounds and Y. Sample a screen-aligned
@@ -4017,6 +4024,9 @@ public final class Game {
               // storage. Apply the same floor to color and stencil OBJ.
               if(bitmapFloor&&base<512)continue;
               boolean one=sampled?(selectors&OBJ_MAPPING_SAMPLE)!=0:(ctrl&64)!=0;
+              // 8bpp aligns its base block only in 2D mode. A 1D OBJ
+              // can intentionally start at either 32-byte half-block.
+              int tileBase=deep&&!one?base&~1:base;
               int stride=one?(w/8)*(deep?2:1):32;
               int height=sampled?1+(raster[line+MOSAIC_CHAR_SAMPLE]>>>24&15):fixedHeight;
               int sampleY=(a0&0x1000)==0?y:Math.max(0,mosaicAnchor(oy+y,height)-oy);
@@ -4030,10 +4040,10 @@ public final class Game {
                     u=((a*dx+b*dy)>>8)+w/2;v=((cMat*dx+d*dy)>>8)+h/2;
                     if(u<0||u>=w||v<0||v>=h)continue;
                 }else{u=(a1&0x1000)!=0?w-1-x:x;v=(a1&0x2000)!=0?h-1-sampleY:sampleY;}
-                int column=base+(u>>>3)*(deep?2:1);
+                int column=tileBase+(u>>>3)*(deep?2:1);
                 // In a 2D tile sheet, crossing column 31 wraps in the
                 // same row; only the vertical component advances rows.
-                int t=(v>>>3)*stride+(one?column:(base&~31)|(column&31));
+                int t=(v>>>3)*stride+(one?column:(tileBase&~31)|(column&31));
                 int address=0x10000+(((t&1023)*32+(v&7)*(deep?8:4)+(deep?(u&7):(u&7)/2))&0x7fff);
                 int c=videoByte(video,address);if(!deep)c=(c>>((u&1)*4))&15;
                 int dst=(oy+y)*W+ox+x;

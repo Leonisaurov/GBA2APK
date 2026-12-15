@@ -20,7 +20,7 @@ public final class ObjMappingProbe {
         for(String row:Files.readAllLines(Paths.get(args[1]))){
             String[] a=row.split(" ");
             int thumb=Integer.parseInt(a[0]),phase=Integer.parseInt(a[1]),cut=Integer.parseInt(a[2]);
-            int kind=Integer.parseInt(a[3]),old=Integer.parseInt(a[4]),next=Integer.parseInt(a[5]);
+            int kind=Integer.parseInt(a[3]),old=Integer.parseInt(a[4]),next=Integer.parseInt(a[5]),odd=Integer.parseInt(a[6]);
             Game g=new Game(new byte[0]);
             if(g.rom.length!=0)throw new AssertionError("cartridge payload");
             int shape=kind/2,deep=kind%2,size=shape==1?2:1;
@@ -28,9 +28,9 @@ public final class ObjMappingProbe {
             for(int i=1;i<=13;i++)g.wh(0x05000200+i*2,i*0x421);
             for(int i=0;i<128;i++)g.wh(0x07000000+i*8,0x0200);
             g.wh(0x07000000,44|(shape<<14)|(deep<<13));
-            g.wh(0x07000002,96|(size<<14));g.wh(0x07000004,16);
+            g.wh(0x07000002,96|(size<<14));g.wh(0x07000004,16+odd);
             for(int i=0;i<128;i++){
-                int index=1+(deep!=0?i/2:i)%13;
+                int index=1+(deep!=0&&odd==0?i/2:i)%13;
                 for(int j=0;j<16;j++)g.wh(VRAM+0x10200+i*32+j*2,index*(deep!=0?0x0101:0x1111));
             }
             g.wh(addr,old);
@@ -61,20 +61,26 @@ const rgb=p=>[p&31,(p>>>5)&31,p>>>10].map(n=>n.toString(32)).join("");
 // OBJ storage is measured in 32-byte blocks. A color-index tile consumes
 // one block at 4 bpp and two at 8 bpp. The 2D pitch is 32 blocks, not tiles.
 const dims=[[16,16],[32,16],[8,32]];
+const odd=process.env.GBA_OBJ_ODD_TILE==="1"?1:0;
 function fixtures(){
     const rows=[],expected=[];
     for(let thumb=0;thumb<2;thumb++)for(let blank=0;blank<2;blank++)
     for(let kind=0;kind<6;kind++)for(const one of [false,true]){
         const [w,h]=dims[kind>>1],blocks=1+(kind&1),cut=53;
         const old=one?0x1040:0x1000,next=old^64;
-        rows.push([thumb,blank,cut,kind,old,next].join(" "));
+        rows.push([thumb,blank,cut,kind,old,next,odd].join(" "));
         let pixels="";
         for(let y=0;y<160;y++)for(let x=0;x<240;x++){
             const u=x-96,v=y-44;
             if(u<0||u>=w||v<0||v>=h){pixels+=rgb(0x6208);continue;}
             const linear=(y<cut+blank)===one;
             const tile=Math.floor(v/8)*(linear?w*blocks/8:32)+Math.floor(u/8)*blocks;
-            pixels+=rgb((1+(tile/blocks)%13)*0x421);
+            // 8bpp consumes two 32-byte blocks; in 1D an odd base
+            // selects the second half-block as the start of the tile.
+            // 2D aligns to even; 4bpp always honors the low index bit.
+            const half=blocks===2&&(v&7)>=4?1:0,base=blocks===1||linear?odd:0;
+            const index=odd?base+tile+half:tile/blocks;
+            pixels+=rgb((1+index%13)*0x421);
         }
         expected.push(pixels);
     }
@@ -117,5 +123,5 @@ try{
             "-d",classes,...src(gen),...src(path.join(root,"java/src/com/gba2apk/game")),file]);
         check(run(java,["-Xmx96m","-cp",classes,"com.gba2apk.game.ObjMappingProbe",p.toString(16),matrix]),rows,expected,"detached JVM "+off);
     }
-    console.log("APKC_GBA_OBJ_MAPPING_CPU_SCANLINE_PHASE_OK 96 cases 3686400 exact pixels per runtime");
+    console.log(odd?"APKC_GBA_OBJ_ODD_TILE_OK 96 cases / 3686400 exact pixels each":"APKC_GBA_OBJ_MAPPING_CPU_SCANLINE_PHASE_OK 96 cases 3686400 exact pixels per runtime");
 }finally{fs.rmSync(tmp,{recursive:true,force:true});}

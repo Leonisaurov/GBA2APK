@@ -11,7 +11,18 @@ const base=0x08000000,sink=0x02000940,mark=0x345ecb91;
 // Bits 9–13 are always zero in the RCNT selector; bits 0–3 are
 // externally driven pins, excluded from the comparison. All four
 // high-mode pairs are exercised without any active serial driver.
-const cases=[
+const pinWitness=process.env.RCNT_SERIAL_PIN_WITNESS==="1";
+const baseline=process.env.RCNT_EXPECT_ECHO_GAP==="1";
+if(pinWitness&&!oracle)throw Error("serial pin witness requires pinned stock mGBA");
+if(baseline&&!pinWitness)throw Error("echo-gap baseline requires the serial pin witness");
+// Eliminate mode-transition effects: the first write selects serial mode
+// without a pin value. Later byte/halfword/word writes stay in serial mode
+// (RCNT bit15 cleared), with all low-pin patterns attempted.
+const cases=pinWitness?[
+    [1,0,0],[0,0,0xaf],[0,0,0x45],[0,1,0x41],
+    [1,0,0x013a],[1,0,0x40e4],[2,0,0xab75409c],
+    [2,0,0x2460011a],[0,0,0xc0],[0,0,0x3f],
+]:[
     [2,0,0xbe27fff0],[1,0,0x6da0],[0,0,0xf5],[0,1,0x3f],
     [0,1,0x7f],[0,1,0xbf],[0,1,0xff],[0,0,0x10],
     [1,0,0xa750],[2,0,0x81f97f80],[0,1,0x1e],[0,0,0x00],
@@ -55,7 +66,7 @@ function fixture(thumb,layout){
     if(thumb){w(boot+4,0xe59f0000);w(boot+8,0xe12fff10);w(boot+12,base+entry+1);}
     else w(boot+4,0xea000000|((entry-boot-12)>>2));
     const result=[];
-    let rcnt=0;const key=layout?0x031a:0x0235;
+    let rcnt=0,writeEcho=0;const key=layout?0x031a:0x0235;
     for(const [i,[width,lane,value]] of cases.entries()){
         const begin=entry+i*step;
         pc=begin;pool=(begin+0x90+3)&~3;
@@ -65,10 +76,12 @@ function fixture(thumb,layout){
         if(width!==0)rcnt=value&0xc1f0;
         else if(lane===0)rcnt=(rcnt&0xff00)|(value&0xf0);
         else rcnt=((rcnt&0xff)|(value<<8))&0xc1f0;
+        if(width!==0||lane===0)writeEcho=value&15;
         for(const [j,[size,offset]] of reads.entries()){
             mem(true,size,val,io,offset+4);mem(false,2,val,out,j*4);
         }
         result.push([rcnt&255,rcnt>>>8,rcnt,rcnt,key]);
+        result.at(-1).echo=writeEcho;
         branch(begin+step);
         assert.ok(pc<begin+0x90&&pool<=begin+step);
     }
@@ -91,12 +104,23 @@ final class RcntReservedLanes {
         if(g.rb(0x04000135)!=0xc1 || g.rh(0x04000134)!=0xc157
                 || (g.rw(0x04000134)&65535)!=0xc157)
             throw new AssertionError("stale reserved serial bits visible");
-
+        ${pinWitness&&!baseline?`
+        // Preserve a known latched input state; do not force the nibble
+        // to zero, and do not widen this proven update into GPIO.
+        g.io[0x134]=0x57; g.io[0x135]=0;
+        g.wh(0x04000134,0x413a);
+        if(g.rh(0x04000134)!=0x4137)throw new AssertionError("guest replaced existing serial pins");
+        g.wh(0x04000134,0x805a);
+        if(g.rh(0x04000134)!=0x805a)throw new AssertionError("out-of-scope GPIO write changed");
+        `:""}
     }
 }`;
 const python=String.raw`
 from pathlib import Path
-import runpy,struct,sys
+import ctypes,runpy,struct,sys
+if sys.argv[5]=="pinned":
+    library=ctypes.CDLL(sys.argv[2])
+    assert ctypes.c_char_p.in_dll(library,"gitCommit").value==b"26b7884bc25a5933960f3cdcd98bac1ae14d42e2"
 capture=runpy.run_path(sys.argv[1])["snapshot"]
 state=capture(Path(sys.argv[2]),Path(sys.argv[3]).read_bytes())
 count=int(sys.argv[4])
@@ -112,7 +136,7 @@ function decode(s){
     assert.equal(words.pop(),mark,"guest completion");
     assert.equal(words.length,cases.length*reads.length);
     // Ignore live pin states and the unrelated upper half of the word.
-    const masks=[0xf0,0xff,0xfff0,0xfff0,0xffff];
+    const masks=pinWitness?[0xff,0xff,0xffff,0xffff,0xffff]:[0xf0,0xff,0xfff0,0xfff0,0xffff];
     return cases.map((_,i)=>words.slice(i*reads.length,(i+1)*reads.length).map((n,j)=>n&masks[j]));
 }
 try {
@@ -125,8 +149,8 @@ try {
         fs.mkdirSync(classes);fs.writeFileSync(cart,f.rom);
         if(oracle){
             const reference=run("python3",["-c",python,"tools/tests/dma-writeonly-openbus-oracle.py",
-                oracle,cart,String(cases.length*reads.length)]);
-            assert.deepEqual(decode(reference),f.result,"mGBA "+label);
+                oracle,cart,String(cases.length*reads.length),pinWitness?"pinned":"general"]);
+            assert.deepEqual(decode(reference),f.result.map(row=>row.slice()),"mGBA "+label);
             console.log("mGBA matches: "+label);
         }
         run(process.execPath,["tools/recompiler.js",cart,"320","--profile","tools/profile-empty.json",
@@ -137,8 +161,14 @@ try {
             ...sources(gen),...sources(path.join(root,"java/src/com/gba2apk/game")),p]);
         const actual=decode(run(java,["-XX:-UsePerfData","-Xmx120m","-cp",classes,
             "com.gba2apk.game.RcntReservedLanes"]));
-        for(const [i,expected] of f.result.entries())
+        for(const [i,row] of f.result.entries()){
+            const expected=row.slice();
+            if(baseline)for(const k of [0,2,3])expected[k]|=row.echo;
             assert.deepEqual(actual[i],expected,`${label} write #${i}: ${cases[i]}`);
+        }
     }
-    console.log("PASS 60 RCNT mode selector cases, 300 observations, reserved bits and adjacent KEYCNT.");
+    console.log(pinWitness?(baseline?
+        "PASS baseline captures 40 serial RCNT cases: Java echoes guest pin writes; stock pins stay unchanged":
+        "PASS 40 serial RCNT pin cases, 200 ARM/Thumb readbacks match stock; adjacent KEYCNT intact"):
+        "PASS 60 RCNT mode selector cases, 300 observations, reserved bits and adjacent KEYCNT.");
 } finally { fs.rmSync(tmp,{recursive:true,force:true}); }

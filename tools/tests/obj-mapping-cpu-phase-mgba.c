@@ -40,8 +40,8 @@ int main(int argc,char **argv) {
     const uint32_t p=(uint32_t)strtoul(argv[2],NULL,16);
     FILE *rows=fopen(argv[3],"r");
     if(!rows)return 5;
-    unsigned thumb,blank,cut,kind,old,newV;
-    while(fscanf(rows,"%u %u %u %u %u %u",&thumb,&blank,&cut,&kind,&old,&newV)==6){
+    unsigned thumb,blank,cut,kind,old,newV,odd;
+    while(fscanf(rows,"%u %u %u %u %u %u %u",&thumb,&blank,&cut,&kind,&old,&newV,&odd)==7){
         c->reset(c);
         uint32_t address=0x04000000,status=0xa00000df|(thumb?32:0),pc=p+8*thumb;
         unsigned shape=kind/2,deep=kind%2, size=shape==1?2:1;
@@ -50,9 +50,9 @@ int main(int argc,char **argv) {
         for(unsigned i=0;i<128;i++)c->busWrite16(c,0x07000000+i*8,0x0200);
         c->busWrite16(c,0x07000000,44|(shape<<14)|(deep<<13));
         c->busWrite16(c,0x07000002,96|(size<<14));
-        c->busWrite16(c,0x07000004,16);
+        c->busWrite16(c,0x07000004,16+odd);
         for(unsigned i=0;i<128;i++){
-            unsigned index=1+(deep?i/2:i)%13;
+            unsigned index=1+(deep&&!odd?i/2:i)%13;
             for(unsigned j=0;j<16;j++)c->busWrite16(c,0x06010200+i*32+j*2,
                 index*(deep?0x0101:0x1111));
         }

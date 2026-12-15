@@ -98,3 +98,9 @@ La matriz `--extended` incluye además dos pruebas de bancos ARM: transferencias
 múltiples privilegiadas al banco de usuario y restauración de estado al
 escribir PC. El modelo de registros y mGBA se comparan con Java en frío
 sin ROM; no se verifica la secuencia física de entrada de una interrupción.
+
+Dos comprobaciones en frío adicionales usan el libretro fijado con
+`--extended`: llamadas ARM condicionales hacia delante y atrás, observando
+LR dentro de la función y tras el retorno, y sumas/copias Thumb con
+registros altos y ambas alineaciones de PC. Se contrastan contra un modelo
+independiente y Java sin el cartucho. No miden tiempos de Timer0.

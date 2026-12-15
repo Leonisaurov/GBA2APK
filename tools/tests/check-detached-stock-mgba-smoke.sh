@@ -56,6 +56,8 @@ case $mode in
             bash "$here/../../experiments/arm7-user-bank-transfers/check.sh" "$core"
             bash "$here/../../experiments/arm7-status-return/check.sh" "$core"
             bash "$here/../../experiments/arm7-status-return-thumb/check.sh" "$core"
+            node "$here/detached-arm-predicated-call-stock.js" "$core"
+            node "$here/detached-thumb-high-register-stock.js" "$core"
         fi
         echo 'PASS detached stock CPU/BIOS matrix';;
 esac
@@ -68,6 +70,8 @@ case $mode in
             oracle affine-pairs-cpu-phase-mgba.c detached-affine-pairs-cpu-phase.js
             oracle bitmap-obj-page-cpu-phase-mgba.c detached-bitmap-obj-page-cpu-phase.js
             oracle obj-plane-cpu-phase-mgba.c detached-obj-plane-cpu-phase.js
+            oracle obj-mapping-cpu-phase-mgba.c detached-obj-mapping-cpu-phase.js
+            GBA_OBJ_ODD_TILE=1 node "$here/detached-obj-mapping-cpu-phase.js" "$tmp/oracle"
             oracle bg-enable-cpu-phase-mgba.c detached-bg-enable-cpu-phase.js
             oracle oam-hblank-cpu-phase-mgba.c detached-oam-hblank-cpu-phase.js
             oracle vram-hblank-cpu-phase-mgba.c detached-vram-hblank-cpu-phase.js
@@ -82,6 +86,8 @@ esac
 case $mode in
     extended|io)
         node "$here/detached-normal-sio.js" "$core"
+        node "$here/detached-rcnt-reserved-lanes.js" "$core"
+        RCNT_SERIAL_PIN_WITNESS=1 node "$here/detached-rcnt-reserved-lanes.js" "$core"
         node "$here/detached-multiplayer-no-peer.js" "$core"
         node "$here/detached-bios-joybus-reset.js" "$core"
         node "$here/detached-boot-control-word.js" "$core"
