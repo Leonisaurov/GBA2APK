@@ -39,6 +39,7 @@ public final class GamepadHeldGestureTest {
         replacementDownAfterMissingUp();
         releaseWithoutSourceOrMapping();
         fallbackDownDuringOwnedGesture();
+        untaggedKeyAfterDisconnectOrFocus();
         System.out.println("PASS gamepad held gesture ownership on logically recycled IDs");
     }
     private static void sharedButtonAtDisconnect(){
@@ -180,6 +181,24 @@ public final class GamepadHeldGestureTest {
         s.disconnect(7,204);
         require(!s.consumeHeldHidRelease(7,97,203,false)&&s.frame()==0,
             "detach retires mapping, edge and exact ownership");
+    }
+    private static void untaggedKeyAfterDisconnectOrFocus(){
+        InputState s=new InputState();
+        require(s.hidKey(7,96,100,true,0,false,B)&&s.frame()==B,"old remapped pad was recognized");
+        s.disconnect(7,120);
+        require(!s.consumeHeldHidFallbackDown(7,96,100,false),"old pad no longer owns the gesture");
+        require(!s.fallbackKey(7,96,100,A)&&s.frame()==0,"source-less old DOWN cannot become a keyboard tap");
+        require(s.fallbackKey(8,96,100,L)&&s.frame()==L,"retirement does not fence another keyboard");
+        require(s.fallbackKey(7,96,120,R)&&s.frame()==(R|L),"same-millisecond new device input remains usable");
+        require(!s.fallbackKey(7,96,100,0)&&s.frame()==(R|L),"abandoned source-less UP cannot stop a new key");
+        require(s.fallbackKey(7,96,120,0)&&s.frame()==L,"fresh keyboard releases normally");
+        s.clearAt(140);
+        require(!s.fallbackKey(7,96,139,A)&&!s.fallbackKey(8,96,140,L)&&s.frame()==0,
+            "queued and boundary-equal fallback events cannot leak across focus reset");
+        require(s.fallbackKey(8,96,141,L)&&s.fallbackKey(7,96,142,A)&&s.frame()==(L|A),
+            "fresh keyboard input works after refocus for both devices");
+        require(!s.fallbackKey(8,96,132,0)&&s.frame()==(L|A),"old fallback release cannot affect refocused keys");
+        require(s.fallbackKey(8,96,141,0)&&s.frame()==A,"refocused keyboard release survives the fence");
     }
     private static void fallbackDownDuringOwnedGesture(){
         InputState old=new InputState();

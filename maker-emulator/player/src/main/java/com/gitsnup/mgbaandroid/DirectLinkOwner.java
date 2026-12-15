@@ -79,6 +79,9 @@ final class DirectLinkOwner {
         // The UI may revoke this exact lease while the native reservation
         // runs, before the player switches its rate, audio, or frame pacing.
         if(!stillAuthorized.getAsBoolean())return fail("Se canceló el inicio de Link");
+        // A live consent ticket does not guarantee the I/O worker still
+        // has a live transport after that separate authorization check.
+        if(endpoint.isClosed())return fail(TRANSPORT_LOST);
         running=true;
         onAdmitted.run();
         return true;

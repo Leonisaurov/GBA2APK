@@ -502,9 +502,9 @@ public final class DirectActivity extends Activity implements InputManager.Input
     }
     @Override public boolean dispatchKeyEvent(KeyEvent e){
         int action=e.getAction();
-        if(action!=KeyEvent.ACTION_DOWN&&action!=KeyEvent.ACTION_UP)
+        if((action!=KeyEvent.ACTION_DOWN&&action!=KeyEvent.ACTION_UP)||!active||!hasWindowFocus())
             return super.dispatchKeyEvent(e);
-        if(action==KeyEvent.ACTION_UP&&active&&hasWindowFocus()&&
+        if(action==KeyEvent.ACTION_UP&&
                 input.consumeHeldHidRelease(e.getDeviceId(),e.getKeyCode(),e.getDownTime(),e.isCanceled())){
             if(display!=null)display.invalidate();
             return true;
@@ -512,7 +512,7 @@ public final class DirectActivity extends Activity implements InputManager.Input
         boolean down=action==KeyEvent.ACTION_DOWN;
         boolean hid=e.isFromSource(InputDevice.SOURCE_GAMEPAD)||e.isFromSource(InputDevice.SOURCE_JOYSTICK)
             ||GamepadBindings.eligible(e);
-        if(down&&(!hid||e.isCanceled())&&active&&hasWindowFocus()&&
+        if(down&&(!hid||e.isCanceled())&&
                 input.consumeHeldHidFallbackDown(e.getDeviceId(),e.getKeyCode(),e.getDownTime(),e.isCanceled())){
             if(display!=null)display.invalidate();
             return true;
@@ -521,11 +521,10 @@ public final class DirectActivity extends Activity implements InputManager.Input
         int bit=gamepad==null?fallback:gamepad.button(e,fallback);
         if(bit==0)return super.dispatchKeyEvent(e);
         if(hid){
-            if(!active||!hasWindowFocus())return super.dispatchKeyEvent(e);
             boolean accepted=input.hidKey(e.getDeviceId(),e.getKeyCode(),e.getDownTime(),down,
                     e.getRepeatCount(),e.isCanceled(),bit);
             if(accepted&&down&&!e.isCanceled()&&gamepad!=null)gamepad.used(e.getDevice());
-        }else input.key(e.getDeviceId(),e.getKeyCode(),down&&!e.isCanceled()?bit:0);
+        }else input.fallbackKey(e.getDeviceId(),e.getKeyCode(),e.getDownTime(),down&&!e.isCanceled()?bit:0);
         if(display!=null)display.invalidate();
         return true;
     }

@@ -94,6 +94,15 @@ public final class InputState {
         set(key,keyIdentity(device,code),k);changed();
     }
 
+    /** A queued key without Android HID metadata still belongs to its original input epoch. */
+    synchronized boolean fallbackKey(int device,int code,long downTime,int bit){
+        if(downTime<=hidWindowSince)return false;
+        Long retired=retiredHidBefore.get(device);
+        if(retired!=null&&downTime<retired)return false;
+        key(device,code,bit);
+        return true;
+    }
+
     // Once a DOWN was accepted as HID, its release belongs to that
     // gesture even when Android no longer supplies its device descriptor
     // or reports a source that would otherwise enter the keyboard path.

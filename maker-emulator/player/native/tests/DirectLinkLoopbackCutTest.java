@@ -699,7 +699,32 @@ public final class DirectLinkLoopbackCutTest {
         }
     }
 
+    static void peerFinDuringFinalAuthorizationCannotPublishAdmission()throws Exception {
+        Core core=new Core();
+        DirectLinkOwner owner=new DirectLinkOwner(core);
+        java.util.concurrent.atomic.AtomicInteger paced=new java.util.concurrent.atomic.AtomicInteger();
+        try(Pair retired=new Pair(); Pair fresh=new Pair()){
+            check(!owner.start(1,0,retired.channel,()->{
+                try {
+                    retired.peer.shutdownOutput();
+                    retired.awaitClosed();
+                    return true; // The UI consent is current, but the wire no longer is.
+                }catch(Exception e){throw new AssertionError("FIN during final authorization",e);}
+            },paced::incrementAndGet),"EOF during final authorization published admission");
+            check(!owner.running()&&paced.get()==0&&core.cancels==1&&!core.held&&core.work==0,
+                "rejected admission switched pacing or left a native lease");
+            check(retired.in.read()==-1&&!fresh.channel.isClosed(),"retirement affected replacement");
+            check(owner.start(1,0,fresh.channel,()->true,paced::incrementAndGet)
+                &&owner.running()&&paced.get()==1&&core.begins==2&&core.cancels==1,
+                "healthy replacement must publish once");
+            owner.stop();
+            check(core.cancels==2&&fresh.in.read()==-1,"replacement did not tear down normally");
+        }
+    }
+
     public static void main(String[] args)throws Exception{
+        peerFinDuringFinalAuthorizationCannotPublishAdmission();
+        System.out.println("PASS Link rejects actual TCP FIN during final authorization before publishing pacing");
         canceledLanWorkDoesNotOccupyTheOnlyWaitingSlot();
         revocationDuringNativeAdmissionDoesNotSwitchPacing();
         System.out.println("PASS revocation during native Link reservation never starts pacing and closes only its old TCP wire");
