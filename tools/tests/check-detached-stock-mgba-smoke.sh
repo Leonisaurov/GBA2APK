@@ -73,6 +73,7 @@ case $mode in
             oracle vram-hblank-cpu-phase-mgba.c detached-vram-hblank-cpu-phase.js
             oracle obj-mosaic-width-mgba.c detached-obj-mosaic-width.js
             oracle display-mode-crossing-mgba.c detached-display-mode-crossing.js
+            oracle text-affine-crossing-mgba.c detached-text-affine-crossing.js
         fi
         echo 'PASS detached stock PPU matrix';;
 esac

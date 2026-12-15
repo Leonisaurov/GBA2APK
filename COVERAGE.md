@@ -517,3 +517,13 @@ externa, comprueba por separado el arranque con perfil vacío, qué recursos
 se tradujeron, el estado forzado y qué sigue abierto. Para recursos de
 terceros, usa solo copias autorizadas y no subas ROMs, partidas ni
 artefactos privados derivados al repositorio.
+
+### Cruces de texto y afín por línea
+
+El arnés optativo `check-text-affine-crossing-mgba.sh` compara 128 cuadros
+sintéticos de cruce modo 0↔2 contra mGBA 0.10.5 y Java sin cartucho. Dos
+fondos (BG2/BG3) permanecen activos mientras cambia el modo. Comprueba
+prioridad, el fondo que aparece por píxeles transparentes, referencia afín
+horizontal negativa, desborde con y sin wrap, y escrituras ARM/Thumb en
+visible o HBlank. No mide eventos dentro de una sola línea ni introduce
+código de juego o cambios en la temporización.
