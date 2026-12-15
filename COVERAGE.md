@@ -539,3 +539,18 @@ por escritura ARM/Thumb durante visible u HBlank. El oráculo compara
 512 cuadros (19 660 800 píxeles por motor) en modo 0 con desplazamiento
 horizontal alineado y sin ventanas. No cambia la selección de mapas de
 pantalla, el bus de VRAM, OBJ ni los fondos afines.
+
+### Límite de mapas de fondo afín
+
+A diferencia de los píxeles de caracteres de texto, un mapa afín
+puede continuar por encima de 64 KiB en la VRAM física. La base más
+alta y un mapa de tamaño máximo terminan en 0x137ff. El arnés
+`check-affine-map-aperture-mgba.sh` usa colores distintos en los
+dos lados del límite y en la dirección falsa que resulta al reducir
+el índice a 16 bits. Compara 192 cuadros (7 372 800 píxeles por motor)
+contra mGBA 0.10.5 y un modelo independiente, en modos 1 y 2, BG2/BG3,
+mapas de 512 o 1024 píxeles, dos ubicaciones de código y escrituras
+ARM/Thumb de la base activa o inactiva durante visible y HBlank.
+El baseline con máscara discrepa en los 96 casos del fondo activo.
+No mide el acceso físico en hardware ni modifica OBJ, el bus o mapas
+de texto.

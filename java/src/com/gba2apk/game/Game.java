@@ -3910,7 +3910,9 @@ public final class Game {
                 int u=(ix-phase*pa)>>8,v=(iy-phase*pc)>>8;
                 if(wrap){u&=size-1;v&=size-1;}
                 else if(u<0||u>=size||v<0||v>=size)continue;
-                int tile=videoByte(video,(map+(v>>>3)*(size>>>3)+(u>>>3))&65535);
+                // Affine screen maps are linear through physical VRAM. The
+                // largest legal map ends at 0x137ff, even at screenblock 31.
+                int tile=videoByte(video,map+(v>>>3)*(size>>>3)+(u>>>3));
                 int c=videoByte(video,(chr+tile*64+(v&7)*8+(u&7))&65535);
                 if(c!=0)pixel(x,y,raw16(colors,c*2),p);
             }
