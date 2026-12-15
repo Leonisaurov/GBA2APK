@@ -70,14 +70,15 @@ public final class DirectActivity extends Activity implements InputManager.Input
     private void startAuthenticatedLink(int role,DirectLinkOwner.Channel channel,DirectCableAttempt.Transport transport,
                                         java.util.function.Consumer<String> result){
         if(channel==null)return;
-        if(!active || closed || channel.isClosed() || cableAttempt.starting() || cable.running() || coopOwner!=null){
+        final Handler scheduler=queue;
+        if(scheduler==null || !active || closed || channel.isClosed() || cableAttempt.starting() || cable.running() || coopOwner!=null){
             channel.close();
             if(result!=null)reportCableAdmission(result,"No se pudo iniciar Link. Intenta nuevamente.");
             return;
         }
         final long attempt=cableAttempt.reserve(transport);
         final boolean enableSound=active && showSound && drawn;
-        queue.post(()->{
+        cableAttempt.dispatch(attempt,scheduler::post,()->{
             try {
                 if(core==0 || !active || closed || coopOwner!=null || !cableAttempt.current(attempt)){
                     channel.close();
@@ -102,6 +103,9 @@ public final class DirectActivity extends Activity implements InputManager.Input
             } finally {
                 cableAttempt.complete(attempt);
             }
+        },()->{
+            channel.close();
+            if(result!=null)reportCableAdmission(result,"No se pudo iniciar Link. Intenta nuevamente.");
         });
     }
     void stopLink(){stopLink(null);}
@@ -522,7 +526,7 @@ public final class DirectActivity extends Activity implements InputManager.Input
         if(bit==0)return super.dispatchKeyEvent(e);
         if(hid){
             boolean accepted=input.hidKey(e.getDeviceId(),e.getKeyCode(),e.getDownTime(),down,
-                    e.getRepeatCount(),e.isCanceled(),bit);
+                    e.getRepeatCount(),e.isCanceled(),bit,GamepadBindings.keyDeviceEnabled(e.getDevice()));
             if(accepted&&down&&!e.isCanceled()&&gamepad!=null)gamepad.used(e.getDevice());
         }else input.fallbackKey(e.getDeviceId(),e.getKeyCode(),e.getDownTime(),
                 down?bit:0,e.getRepeatCount(),e.isCanceled());

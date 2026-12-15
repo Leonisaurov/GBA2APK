@@ -162,12 +162,17 @@ public final class InputState {
         return true;
     }
 
+    boolean hidKey(int device,int code,long downTime,boolean down,int repeat,boolean canceled,int bit){
+        return hidKey(device,code,downTime,down,repeat,canceled,bit,true);
+    }
     /** A retired release/repeat cannot act on a fresh gamepad press with the same Android handle. */
-    synchronized boolean hidKey(int device,int code,long downTime,boolean down,int repeat,boolean canceled,int bit){
+    synchronized boolean hidKey(int device,int code,long downTime,boolean down,int repeat,boolean canceled,
+                                int bit,boolean enabledDevice){
         if(downTime<=hidWindowSince)return false;
         long identity=keyIdentity(device,code);
         Long live=heldHidGesture.get(identity);
         if(down&&!canceled){
+            if(!enabledDevice)return false; // Exact owned releases above this source check still retire normally.
             Long retired=retiredHidBefore.get(device);
             if(retired!=null&&downTime<retired)return false;
             Long completed=completedKeyGesture.get(identity);

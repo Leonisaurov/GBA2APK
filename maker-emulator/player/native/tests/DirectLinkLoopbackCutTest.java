@@ -1091,7 +1091,47 @@ public final class DirectLinkLoopbackCutTest {
         }
     }
 
+    static void refusedOwnerPostReleasesOldAdmission()throws Exception{
+        Core core=new Core();
+        DirectLinkOwner owner=new DirectLinkOwner(core);
+        DirectCableAttempt attempts=new DirectCableAttempt();
+        int[] refused={0};
+        try(Pair old=new Pair();Pair replacement=new Pair()){
+            long ticket=attempts.reserve(DirectCableAttempt.Transport.WIFI);
+            attempts.dispatch(ticket,task->false,()->{
+                throw new AssertionError("rejecting owner ran the admission");
+            },()->{refused[0]++;old.channel.close();});
+            check(refused[0]==1&&!attempts.starting()&&!attempts.current(ticket)&&core.begins==0,
+                "refused owner queue stranded an authorized TCP wire and pending reservation");
+            check(old.in.read()==-1,"rejected owner wire did not close");
+
+            long anotherOld=attempts.reserve(DirectCableAttempt.Transport.WIFI);
+            long[] confirmed={0};
+            attempts.dispatch(anotherOld,task->{
+                check(attempts.revoke(DirectCableAttempt.Transport.WIFI),"fresh dismissal expected");
+                confirmed[0]=attempts.reserve(DirectCableAttempt.Transport.BLUETOOTH);
+                return false;
+            },()->{throw new AssertionError("refused old admission ran");},()->refused[0]++);
+            check(refused[0]==2&&attempts.current(confirmed[0])&&attempts.starting(),
+                "refusal for an old post unlocked a newer pending admission");
+            long next=confirmed[0];
+            attempts.dispatch(next,task->{task.run();return true;},()->{
+                check(owner.start(1,0,replacement.channel),"fresh owner failed exact admission");
+                attempts.complete(next);
+            },()->{throw new AssertionError("accepted owner reported rejection");});
+            check(attempts.current(next)&&!attempts.starting()&&core.begins==1,"replacement did not admit independently");
+            replacement.send(mode(1,true));
+            check(owner.render(1,0,new int[1],0)==DirectLinkOwner.PENDING&&owner.running(),
+                "fresh owner did not use its authorized wire");
+            expect(replacement,DirectLinkOwner.MODE,1,1);
+            owner.stop();
+            check(replacement.in.read()==-1&&core.cancels==1,"fresh owner did not close independently");
+        }
+    }
+
     public static void main(String[] args)throws Exception{
+        refusedOwnerPostReleasesOldAdmission();
+        System.out.println("PASS rejected owner post retires its pending TCP admission and allows a fresh owner");
         lateWifiDisconnectKeepsObservedLoss();
         System.out.println("PASS late Wi-Fi Disconnect preserves observed loss; live Disconnect remains voluntary");
         finDuringModeSamplingCannotReadyNativePeer();

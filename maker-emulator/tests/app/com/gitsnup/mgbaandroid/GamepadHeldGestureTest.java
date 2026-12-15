@@ -6,6 +6,7 @@ public final class GamepadHeldGestureTest {
     private static void require(boolean value,String reason){if(!value)throw new AssertionError(reason);}
     public static void main(String[] args){
         sequentialOpposingDpadTaps();
+        disabledPadKeys();
         InputState before=new InputState();
         before.key(7,96,A);
         before.disconnect(7);
@@ -322,6 +323,23 @@ public final class GamepadHeldGestureTest {
         s.hidKey(7,96,600,false,0,false,LEFT);
         s.hidKey(8,97,601,true,0,false,RIGHT);
         require(s.frame()==RIGHT,"replacement does not manufacture an opposing direction");
+    }
+    private static void disabledPadKeys(){
+        InputState s=new InputState();
+        require(s.hidKey(8,97,80,true,0,false,B,true)&&s.frame()==B,"other pad already active");
+        require(!s.hidKey(7,96,100,true,0,false,A,false)&&s.held()==B&&s.frame()==B,
+            "queued DOWN after Android disables a pad cannot start a mapped gesture");
+        require(!s.consumeOwnedRelease(7,96,100,false)&&s.frame()==B,
+            "disabled DOWN does not create release ownership");
+        require(s.hidKey(7,96,110,true,0,false,A,true)&&s.frame()==(A|B),
+            "the first fresh press after re-enable works");
+        require(s.hidKey(7,96,110,false,0,false,A,false)&&s.frame()==B,
+            "disable does not swallow the exact release of a previously admitted key");
+        require(s.hidKey(7,96,120,true,0,false,A,true),"pre-disable press is provisional");
+        require(s.hidKey(7,96,120,true,1,true,A,false)&&s.frame()==B,
+            "canceled DOWN after disable revokes an unconsumed pulse");
+        require(s.hidKey(7,96,130,true,0,false,A,true)&&s.frame()==(A|B),
+            "disabled input did not affect the independent pad and does not lock future presses");
     }
     private static void digitalTap(InputState s,int device,int code,long time,int bit,boolean canceled){
         require(s.hidKey(device,code,time,true,0,false,bit),"D-pad DOWN accepted");

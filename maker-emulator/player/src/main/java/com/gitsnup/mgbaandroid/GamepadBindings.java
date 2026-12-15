@@ -47,6 +47,10 @@ final class GamepadBindings {
     private static boolean enabled(InputDevice device){
         return device!=null&&(Build.VERSION.SDK_INT<27||device.isEnabled());
     }
+    static boolean keyDeviceEnabled(InputDevice device){
+        // Preserve source-only button reports when metadata is temporarily absent.
+        return device==null||enabled(device);
+    }
     /** Common admission for selectable Android HID devices, including rumble output. */
     static boolean visible(InputDevice d){
         return isPad(d)&&!d.isVirtual()&&enabled(d)

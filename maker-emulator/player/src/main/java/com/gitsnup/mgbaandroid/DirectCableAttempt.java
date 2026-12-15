@@ -15,6 +15,20 @@ final class DirectCableAttempt {
         return ++epoch;
     }
 
+    void dispatch(long expected,java.util.function.Predicate<Runnable> post,Runnable admission,Runnable reject){
+        if(post.test(admission))return;
+        // Android Handler.post is allowed to refuse when its Looper exits.
+        // Retire only the reservation whose exact owner did not queue it.
+        synchronized(this){
+            if(current(expected)&&starting){
+                ++epoch;
+                transport=null;
+                starting=false;
+            }
+        }
+        reject.run();
+    }
+
     synchronized boolean current(long expected) {
         return transport != null && epoch == expected;
     }
