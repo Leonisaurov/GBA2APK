@@ -24,11 +24,11 @@ int main(int argc,char **argv) {
     if(!rom||!c->loadROM(c,rom))return 4;
     FILE *vectors=fopen(argv[2],"r");
     if(!vectors)return 5;
-    unsigned key,z,work;
+    unsigned key,flags,work;
     char line[80];
     while(fgets(line,sizeof line,vectors)){
-        if(sscanf(line,"%x %u %u",&key,&z,&work)!=3||z>1||(work!=2&&work!=10))return 8;
-        uint32_t cpsr=0xdf|((key&1)<<5)|(z<<30),pc=key&~1u,r4=0;
+        if(sscanf(line,"%x %u %u",&key,&flags,&work)!=3||flags>15||(work!=2&&work!=10))return 8;
+        uint32_t cpsr=0xdf|((key&1)<<5)|(flags<<28),pc=key&~1u,r4=0;
         c->reset(c);
         c->busWrite16(c,0x04000204,wait);
         c->busWrite16(c,timer,0x4000);

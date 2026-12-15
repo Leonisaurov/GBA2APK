@@ -7,20 +7,29 @@ ubicaciones, dos prefijos de trabajo, tres ajustes de espera ROM0 sin
 prefetch y dos destinos WRAM: 192 observaciones. Un marcador en R4
 distingue el camino tomado del secuencial independientemente del contador.
 
+Añade `ALL_CONDITIONS=1` para ejecutar los 14 selectores condicionales
+definidos con las 16 combinaciones iniciales de N, Z, C y V: 10 752
+observaciones, cubriendo los saltos tomados y no tomados en ambas ISA.
+El modelo de condiciones es independiente del traductor (tabla 5-17 de
+[ARM DDI 0029E](https://blogs.igalia.com/aboya/files/2025/08/ARM7TDMI-Manual-1995.pdf#page=142)).
+Se captura el marcador antes del bucle terminal, sin esperar un cuadro ni
+modificar el estado medido.
+
 El ejecutor stock mGBA fija CPSR, mide el coste secuencial del salto y
 observa el llenado de ambas posiciones de la tubería solo si se toma.
 Con las opciones experimentales de límites de media palabra, coste de bus y
 recarga de ramas de ambas ISA, se compara el delta de Timer0, además del
-destino de control, en las 192 observaciones. La ruta nueva comprueba la
+destino de control, en cada observación. La ruta nueva comprueba la
 instrucción directamente, conserva la condición y reutiliza solo una entrada
 de despacho existente cuyas instrucciones y continuación coinciden. No
 crea un despacho duplicado ni cambia el modo normal.
 
 Control negativo: `DISABLE_REFILL=1 EXPECT_BASELINE_GAP=1` conserva las
 pruebas, activa los límites de media palabra pero omite la recarga de
-ramas. Los 192 intervalos difieren y las 96 ramas no tomadas colapsan en
-esta matriz, aunque los destinos de control siguen siendo correctos.
+ramas. En el caso reducido difieren los 192 intervalos y colapsan las
+96 secuencias que no toman el salto. En el caso completo difieren 10 752
+intervalos y colapsan 5 376. Los destinos de control se mantienen.
 
 La medición es local a esos bloques y situaciones sin contención. No
-acredita precisión global de Timer0, otros operandos o condiciones,
+acredita precisión global de Timer0, otras formas de salto u operandos,
 prefetch, DMA, IRQ, saltos de retorno, juegos comerciales ni hardware físico.

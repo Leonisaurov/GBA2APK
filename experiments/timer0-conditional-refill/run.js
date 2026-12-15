@@ -4,25 +4,32 @@ const assert=require("node:assert/strict"),fs=require("node:fs"),path=require("n
 const [oracle,tmp]=process.argv.slice(2), root=path.resolve(__dirname,"../.."),base=0x08000000;
 const run=(bin,args)=>execFileSync(bin,args,{encoding:"utf8",cwd:root,timeout:90000}).trim();
 const java=process.env.JAVA_HOME?path.join(process.env.JAVA_HOME,"bin/java"):"java";
-const rom=Buffer.alloc(0x4000,255),vectors=[],cart=path.join(tmp,"synth.gba"),list=path.join(tmp,"vectors");
+const wide=process.env.ALL_CONDITIONS==="1";
+const rom=Buffer.alloc(wide?0x10000:0x4000,255),vectors=[],cart=path.join(tmp,"synth.gba"),list=path.join(tmp,"vectors");
 rom[0xb2]=0x96;rom.writeUInt32LE(0xea00002e,0);rom.writeUInt32LE(0xeafffffe,0xc0);
-for(const placement of [0x400,0x1800])for(const thumb of [0,1])
-for(const condition of [0,1])for(const work of [2,10]){
-    let p=placement+(thumb*4+condition*2+(work===10))*0x100;
+function conditionFromFlags(cond,flags){
+    const n=(flags&8)!==0,z=(flags&4)!==0,c=(flags&2)!==0,v=(flags&1)!==0;
+    return [z,!z,c,!c,n,!n,v,!v,c&&!z,!c||z,n===v,n!==v,!z&&n===v,z||n!==v][cond];
+}
+const conditions=wide?Array.from({length:14},(_,i)=>i):[0,1];
+for(const placement of wide?[0x400,0x6000]:[0x400,0x1800])for(const thumb of [0,1])
+for(const condition of conditions)for(const work of [2,10]){
+    let p=placement+(thumb*(2*conditions.length)+condition*2+Number(work===10))*0x100;
     const key=(base+p)|thumb;
     const emit=(arm,t)=>{if(thumb){rom.writeUInt16LE(t,p);p+=2;}else{rom.writeUInt32LE(arm,p);p+=4;}};
     const nop=()=>emit(0xe1a08008,0x46c0);
     for(let j=0;j<6;j++)nop();
     emit(0xe1d120b0,0x880a);emit(0xe1c020b0,0x8002);
     for(let j=0;j<work;j++)nop();
-    emit(0x0a000000+(condition<<28),0xd000+(condition<<8)); // BEQ/BNE over MOV
+    emit((0x0a000000|(condition<<28))>>>0,0xd000+(condition<<8)); // B<cond> over MOV
     emit(0xe3a04037,0x2437); // observable fallthrough-only marker
     emit(0xe1d120b0,0x880a);emit(0xe1c020b2,0x8042);
     emit(0xe1c030b4,0x8083);emit(0xeafffffe,0xe7fe);
-    for(const z of [0,1])vectors.push({key,thumb,condition,work,z,taken:condition===0?z===1:z===0});
+    for(const flags of wide?Array.from({length:16},(_,i)=>i):[0,4])
+        vectors.push({key,thumb,condition,work,flags,taken:conditionFromFlags(condition,flags)});
 }
 fs.writeFileSync(cart,rom);
-fs.writeFileSync(list,vectors.map(v=>v.key.toString(16)+" "+v.z+" "+v.work).join("\n")+"\n");
+fs.writeFileSync(list,vectors.map(v=>v.key.toString(16)+" "+v.flags+" "+v.work).join("\n")+"\n");
 const profile=path.join(tmp,"profile"),src=d=>fs.readdirSync(d).filter(x=>x.endsWith(".java")).map(x=>path.join(d,x));
 fs.writeFileSync(profile,JSON.stringify({seeds:[...new Set(vectors.map(v=>v.key))],relocations:[],observed:[]}));
 const p=out=>out.split("\n").map(row=>row.split(" ").map(Number));
@@ -44,7 +51,7 @@ fs.unlinkSync(cart);
 fs.mkdirSync(classes);
 run(java,["-Xmx260m","-XX:ActiveProcessorCount=2","-m","jdk.compiler/com.sun.tools.javac.Main","-source","8","-target","8",
     "-d",classes,...src(generated),...src(path.join(root,"java/src/com/gba2apk/game")),path.join(__dirname,"Probe.java")]);
-let mismatch=0,collapsed=0;const discrepancies=new Map();
+let mismatch=0,collapsed=0,untaken=0;const discrepancies=new Map();
 for(const {wait,bank,args,stock} of runs){
     const guest=p(run(java,["-Xmx96m","-cp",classes,"com.gba2apk.game.ConditionalTimerRefillProbe",list,...args]));
     assert.equal(stock.length,vectors.length);assert.equal(guest.length,vectors.length);
@@ -57,10 +64,12 @@ for(const {wait,bank,args,stock} of runs){
         assert.equal(pathJava,pathStock,"detached Java follows exactly the right branch");
         assert(a>=0x4000&&b>a&&x>=0x4000&&y>=x,"valid active Timer0 samples "+JSON.stringify({...v,a,b,x,y}));
         if(y===x)collapsed++;
+        if(!v.taken)untaken++;
         const diff=(b-a)-(y-x);
         const k=[v.thumb?"Thumb":"ARM",v.taken?"taken":"not-taken"].join("/");
         if(diff){mismatch++;if(!discrepancies.has(k))discrepancies.set(k,new Set());discrepancies.get(k).add(diff);}
-        console.log(JSON.stringify({...v,wait,bank,stock:b-a,java:y-x,diff,cost}));
+        if(!wide||diff||process.env.VERBOSE==="1")
+            console.log(JSON.stringify({...v,wait,bank,stock:b-a,java:y-x,diff,cost}));
     }
 }
 if(process.env.EXPECT_EXACT==="1"){
@@ -69,7 +78,8 @@ if(process.env.EXPECT_EXACT==="1"){
 }
 if(process.env.EXPECT_BASELINE_GAP==="1"){
     assert.equal(mismatch,vectors.length*runs.length,"baseline timed path differences");
-    assert.equal(collapsed,vectors.length*runs.length/2,"baseline not-taken zero deltas");
+    assert.equal(collapsed,untaken,"baseline not-taken zero deltas");
 }
+assert.equal(vectors.length*runs.length,wide?10752:192);
 console.log("GBA_TIMER_CONDITIONAL_STOCK_BRANCH_AND_DETACHED_PATHS_OK",vectors.length*runs.length,
     "timing mismatches:",mismatch,"collapsed:",collapsed,[...discrepancies].map(([k,v])=>k+":"+[...v].sort((a,b)=>a-b).join("/")).join(" "));

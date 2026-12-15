@@ -12,7 +12,9 @@ const ROM=0x08000000,SINK=0x02004000,MARK=0x6acc9875;
 // Two distinct models keep the known stock STMIA discrepancy explicit:
 // Java stores the updated base after earlier transfers; this pinned mGBA
 // passes the original register file to storeMultiple before writeback.
-// See src/arm/isa-thumb.c and src/gba/memory.c at the pin below.
+// For the ARM7TDMI writeback rule and exact cited revision, see
+// java/tests/holdout/THUMB-MULTIPLE-WRITEBACK.md. See src/arm/isa-thumb.c
+// and src/gba/memory.c for the distinct implementation at the pin below.
 // This is an architectural state witness, not a timing or silicon proof.
 function build(file,rel,mutant){
   const cart=Buffer.alloc(0x40100),rows=[],stride=0x110,base=0x200+rel;
