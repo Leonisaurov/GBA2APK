@@ -91,7 +91,9 @@ final class ClassicTransportIsolationTest {
             a,()->a.closes!=0,()->{looked[0]++;return bondA.get();});
         ClassicPermissionFence.BondLease<Socket> leaseB=new ClassicPermissionFence.BondLease<>(
             b,()->b.closes!=0,()->{looked[1]++;return bondB.get();});
-        java.util.function.Consumer<ClassicPermissionFence.BondLease<Socket>> retire=expected->{
+        java.util.function.BiConsumer<ClassicPermissionFence.BondLease<Socket>,ClassicPermissionFence.CableLoss>
+            retire=(expected,loss)->{
+            check(loss==ClassicPermissionFence.CableLoss.BOND_UNAVAILABLE);
             check(current.compareAndSet(expected,null));
             expected.channel.close();
         };

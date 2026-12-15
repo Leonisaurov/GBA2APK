@@ -15,6 +15,11 @@ final class GamepadProfile {
         for(int bit:TARGETS)if(stored==bit)return bit;
         return fallback;
     }
+    // D-pad key codes are also emitted by keyboards. A composite device's
+    // gamepad capability does not make its keyboard-source arrows remappable.
+    static boolean remappableKey(boolean pad,boolean controllerSource,boolean gamepadKey,boolean directionalKey) {
+        return pad&&(gamepadKey||(controllerSource&&directionalKey));
+    }
     static boolean triggerRangeUsable(float min,float max,float flat) {
         return Float.isFinite(min)&&Float.isFinite(max)&&Float.isFinite(flat)
             &&flat>=0&&(double)max-min>flat;

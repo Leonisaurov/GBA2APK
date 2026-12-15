@@ -31,19 +31,26 @@ final class ClassicPermissionFence {
     static boolean mustCancelOnResume(boolean hasBluetoothLease,boolean granted) {
         return hasBluetoothLease && !granted;
     }
+    enum CableLoss { DISCONNECTED, BOND_UNAVAILABLE }
     /** The selected Android device belongs to this channel, never to a later channel. */
     static final class BondLease<T> {
         final T channel;
         final Admission admission;
         final java.util.function.BooleanSupplier bonded;
+        private final java.util.function.BooleanSupplier closed;
         BondLease(T channel,java.util.function.BooleanSupplier closed,java.util.function.BooleanSupplier bonded){
-            this.channel=channel;this.admission=new Admission(closed);this.bonded=bonded;
+            this.channel=channel;this.closed=closed;this.admission=new Admission(closed);this.bonded=bonded;
         }
         void revalidate(java.util.function.Supplier<BondLease<T>> current,boolean foreground,
-                        java.util.function.BooleanSupplier granted,java.util.function.Consumer<BondLease<T>> retire){
+                        java.util.function.BooleanSupplier granted,java.util.function.BiConsumer<BondLease<T>,CableLoss> retire){
             if(!foreground||current.get()!=this)return;
-            boolean valid=stillBonded(()->granted.getAsBoolean()&&bonded.getAsBoolean());
-            if(!valid&&current.get()==this)retire.accept(this);
+            boolean disconnected=closed.getAsBoolean();
+            boolean valid=!disconnected&&stillBonded(()->granted.getAsBoolean()&&bonded.getAsBoolean());
+            if(current.get()!=this)return;
+            // Permission and bond queries may have taken Android IPC; an
+            // inbound close during that query must not leave the old cable UI.
+            if(disconnected||closed.getAsBoolean())retire.accept(this,CableLoss.DISCONNECTED);
+            else if(!valid)retire.accept(this,CableLoss.BOND_UNAVAILABLE);
         }
     }
     /** Exactly one explicit decision for the consent prompt owned by a TLS attempt. */

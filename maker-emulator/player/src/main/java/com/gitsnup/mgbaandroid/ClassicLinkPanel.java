@@ -206,11 +206,12 @@ final class ClassicLinkPanel {
     private boolean revalidateCurrentCable(){
         ClassicPermissionFence.BondLease<ClassicAsyncChannel> lease=current;
         if(lease==null)return false;
-        if(lease.channel.isClosed()){current=null;return false;}
-        lease.revalidate(()->current,usable(),this::allowed,expected->{
+        lease.revalidate(()->current,usable(),this::allowed,(expected,loss)->{
             if(current!=expected)return;
             current=null;expected.channel.close();hideDialog();
-            if(usable())message("Ya no está disponible el emparejamiento de Link Bluetooth.");
+            if(usable())message(loss==ClassicPermissionFence.CableLoss.DISCONNECTED?
+                "Se perdió la conexión Bluetooth. Puedes volver a enlazar.":
+                "Ya no está disponible el emparejamiento de Link Bluetooth.");
         });
         return current!=lease;
     }

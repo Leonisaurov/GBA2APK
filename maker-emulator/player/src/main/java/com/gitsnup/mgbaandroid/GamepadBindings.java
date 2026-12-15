@@ -39,8 +39,10 @@ final class GamepadBindings {
     static boolean eligible(KeyEvent e) {
         int key=e.getKeyCode();
         // Do not intercept Android's Home/Back, volume, or media controls for remapping.
-        return isPad(e.getDevice())&&(KeyEvent.isGamepadButton(key)||
-            (key>=KeyEvent.KEYCODE_DPAD_UP&&key<=KeyEvent.KEYCODE_DPAD_CENTER));
+        boolean controllerSource=e.isFromSource(InputDevice.SOURCE_GAMEPAD)||
+            e.isFromSource(InputDevice.SOURCE_JOYSTICK)||e.isFromSource(InputDevice.SOURCE_DPAD);
+        return GamepadProfile.remappableKey(isPad(e.getDevice()),controllerSource,
+            KeyEvent.isGamepadButton(key),key>=KeyEvent.KEYCODE_DPAD_UP&&key<=KeyEvent.KEYCODE_DPAD_CENTER);
     }
     private static boolean visible(InputDevice d){
         return isPad(d)&&!d.isVirtual()&&(Build.VERSION.SDK_INT<27||d.isEnabled())

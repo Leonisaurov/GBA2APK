@@ -50,7 +50,17 @@ public final class GamepadProfileTest {
         expect(input.frame()==0);
         triggerCapabilities();
         directionalCapabilities();
+        keySourceOwnership();
         System.out.println("PASS "+checks+" gamepad checks");
+    }
+    private static void keySourceOwnership(){
+        expect(!GamepadProfile.remappableKey(true,false,false,true)); // composite keyboard arrow
+        expect(GamepadProfile.remappableKey(true,true,false,true)); // declared D-pad, gamepad or joystick route
+        expect(GamepadProfile.remappableKey(true,true,true,false)); // physical controller button
+        expect(GamepadProfile.remappableKey(true,false,true,false)); // compatibility: distinctive pad button
+        expect(!GamepadProfile.remappableKey(true,true,false,false)); // media and volume still go to Android
+        expect(!GamepadProfile.remappableKey(false,true,false,true)); // ordinary D-pad remote, not a selected pad
+        expect(!GamepadProfile.remappableKey(false,false,true,false)); // no gamepad/joystick device
     }
     private static void triggerCapabilities(){
         float[] usable={0,255,3},alias={-1,1,.2f};

@@ -115,6 +115,80 @@ final class ClassicGuestPresentationTest {
             check(admitted.get(6,TimeUnit.SECONDS)==valid,"host and guest did not agree: "+mode);
         }finally{host.shutdownNow();Arrays.fill(token,(byte)0);}
     }
+    static ClassicAsyncChannel[] openPair(SSLContext hostTls,Certificate cert,ExecutorService workers)throws Exception {
+        byte[] token=new byte[24];new SecureRandom().nextBytes(token);
+        Base64.Encoder b64=Base64.getUrlEncoder().withoutPadding();
+        String invite="CB1."+b64.encodeToString(MessageDigest.getInstance("SHA-256").digest(cert.getEncoded()))
+            +"."+b64.encodeToString(token);
+        InetAddress loop=InetAddress.getByAddress(new byte[]{127,0,0,1});
+        try(ServerSocket listener=new ServerSocket(0,1,loop)){
+            Socket guest=new Socket(loop,listener.getLocalPort()),host=listener.accept();
+            boolean handedOff=false;
+            try{
+                guest.setSoTimeout(3000);host.setSoTimeout(3000);
+                Future<ClassicAsyncChannel> server=workers.submit(()->{
+                    SSLEngine engine=hostTls.createSSLEngine();engine.setUseClientMode(false);
+                    ClassicTlsStream stream=new ClassicTlsStream(engine,host.getInputStream(),host.getOutputStream(),host);
+                    stream.handshake();stream.host(token,()->true);
+                    return new ClassicAsyncChannel(stream);
+                });
+                ClassicAsyncChannel client=ClassicPeerTls.guest(invite,guest.getInputStream(),guest.getOutputStream(),guest,()->true);
+                ClassicAsyncChannel remote=server.get(6,TimeUnit.SECONDS);
+                guest.setSoTimeout(0);host.setSoTimeout(0);
+                handedOff=true;return new ClassicAsyncChannel[]{client,remote};
+            }finally{if(!handedOff){guest.close();host.close();}}
+        }finally{Arrays.fill(token,(byte)0);}
+    }
+
+    private static void awaitClosed(ClassicAsyncChannel wire){
+        long deadline=System.nanoTime()+TimeUnit.SECONDS.toNanos(3);
+        while(!wire.isClosed()&&deadline-System.nanoTime()>0){
+            try{Thread.sleep(5);}catch(InterruptedException e){Thread.currentThread().interrupt();throw new AssertionError(e);}
+        }
+        check(wire.isClosed(),"real Classic TLS reader did not observe disconnect");
+    }
+
+    static void eofDuringBondRecheck(SSLContext hostTls,Certificate cert)throws Exception {
+        ExecutorService workers=Executors.newSingleThreadExecutor();
+        ClassicAsyncChannel[] old=null,next=null;
+        try{
+            old=openPair(hostTls,cert,workers);final ClassicAsyncChannel[] departing=old;
+            next=openPair(hostTls,cert,workers);final ClassicAsyncChannel[] replacement=next;
+            AtomicReference<ClassicPermissionFence.BondLease<ClassicAsyncChannel>> current=new AtomicReference<>();
+            AtomicInteger checked=new AtomicInteger(),expired=new AtomicInteger();
+            ClassicPermissionFence.BondLease<ClassicAsyncChannel> first=new ClassicPermissionFence.BondLease<>(
+                old[0],old[0]::isClosed,()->{
+                    checked.incrementAndGet();
+                    departing[1].close();awaitClosed(departing[0]);return true;
+                });
+            ClassicPermissionFence.BondLease<ClassicAsyncChannel> fresh=new ClassicPermissionFence.BondLease<>(
+                next[0],next[0]::isClosed,()->true);
+            check(first.admission.complete(true,true,true)&&first.admission.ready(),"initial live owner");
+            current.set(first);
+            first.revalidate(current::get,true,()->true,(expected,reason)->{
+                check(expected==first&&reason==ClassicPermissionFence.CableLoss.DISCONNECTED,"wrong owner or loss reason");
+                check(current.compareAndSet(expected,null),"retired the wrong lease");
+                expired.incrementAndGet();
+            });
+            check(checked.get()==1&&expired.get()==1&&current.get()==null&&!first.admission.ready(),
+                "Classic cable survived EOF during its bond lookup");
+            current.set(fresh);
+            first.revalidate(current::get,true,()->{throw new AssertionError("queried a replaced cable");},
+                (expected,reason)->{throw new AssertionError("retired the replacement");});
+            check(fresh.admission.complete(true,true,true)&&fresh.admission.ready(),"replacement still live");
+            check(replacement[1].send(new DirectLinkOwner.Packet(DirectLinkOwner.OFFER,2,3,0x7529,1)),
+                "replacement wire failed to enqueue");
+            long end=System.nanoTime()+TimeUnit.SECONDS.toNanos(3);
+            DirectLinkOwner.Packet arrived;
+            while((arrived=replacement[0].poll())==null&&end-System.nanoTime()>0)Thread.sleep(5);
+            check(arrived!=null&&arrived.kind==DirectLinkOwner.OFFER&&arrived.epoch==2&&arrived.round==3
+                &&arrived.word==0x7529&&arrived.baud==1,"replacement real wire frame mismatch");
+        }finally{
+            if(old!=null)for(ClassicAsyncChannel channel:old)channel.close();
+            if(next!=null)for(ClassicAsyncChannel channel:next)channel.close();
+            workers.shutdownNow();
+        }
+    }
     public static void main(String[] args)throws Exception{
         KeyStore store=KeyStore.getInstance("PKCS12");
         char[] password="temporary-test".toCharArray();
@@ -130,5 +204,7 @@ final class ClassicGuestPresentationTest {
                 "permission","unpaired","bond-exception"})
             trial(host,store.getCertificate("test"),mode);
         System.out.println("PASS Classic TLS guest: valid admission at TTL-1; seven retired cases never presented the token");
+        eofDuringBondRecheck(host,store.getCertificate("test"));
+        System.out.println("PASS Classic TCP TLS EOF during bond lookup retires only its cable; replacement transfers an exact packet");
     }
 }
