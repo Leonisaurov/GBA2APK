@@ -14,3 +14,13 @@ distinct models and the agreed backdrop, not universal hardware behavior.
 In particular, stock’s renderer explicitly does not model partial sprite
 drawing. This identity does not characterize physical clipping, affine/
 OBJ-window budgeting, or exact sprite-fetch timing inside a scanline.
+
+Run the same command with `GBA_OBJ_BUDGET_PARTIAL=1` to place the first
+opaque sprite over the cutoff: it is 32 or 64 pixels wide, with 26 or 58
+cycles remaining respectively. A different-colored eight-pixel sprite is
+later in OAM. Across 64 separate cases the pinned stock renderer paints the
+crossing sprite in full and omits the later one. Java without a budget draws
+both. The fixture also computes a hypothetical left-to-right cutoff and
+checks its image is distinguishable on each case. That alternative is not a
+hardware oracle; do not infer the location or granularity of physical cuts
+from these comparisons.

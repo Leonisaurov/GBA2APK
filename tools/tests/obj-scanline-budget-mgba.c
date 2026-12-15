@@ -40,13 +40,13 @@ int main(int argc,char **argv) {
     const uint32_t p=(uint32_t)strtoul(argv[2],NULL,16);
     FILE *rows=fopen(argv[3],"r");
     if(!rows)return 5;
-    unsigned thumb,blank,cut,width,count,old,newV;
-    while(fscanf(rows,"%u %u %u %u %u %u %u",&thumb,&blank,&cut,&width,&count,&old,&newV)==7){
+    unsigned thumb,blank,cut,width,count,old,newV,partial;
+    while(fscanf(rows,"%u %u %u %u %u %u %u %u",&thumb,&blank,&cut,&width,&count,&old,&newV,&partial)==8){
         c->reset(c);
         uint32_t address=0x04000000,status=0xa00000df|(thumb?32:0),pc=p+8*thumb;
         c->busWrite16(c,address,old);
         c->busWrite16(c,0x05000000,0x6208);
-        c->busWrite16(c,0x05000202,0x2010);
+        c->busWrite16(c,0x05000202,0x2010);c->busWrite16(c,0x05000204,0x4108);
         for(unsigned i=0;i<128;i++)c->busWrite16(c,0x07000000+i*8,0x0200);
         // Transparent regular OBJs at x=8; each consumes a full line
         // width but cannot obscure the distinct sentinel at x=88.
@@ -56,9 +56,15 @@ int main(int argc,char **argv) {
             c->busWrite16(c,0x07000004+i*8,0);
         }
         uint32_t end=0x07000000+count*8;
-        c->busWrite16(c,end,40);c->busWrite16(c,end+2,88);c->busWrite16(c,end+4,128);
+        const unsigned size=partial?(width==64?0xc000:0x8000):0;
+        c->busWrite16(c,end,40);c->busWrite16(c,end+2,size|88);c->busWrite16(c,end+4,128);
         for(unsigned i=0;i<64*32/2;i++)c->busWrite16(c,0x06010000+i*2,0);
-        for(unsigned i=0;i<16;i++)c->busWrite16(c,0x06011000+i*2,0x1111);
+        for(unsigned i=0;i<64*32/2;i++)c->busWrite16(c,0x06011000+i*2,0);
+        for(unsigned i=0;i<(partial?(width/8)*16:16);i++)c->busWrite16(c,0x06011000+i*2,0x1111);
+        if(partial){
+            c->busWrite16(c,end+8,40);c->busWrite16(c,end+10,176);c->busWrite16(c,end+12,224);
+            for(unsigned i=0;i<16;i++)c->busWrite16(c,0x06011c00+i*2,0x2222);
+        }
         if(!row(c,160,0)||!row(c,0,0)||!row(c,cut,blank))return 6;
         if(!c->writeRegister(c,"cpsr",&status)||!c->writeRegister(c,"r0",&address)||
            !c->writeRegister(c,"r1",&newV)||!c->writeRegister(c,"pc",&pc))return 7;

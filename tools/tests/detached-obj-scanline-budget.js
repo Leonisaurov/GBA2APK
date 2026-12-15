@@ -21,10 +21,10 @@ public final class ObjScanlineBudget {
             String[] a=row.split(" ");
             int thumb=Integer.parseInt(a[0]),phase=Integer.parseInt(a[1]),cut=Integer.parseInt(a[2]);
             int width=Integer.parseInt(a[3]),count=Integer.parseInt(a[4]),
-                old=Integer.parseInt(a[5]),next=Integer.parseInt(a[6]),addr=IO;
+                old=Integer.parseInt(a[5]),next=Integer.parseInt(a[6]),partial=Integer.parseInt(a[7]),addr=IO;
             Game g=new Game(new byte[0]);
             if(g.rom.length!=0)throw new AssertionError("cartridge payload");
-            g.wh(IO,old);g.wh(0x05000000,0x6208);g.wh(0x05000202,0x2010);
+            g.wh(IO,old);g.wh(0x05000000,0x6208);g.wh(0x05000202,0x2010);g.wh(0x05000204,0x4108);
             for(int i=0;i<128;i++)g.wh(0x07000000+i*8,0x0200);
             for(int i=0;i<count;i++){
                 g.wh(0x07000000+i*8,40);
@@ -32,8 +32,13 @@ public final class ObjScanlineBudget {
                 g.wh(0x07000004+i*8,0);
             }
             int end=0x07000000+count*8;
-            g.wh(end,40);g.wh(end+2,88);g.wh(end+4,128);
-            for(int i=0;i<16;i++)g.wh(VRAM+0x11000+i*2,0x1111);
+            int size=partial!=0?(width==64?0xc000:0x8000):0;
+            g.wh(end,40);g.wh(end+2,size|88);g.wh(end+4,128);
+            for(int i=0;i<(partial!=0?(width/8)*16:16);i++)g.wh(VRAM+0x11000+i*2,0x1111);
+            if(partial!=0){
+                g.wh(end+8,40);g.wh(end+10,176);g.wh(end+12,224);
+                for(int i=0;i<16;i++)g.wh(VRAM+0x11c00+i*2,0x2222);
+            }
             g.stepFrame(20000);
             final boolean[] written={false};
             g.blockObserver=key->{
@@ -58,23 +63,29 @@ public final class ObjScanlineBudget {
 }
 `;
 const rgb=p=>[p&31,(p>>>5)&31,p>>>10].map(n=>n.toString(32)).join("");
+const partial=process.env.GBA_OBJ_BUDGET_PARTIAL==="1";
 function fixtures(){
-    const rows=[],stock=[],unbounded=[];
+    const rows=[],stock=[],unbounded=[],clip=[];
     for(const thumb of [0,1])for(const width of [32,64])
-    for(const count of [Math.floor(954/width),Math.ceil(954/width),Math.floor(1210/width),Math.ceil(1210/width)])
+    for(const count of (partial?[Math.floor(954/width),Math.floor(1210/width)]:
+        [Math.floor(954/width),Math.ceil(954/width),Math.floor(1210/width),Math.ceil(1210/width)]))
     for(const shorter of [false,true])for(const cut of [42,44]){
         const long=0x1040,short=0x1060;
-        rows.push([thumb,1,cut,width,count,shorter?long:short,shorter?short:long].join(" "));
-        let expected="",current="";
+        rows.push([thumb,1,cut,width,count,shorter?long:short,shorter?short:long,Number(partial)].join(" "));
+        let expected="",current="",hypothetical="";
         for(let y=0;y<160;y++)for(let x=0;x<240;x++){
-            const limit=(y>cut)===shorter?954:1210;
-            const sentinel=y>=40&&y<48&&x>=88&&x<96;
-            current+=rgb(sentinel?0x2010:0x6208);
-            expected+=rgb(sentinel&&count*width<limit?0x2010:0x6208);
+            const limit=(y>cut)===shorter?954:1210,remaining=limit-count*width,
+                sentinelWidth=partial?width:8;
+            const sentinel=y>=40&&y<48&&x>=88&&x<88+sentinelWidth;
+            const late=partial&&y>=40&&y<48&&x>=176&&x<184;
+            current+=rgb(sentinel?0x2010:late?0x4108:0x6208);
+            expected+=rgb(sentinel&&remaining>0?0x2010:late&&remaining>sentinelWidth?0x4108:0x6208);
+            // Contrast model only: not asserted to be physical hardware.
+            hypothetical+=rgb(sentinel&&x-88<remaining?0x2010:late&&remaining>sentinelWidth?0x4108:0x6208);
         }
-        stock.push(expected);unbounded.push(current);
+        stock.push(expected);unbounded.push(current);clip.push(hypothetical);
     }
-    return {rows,stock,unbounded};
+    return {rows,stock,unbounded,clip};
 }
 function check(out,rows,expected,label){
     const got=out.split("\n");
@@ -92,8 +103,9 @@ function check(out,rows,expected,label){
 try{
     const file=path.join(tmp,"ObjScanlineBudget.java");
     fs.writeFileSync(file,probe);
-    const {rows,stock,unbounded}=fixtures();
-    assert.equal(stock.filter((image,i)=>image!==unbounded[i]).length,48);
+    const {rows,stock,unbounded,clip}=fixtures();
+    assert.equal(stock.filter((image,i)=>image!==unbounded[i]).length,partial?32:48);
+    if(partial)assert.equal(stock.filter((image,i)=>image!==clip[i]).length,32);
     const matrix=path.join(tmp,"rows");
     fs.writeFileSync(matrix,rows.join("\n")+"\n");
     for(const off of [0x180,0x434]){
@@ -114,5 +126,6 @@ try{
             "-d",classes,...src(gen),...src(path.join(root,"java/src/com/gba2apk/game")),file]);
         check(run(java,["-Xmx96m","-cp",classes,"com.gba2apk.game.ObjScanlineBudget",p.toString(16),matrix]),rows,unbounded,"detached JVM without OBJ budget "+off);
     }
-    console.log("APKC_GBA_OBJ_SCANLINE_BUDGET_DIAGNOSTIC 128 cases, 96 expected divergent frames");
+    console.log(partial?"APKC_GBA_OBJ_PARTIAL_BUDGET_DIAGNOSTIC 64 cases, stock draws crossing OBJ whole and drops following OBJ":
+        "APKC_GBA_OBJ_SCANLINE_BUDGET_DIAGNOSTIC 128 cases, 96 expected divergent frames");
 }finally{fs.rmSync(tmp,{recursive:true,force:true});}
