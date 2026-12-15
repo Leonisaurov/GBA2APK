@@ -33,3 +33,18 @@ intervalos y colapsan 5 376. Los destinos de control se mantienen.
 La medición es local a esos bloques y situaciones sin contención. No
 acredita precisión global de Timer0, otras formas de salto u operandos,
 prefetch, DMA, IRQ, saltos de retorno, juegos comerciales ni hardware físico.
+
+## Rama hacia atrás, diagnóstico separado
+
+Con `BACKWARD=1`, el salto condicional retrocede a un bloque que deja
+el marcador 0x5A y vuelve a la segunda lectura mediante un salto directo.
+La ruta no tomada deja 0x37. El destino anterior solo se visita una vez,
+sin un bucle que dependa del estado del arnés. El ejecutor mide también el
+coste stock del salto condicional por separado del intervalo completo.
+
+En el conjunto reducido (192 casos), los marcadores y el coste stock del
+salto coinciden con sus modelos, pero el intervalo Java difiere en los 192
+casos; las 96 rutas no tomadas producen dos lecturas idénticas. Quitar solo
+la condición de dirección en el emisor no resuelve estos casos. No se cambia
+el emisor ni se presenta este perfil como equivalente a los saltos hacia
+delante. Se puede exigir paridad futura con `EXPECT_EXACT=1 BACKWARD=1`.

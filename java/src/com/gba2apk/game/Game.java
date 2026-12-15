@@ -3876,7 +3876,9 @@ public final class Game {
             for(int x=0;x<W;x++){
                 int xx=(mosaicAnchor(x,mh)+sx)&(cols-1);
                 int page=(xx>>>8)+(yy>>>8)*(cols>>>8), idx=((yy&255)>>>3)*32+((xx&255)>>>3);
-                int tile=videoHalf(video,(screen+page*0x800+idx*2)&0xffff);
+                // Text screen-map pages are linear in physical VRAM, up
+                // to 0x117fe. The character aperture below is separate.
+                int tile=videoHalf(video,screen+page*0x800+idx*2);
                 int tx=xx&7,ty=yy&7;if((tile&1024)!=0)tx=7-tx;if((tile&2048)!=0)ty=7-ty;
                 int a=chr+(tile&1023)*(deep?64:32)+ty*(deep?8:4)+(deep?tx:tx/2);
                 // A text character outside the BG aperture supplies no

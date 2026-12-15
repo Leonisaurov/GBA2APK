@@ -4,7 +4,7 @@ const assert=require("node:assert/strict"),fs=require("node:fs"),path=require("n
 const [oracle,tmp]=process.argv.slice(2), root=path.resolve(__dirname,"../.."),base=0x08000000;
 const run=(bin,args)=>execFileSync(bin,args,{encoding:"utf8",cwd:root,timeout:90000}).trim();
 const java=process.env.JAVA_HOME?path.join(process.env.JAVA_HOME,"bin/java"):"java";
-const wide=process.env.ALL_CONDITIONS==="1";
+const wide=process.env.ALL_CONDITIONS==="1",backward=process.env.BACKWARD==="1";
 const rom=Buffer.alloc(wide?0x10000:0x4000,255),vectors=[],cart=path.join(tmp,"synth.gba"),list=path.join(tmp,"vectors");
 rom[0xb2]=0x96;rom.writeUInt32LE(0xea00002e,0);rom.writeUInt32LE(0xeafffffe,0xc0);
 function conditionFromFlags(cond,flags){
@@ -15,14 +15,29 @@ const conditions=wide?Array.from({length:14},(_,i)=>i):[0,1];
 for(const placement of wide?[0x400,0x6000]:[0x400,0x1800])for(const thumb of [0,1])
 for(const condition of conditions)for(const work of [2,10]){
     let p=placement+(thumb*(2*conditions.length)+condition*2+Number(work===10))*0x100;
+    const width=thumb?2:4;
+    const before=p;
+    if(backward)p+=4*width;
     const key=(base+p)|thumb;
     const emit=(arm,t)=>{if(thumb){rom.writeUInt16LE(t,p);p+=2;}else{rom.writeUInt32LE(arm,p);p+=4;}};
     const nop=()=>emit(0xe1a08008,0x46c0);
     for(let j=0;j<6;j++)nop();
     emit(0xe1d120b0,0x880a);emit(0xe1c020b0,0x8002);
     for(let j=0;j<work;j++)nop();
-    emit((0x0a000000|(condition<<28))>>>0,0xd000+(condition<<8)); // B<cond> over MOV
-    emit(0xe3a04037,0x2437); // observable fallthrough-only marker
+    const branch=p;
+    const signedWords=(target,at)=>(target-at-2*width)/width;
+    const offset=backward?signedWords(before,branch):0;
+    emit((0x0a000000|(condition<<28)|(offset&0xffffff))>>>0,0xd000+(condition<<8)+(offset&255));
+    emit(0xe3a04037,0x2437); // fallthrough-only marker
+    const readAgain=p;
+    if(backward){
+        // The earlier target is visited once, then jumps to the observation.
+        p=before;
+        emit(0xe3a0405a,0x245a);
+        const skip=signedWords(readAgain,p);
+        emit((0xea000000|(skip&0xffffff))>>>0,0xe000+(skip&0x7ff));
+        p=readAgain;
+    }
     emit(0xe1d120b0,0x880a);emit(0xe1c020b2,0x8042);
     emit(0xe1c030b4,0x8083);emit(0xeafffffe,0xe7fe);
     for(const flags of wide?Array.from({length:16},(_,i)=>i):[0,4])
@@ -60,7 +75,7 @@ for(const {wait,bank,args,stock} of runs){
         const v=vectors[i], [a,b,pathStock,cost]=stock[i],[x,y,pathJava]=guest[i];
         const ordinal=v.thumb?1:2, seq=ordinal*next, refill=2*seq+(first-next);
         assert.equal(cost,seq+(v.taken?refill:0),"exact stock branch-step formula");
-        assert.equal(pathStock,v.taken?0:0x37);
+        assert.equal(pathStock,v.taken?(backward?0x5a:0):0x37);
         assert.equal(pathJava,pathStock,"detached Java follows exactly the right branch");
         assert(a>=0x4000&&b>a&&x>=0x4000&&y>=x,"valid active Timer0 samples "+JSON.stringify({...v,a,b,x,y}));
         if(y===x)collapsed++;
@@ -77,9 +92,10 @@ if(process.env.EXPECT_EXACT==="1"){
     assert.equal(collapsed,0,"no distinct timer reads collapse");
 }
 if(process.env.EXPECT_BASELINE_GAP==="1"){
+    assert(!backward,"baseline assertion was calibrated for forward branches");
     assert.equal(mismatch,vectors.length*runs.length,"baseline timed path differences");
     assert.equal(collapsed,untaken,"baseline not-taken zero deltas");
 }
 assert.equal(vectors.length*runs.length,wide?10752:192);
 console.log("GBA_TIMER_CONDITIONAL_STOCK_BRANCH_AND_DETACHED_PATHS_OK",vectors.length*runs.length,
-    "timing mismatches:",mismatch,"collapsed:",collapsed,[...discrepancies].map(([k,v])=>k+":"+[...v].sort((a,b)=>a-b).join("/")).join(" "));
+    backward?"backward":"forward","timing mismatches:",mismatch,"collapsed:",collapsed,[...discrepancies].map(([k,v])=>k+":"+[...v].sort((a,b)=>a-b).join("/")).join(" "));
