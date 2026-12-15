@@ -12,13 +12,15 @@ case ${1-} in
     -*) usage;;
 esac
 case $mode in
-    extended|io)
-        [[ $# == 3 ]] || usage
-        core=$(realpath -- "$3")
-        test -f "$core"
-        set -- "$1" "$2";;
+    extended|io) [[ $# == 3 ]] || usage;;
+    cpu) [[ $# == 2 || $# == 3 ]] || usage;;
     *) [[ $# == 2 ]] || usage;;
 esac
+if [[ $# == 3 ]]; then
+    core=$(realpath -e -- "$3")
+    test -f "$core"
+    set -- "$1" "$2"
+fi
 here=$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd)
 mgba_src=$(realpath -- "$1")
 mgba_build=$(realpath -- "$2")
@@ -52,7 +54,7 @@ case $mode in
         fi
         oracle copied-thumb-shifted-add-pc-mgba.c "${cpu[@]}"
         oracle bios-timer-reset-mgba.c detached-bios-ram-mask-reset.js
-        if [[ $mode == extended ]]; then
+        if [[ -n $core ]]; then
             bash "$here/../../experiments/arm7-user-bank-transfers/check.sh" "$core"
             bash "$here/../../experiments/arm7-status-return/check.sh" "$core"
             bash "$here/../../experiments/arm7-status-return-thumb/check.sh" "$core"
@@ -60,6 +62,8 @@ case $mode in
             node "$here/detached-thumb-high-register-stock.js" "$core"
             node "$here/detached-thumb-sp-relative-stock.js" "$core"
             node "$here/detached-arm-user-transfer-stock.js" "$core"
+            node "$here/detached-thumb-bl-pair-stock.js" "$core"
+            node "$here/detached-bios-dynamic-copy-source.js"
         fi
         echo 'PASS detached stock CPU/BIOS matrix';;
 esac
@@ -75,6 +79,7 @@ case $mode in
             oracle obj-mapping-cpu-phase-mgba.c detached-obj-mapping-cpu-phase.js
             GBA_OBJ_ODD_TILE=1 node "$here/detached-obj-mapping-cpu-phase.js" "$tmp/oracle"
             oracle obj-palette-bank-cpu-phase-mgba.c detached-obj-palette-bank-cpu-phase.js
+            oracle obj-live-flip-cpu-phase-mgba.c detached-obj-live-flip-cpu-phase.js
             oracle bg-enable-cpu-phase-mgba.c detached-bg-enable-cpu-phase.js
             oracle oam-hblank-cpu-phase-mgba.c detached-oam-hblank-cpu-phase.js
             oracle vram-hblank-cpu-phase-mgba.c detached-vram-hblank-cpu-phase.js

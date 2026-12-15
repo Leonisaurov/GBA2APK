@@ -1,5 +1,5 @@
 "use strict";
-// Real translated ARM/Thumb BIOS copy SWIs with resident input.
+// Real translated ARM/Thumb BIOS copy SWIs with resident input and display mirrors.
 // Locked compiler-owned veneers aren't physical BIOS/mGBA memory states.
 const assert=require("node:assert/strict"),fs=require("node:fs"),os=require("node:os"),
     path=require("node:path"),{spawnSync}=require("node:child_process");
@@ -81,11 +81,62 @@ final class DynamicCopySource {
             g.R[7]==(conflict?0:0x79),label+" registers or continuation");
         if(conflict&&!veneer)g.requireStartupCode(opaque,4);
     }
+    static void display(int form,boolean thumb,int bank,int region,int variant) {
+        int step=form==0?2:4,n=form==2?8:6,
+            control=(form==1?0x04000000:0)|(form==2?5:n);
+        int sourceBase=(bank==2?E:I)+0x1d20,
+            source=sourceBase+(bank==2?0x40000:0x8000),
+            viewBase=region<<24|0x100,
+            mirror=viewBase+(region==6?0x20000:0x400),
+            opaque=variant==2?sourceBase+n*step:sourceBase+4;
+        if(variant==3||variant==4)control|=0x01000000;
+        if(variant==4)opaque=sourceBase;
+        boolean refuse=variant==0||variant==1||variant==4;
+        boolean veneer=variant==1;
+        if(veneer&&bank!=3)return; // only IWRAM can contain a typed CRT bridge.
+        String label="display "+region+" bank="+bank+" variant="+variant+" form="+form+" Thumb="+thumb;
+        Game g=new Game(new byte[0]);
+        int[] expected=new int[n+2];
+        for(int k=0;k<n*step+4;k++)g.wb(sourceBase+k,0x2a+k*11);
+        for(int k=-1;k<=n;k++){
+            expected[k+1]=0xa682ee1c^(k*0x10401af);
+            if(step==2)g.wh(viewBase+k*step,expected[k+1]&0xffff);
+            else g.ww(viewBase+k*step,expected[k+1]);
+        }
+        if(!refuse)for(int k=0;k<n;k++)
+            expected[k+1]=step==2?g.rh(sourceBase+((control&0x1000000)!=0?0:k*step)):
+                g.rw(sourceBase+((control&0x1000000)!=0?0:k*step));
+        g.R[0]=0x080004c0;g.R[1]=opaque;g.R[2]=0x84000004;
+        if(veneer)g.installTypedCrtForwarders(g.R[0],g.R[1],g.R[2],new int[]{TARGETS[1]});
+        else g.installTypedRamBank(opaque,4,new int[]{0,4},new int[0],new int[0]);
+        int key=TARGETS[(form==2?2:0)+(thumb?1:0)];
+        g.R[0]=source+step-1;g.R[1]=mirror+step-1;g.R[2]=control;
+        g.R[7]=0;g.R[15]=key&~1;g.CPSR=0xdf|(thumb?32:0);
+        boolean rejected=false;
+        try{g.stepLogicFrame(128);}
+        catch(IllegalStateException e){
+            if(!refuse||!e.getMessage().startsWith(veneer?"lectura de opcode CRT traducido":
+                    (bank==2?"dato EWRAM no convertido":"dato IWRAM no convertido")))throw e;
+            rejected=true;
+        }
+        check(rejected==refuse,label+" refusal result");
+        for(int k=-1;k<=n;k++){
+            int observed=step==2?g.rh(viewBase+k*step):g.rw(viewBase+k*step);
+            check(observed==(step==2?expected[k+1]&0xffff:expected[k+1]),label+" display lane "+k);
+        }
+        check(g.R[0]==source+step-1&&g.R[1]==mirror+step-1&&g.R[2]==control&&
+            g.R[7]==(refuse?0:0x79),label+" registers or continuation");
+        if(refuse&&!veneer)g.requireStartupCode(opaque,4);
+    }
     public static void main(String[] args) {
         check(Program.NO_CARTRIDGE,"must be detached");
         for(int form=0;form<3;form++)for(boolean thumb:new boolean[]{false,true})
             for(int which=0;which<10;which++)test(form,thumb,which);
-        System.out.println("PASS 24 exact CpuSet/FastSet copies and 36 atomic unreadable-source refusals");
+        for(int form=0;form<3;form++)for(boolean thumb:new boolean[]{false,true})
+            for(int bank=2;bank<=3;bank++)for(int region=5;region<=7;region++)
+                for(int variant=0;variant<5;variant++)display(form,thumb,bank,region,variant);
+        System.out.println("PASS 24 exact CpuSet/FastSet WRAM copies and 36 atomic unreadable-source refusals");
+        System.out.println("PASS 72 exact display copies/fills and 90 atomic unreadable-source refusals");
     }
 }
 `;
@@ -95,7 +146,8 @@ try{
         profile=path.join(tmp,"profile.json"),file=path.join(tmp,"DynamicCopySource.java");
     fs.writeFileSync(cart,fixture);fs.writeFileSync(file,probe);
     fs.writeFileSync(profile,JSON.stringify({seeds,relocations:[]}));
-    run(process.execPath,["tools/recompiler.js",cart,"160","--profile",profile,"--java-dir",gen,"--no-cartridge"]);
+    run(process.execPath,["tools/recompiler.js",cart,"160","--profile",profile,"--java-dir",gen,"--no-cartridge",
+        "--audit",path.join(tmp,"audit.json")]);
     fs.unlinkSync(cart);
     run(java,["-Xmx300m","-XX:ActiveProcessorCount=1","-m","jdk.compiler/com.sun.tools.javac.Main",
         "-source","8","-target","8","-d",classes,...sources(gen),...sources(path.join(root,"java/src/com/gba2apk/game")),file]);

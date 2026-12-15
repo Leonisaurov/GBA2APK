@@ -1652,14 +1652,19 @@ public final class Game {
     private void requireReadableDisjointBiosSource(int source,int sourceBytes,int dest,int destBytes){
         if(missingIwram==null&&virtualCrtCode==null)return;
         int sr=(source>>>24)&15,dr=(dest>>>24)&15;
-        if((sr!=2&&sr!=3)||(dr!=2&&dr!=3))return;
-        int sm=sr==2?0x3ffff:0x7fff,dm=dr==2?0x3ffff:0x7fff;
-        int s=source&sm,d=dest&dm;
-        if(sourceBytes>sm+1-s||destBytes>dm+1-d||
-            (sr==dr&&s<d+destBytes&&d<s+sourceBytes))return;
-        // Only physically disjoint, non-wrapping WRAM is preflighted.
-        // With overlap a previous write can materialize a later source
-        // lane, so preserve real bus order and the ordinary read guard.
+        if(sr!=2&&sr!=3)return;
+        int sm=sr==2?0x3ffff:0x7fff,s=source&sm;
+        if(sourceBytes>sm+1-s)return;
+        if(dr==2||dr==3){
+            int dm=dr==2?0x3ffff:0x7fff,d=dest&dm;
+            if(destBytes>dm+1-d||(sr==dr&&s<d+destBytes&&d<s+sourceBytes))return;
+        }else{
+            // Palette, VRAM and OAM do not materialize missing WRAM,
+            // even through their mirrors. Avoid crossing into another bus.
+            if(dr<5||dr>7||destBytes>0x01000000-(dest&0xffffff))return;
+        }
+        // Preflight only proven physically disjoint destinations. With
+        // WRAM overlap, preserve the bus order and the ordinary read guard.
         requireReadableBiosLanes(source,s+(sr==2?0x8000:0),sourceBytes,sr==3);
     }
     private void requireReadableBiosLanes(int address,int index,int bytes,boolean internal){
