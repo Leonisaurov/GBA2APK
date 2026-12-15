@@ -102,9 +102,8 @@ final class DirectRumble {
 
     @SuppressWarnings("deprecation")
     private static Vibrator controller(InputDevice device){
-        if(device==null || device.isVirtual() ||
-                !(device.supportsSource(InputDevice.SOURCE_GAMEPAD) ||
-                  device.supportsSource(InputDevice.SOURCE_JOYSTICK)))return null;
+        // Use the same device gate when listing a motor and before selecting it.
+        if(!GamepadBindings.visible(device))return null;
         try{
             if(Build.VERSION.SDK_INT>=31){
                 return device.getVibratorManager().getDefaultVibrator();

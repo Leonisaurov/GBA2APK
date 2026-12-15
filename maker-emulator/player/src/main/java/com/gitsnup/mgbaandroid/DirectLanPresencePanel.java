@@ -26,6 +26,7 @@ import java.util.function.BooleanSupplier;
 final class DirectLanPresencePanel {
     private static final String TYPE=DirectLanRequest.NSD_TYPE;
     private static final int SCOPE_API=33;
+    private static final LanPresence.Row SEARCHING=new LanPresence.Row("","Buscando…",0);
     private final Activity activity;
     private final Network network;
     private final InetAddress address;
@@ -86,12 +87,20 @@ final class DirectLanPresencePanel {
         AlertDialog.Builder builder=new AlertDialog.Builder(activity)
             .setTitle(available?alias:"Personas disponibles")
             .setNegativeButton("Cerrar",null);
+        final ArrayAdapter<LanPresence.Row> choices;
         if(available){
+            choices=null;
             builder.setMessage("Visible en esta red por un minuto. Nadie se conecta desde esta pantalla.");
         }else{
-            ArrayAdapter<String> adapter=new ArrayAdapter<>(activity,android.R.layout.simple_list_item_1);
-            adapter.add("Buscando…");
-            builder.setAdapter(adapter,null);
+            choices=new ArrayAdapter<LanPresence.Row>(activity,android.R.layout.simple_list_item_1){
+                @Override public android.view.View getView(int i,android.view.View recycled,android.view.ViewGroup parent){
+                    android.view.View view=super.getView(i,recycled,parent);
+                    view.setTag(getItem(i));
+                    return view;
+                }
+            };
+            choices.add(SEARCHING);
+            builder.setAdapter(choices,null);
         }
         AlertDialog next=builder.create();
         browsing=!available;
@@ -99,18 +108,18 @@ final class DirectLanPresencePanel {
         if(!presence.consent(available?LanPresence.Mode.AVAILABLE:LanPresence.Mode.SEARCH,true,true,true)){
             failed();return;
         }
-        Lease active=lease;
+        Lease active=lease;active.displayed=choices;
         try{
             active.listen(available,id,alias);
         }catch(RuntimeException e){failed();return;}
         until=presence.deadline();
-        if(!available)next.getListView().setOnItemClickListener((p,v,i,k)->{
-            Lease listLease=active;if(dialog!=next||lease!=listLease)return;
-            List<LanPresence.Row> rows=presence.visible();
-            if(i<0||i>=listLease.displayed.size())return;
-            String selected=listLease.displayed.get(i);
-            for(LanPresence.Row row:rows)if(row.id.equals(selected)){
-                // Opening this prompt ends discovery; names are not verified identity.
+        if(choices!=null){
+            next.getListView().setOnItemClickListener((p,v,i,k)->{
+                if(dialog!=next||lease!=active||i<0||i>=choices.getCount()||v==null)return;
+                // A pending tap on an old view is not a choice of whichever
+                // other row now occupies that numeric list position.
+                LanPresence.Row row=presence.clicked(v.getTag(),choices.getItem(i));
+                if(row==null)return;
                 browsing=false;
                 AlertDialog info=new AlertDialog.Builder(activity).setTitle(row.alias)
                     .setMessage("Nombre sin verificar. Enviar una solicitud no conecta el juego.")
@@ -121,19 +130,18 @@ final class DirectLanPresencePanel {
                 // Keep the owning dialog alive until send() replaces it, rather than
                 // allowing Android's default button behavior to cancel the operation.
                 info.getButton(AlertDialog.BUTTON_POSITIVE).setOnClickListener(vv->{
-                    if(dialog==info)send(listLease,row);
+                    if(dialog==info)send(active,row);
                 });
-                return;
-            }
-        });
+            });
+        }
         handler.post(refresh);
     }
     private void redraw(List<LanPresence.Row> rows){
-        if(!browsing||dialog==null||lease==null||lease.discovery==null)return;
-        @SuppressWarnings("unchecked") ArrayAdapter<String> adapter=(ArrayAdapter<String>)dialog.getListView().getAdapter();
-        lease.displayed.clear();adapter.setNotifyOnChange(false);adapter.clear();
-        if(rows.isEmpty())adapter.add("Buscando…");
-        for(LanPresence.Row row:rows){lease.displayed.add(row.id);adapter.add(row.alias);}
+        if(!browsing||dialog==null||lease==null||lease.discovery==null||lease.displayed==null)return;
+        ArrayAdapter<LanPresence.Row> adapter=lease.displayed;
+        adapter.setNotifyOnChange(false);adapter.clear();
+        if(rows.isEmpty())adapter.add(SEARCHING);
+        else adapter.addAll(rows);
         adapter.notifyDataSetChanged();
     }
     private void send(Lease current,LanPresence.Row row){
@@ -271,7 +279,7 @@ final class DirectLanPresencePanel {
     private static final class EndPoint { final NsdServiceInfo service; EndPoint(NsdServiceInfo s){service=s;} }
     private final class Lease{
         final long epoch;
-        final java.util.ArrayList<String> displayed=new java.util.ArrayList<>();
+        ArrayAdapter<LanPresence.Row> displayed;
         final java.util.Map<String,EndPoint> services=new java.util.HashMap<>();
         NsdManager.DiscoveryListener discovery;
         volatile DirectLanRequest.Host host;

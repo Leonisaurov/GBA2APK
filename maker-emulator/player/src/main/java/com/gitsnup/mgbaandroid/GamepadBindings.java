@@ -44,7 +44,8 @@ final class GamepadBindings {
         return GamepadProfile.remappableKey(isPad(e.getDevice()),controllerSource,
             KeyEvent.isGamepadButton(key),key>=KeyEvent.KEYCODE_DPAD_UP&&key<=KeyEvent.KEYCODE_DPAD_CENTER);
     }
-    private static boolean visible(InputDevice d){
+    /** Common admission for selectable Android HID devices, including rumble output. */
+    static boolean visible(InputDevice d){
         return isPad(d)&&!d.isVirtual()&&(Build.VERSION.SDK_INT<27||d.isEnabled())
             &&d.getDescriptor()!=null&&!d.getDescriptor().isEmpty();
     }

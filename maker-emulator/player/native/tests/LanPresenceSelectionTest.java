@@ -2,6 +2,7 @@ package com.gitsnup.mgbaandroid;
 
 /** Desktop tests for the exact selection checked before and after Android's asynchronous resolve. */
 public final class LanPresenceSelectionTest {
+    private static final String OTHER="abcdefabcdefabcdefabcdefabcdefab";
     private static final String ID="00112233445566778899aabbccddeeff";
     private static void check(boolean yes,String message){if(!yes)throw new AssertionError(message);}
     public static void main(String[] args){
@@ -12,6 +13,24 @@ public final class LanPresenceSelectionTest {
         },()->now[0]);
         check(presence.consent(LanPresence.Mode.SEARCH,true,true,true),"search starts");
         long first=epoch[0];
+        // Android can deliver the old visible item's click after the list's
+        // positions have shifted; neither its old index nor same ID suffices.
+        presence.heardUntilLost(first,ID,"Jugador A");
+        presence.heardUntilLost(first,OTHER,"Jugador C");
+        LanPresence.Row painted=presence.select(ID);
+        LanPresence.Row other=presence.select(OTHER);
+        check(presence.clicked(painted,painted)==painted,"fresh rendered row should be selectable");
+        check(presence.lost(first,ID,"Jugador A"),"old visible player should leave");
+        check(presence.clicked(painted,other)==null,"stale painted tap moved to another player at the same index");
+        presence.heardUntilLost(first,ID,"Jugador A");
+        LanPresence.Row replacement=presence.select(ID);
+        check(presence.clicked(painted,replacement)==null,"same-ID reappearance revived a queued click");
+        check(presence.clicked(replacement,replacement)==replacement,"fresh appearance was not selectable");
+        check(presence.clicked(null,replacement)==null&&presence.clicked(replacement,null)==null,
+            "an unbound placeholder or missing position accepted a tap");
+        presence.lost(first,ID,"Jugador A");
+        presence.lost(first,OTHER,"Jugador C");
+
         presence.heardUntilLost(first,ID,"Jugador A");
         LanPresence.Row chosen=presence.select(ID);
         check(presence.selected(chosen),"selection authorizes current appearance");

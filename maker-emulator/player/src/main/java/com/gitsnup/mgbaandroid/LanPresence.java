@@ -26,6 +26,7 @@ final class LanPresence {
         Row(String id, String alias, long deadline) {
             this.id=id; this.alias=alias; this.deadline=deadline;
         }
+        @Override public String toString(){return alias;}
     }
     LanPresence(Port port, LongSupplier monotonicMillis) { this.port=port; clock=monotonicMillis; }
     boolean consent(Mode next, boolean permitted, boolean foreground, boolean localWifi) {
@@ -96,6 +97,9 @@ final class LanPresence {
     List<Row> visible() { tick(); return new ArrayList<>(rows.values()); }
     Row select(String id) { tick(); return rows.get(id); }
     boolean selected(Row expected) { return expected!=null && select(expected.id)==expected; }
+    Row clicked(Object bound,Row position) {
+        return bound==position && selected(position)?position:null;
+    }
     private static boolean validId(String s) { return s!=null && s.length()==32 && s.matches("[a-f0-9]+"); }
     private static boolean validAlias(String s) {
         return s!=null && s.length()<=24 && s.matches("[\\p{L}\\p{N}][\\p{L}\\p{N} _-]*") &&
