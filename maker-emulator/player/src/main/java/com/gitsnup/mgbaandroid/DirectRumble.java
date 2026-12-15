@@ -29,7 +29,14 @@ final class DirectRumble {
 
     /** Main thread lifecycle cut; immediately cancels any outstanding Android pulse. */
     synchronized void running(boolean enabled){
-        if(closed || running==enabled)return;
+        if(closed)return;
+        if(!enabled){
+            // Activities stop observing InputDevice changes in the background.
+            // Even an equal ID/descriptor may belong to a replacement on resume.
+            options.retireControllers();
+            if(target>=0)choose(null,OFF);
+        }
+        if(running==enabled)return;
         running=enabled;
         if(!enabled){
             cancelPulse();
@@ -141,7 +148,7 @@ final class DirectRumble {
     }
 
     private synchronized void describeChoices(Activity screen){
-        if(closed)return;
+        if(closed||!running)return;
         ArrayList<Choice> choices=new ArrayList<>();
         choices.add(new Choice(OFF,"Apagada",null));
         if(available(handset(screen)))choices.add(new Choice(PHONE,"Teléfono",null));
@@ -170,7 +177,7 @@ final class DirectRumble {
     private synchronized void endPicker(RumblePulse.Options.Lease lease){options.end(lease);}
 
     private synchronized void select(Activity screen,RumblePulse.Options.Lease lease,Choice choice){
-        if(closed)return;
+        if(closed||!running)return;
         if(!options.consume(lease,choice.id)){
             Toast.makeText(screen,"La lista cambió. Abre Vibración para elegir de nuevo.",Toast.LENGTH_SHORT).show();
             return;

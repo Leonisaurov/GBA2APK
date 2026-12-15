@@ -954,9 +954,11 @@ public final class DirectLinkLoopbackCutTest {
 
     static final class HostFinDuringOfferTake extends Core {
         Pair cut;
+        boolean produceFrame=true;
         int pulled,frames;
         @Override public int work(long c,int keys,int budget,int[] p){
             work++;
+            if(!produceFrame)return DirectLinkOwner.NATIVE_WAIT;
             offer=true;
             p[0]=0x2300+frames;
             return ++frames;
@@ -1014,6 +1016,47 @@ public final class DirectLinkLoopbackCutTest {
             expect(replacement,DirectLinkOwner.OFFER,1,7);
             link.stop();
             check(core.cancels==2&&replacement.in.read()==-1,"fresh host did not retire independently");
+        }
+    }
+
+    static void tcpFinDuringEnqueueKeepsCopiedFrameAndTransportCause()throws Exception{
+        HostFinDuringOfferTake core=new HostFinDuringOfferTake();
+        DirectLinkOwner link=new DirectLinkOwner(core);
+        int[] pixels=new int[1];
+        try(Pair old=new Pair(); Pair replacement=new Pair()){
+            core.produceFrame=false;
+            ready(link,old,10);
+            core.produceFrame=true;
+            java.lang.reflect.Field field=DirectLanWire.class.getDeclaredField("outgoing");
+            field.setAccessible(true);
+            PausedSendQueue queue=new PausedSendQueue();
+            field.set(old.wire,queue);
+            old.send(mode(1,true));
+            java.util.concurrent.FutureTask<Integer> render=new java.util.concurrent.FutureTask<>(
+                    ()->link.render(1,0,pixels,11));
+            Thread worker=new Thread(render,"LinkNativeOfferEnqueueTest");
+            worker.setDaemon(true);worker.start();
+            try{
+                check(queue.entered.await(2,TimeUnit.SECONDS),"native offer did not enter the exact queue");
+                old.peer.shutdownOutput();
+                old.awaitClosed();
+            }finally{queue.resume.countDown();}
+            check(render.get(2,TimeUnit.SECONDS)==1&&pixels[0]==0x2300&&core.frames==1,
+                    "TCP cut during offer enqueue dropped or repeated the completed frame");
+            check(!link.running()&&queue.isEmpty()&&core.pulled==1&&core.cancels==1&&old.in.read()==-1,
+                    "TCP cut during offer enqueue left old work live or sent an offer");
+            check(link.status().contains("Se perdió la conexión"),
+                    "observed TCP loss during enqueue was reported only as a send failure");
+            check(link.render(1,0,pixels,12)==DirectLinkOwner.SOLO&&core.frames==1,
+                    "retired render duplicated its completed frame");
+            check(link.start(1,0,replacement.channel),"replacement cable could not be admitted");
+            replacement.send(mode(1,true));
+            check(link.render(1,0,pixels,14)==2&&pixels[0]==0x2301&&link.running()&&core.cancels==1,
+                    "replacement could not render independently after the old enqueue");
+            expect(replacement,DirectLinkOwner.MODE,1,1);
+            expect(replacement,DirectLinkOwner.OFFER,1,7);
+            link.stop();
+            check(core.cancels==2&&replacement.in.read()==-1,"replacement result did not retire independently");
         }
     }
 
@@ -1220,6 +1263,8 @@ public final class DirectLinkLoopbackCutTest {
         System.out.println("PASS late Wi-Fi Disconnect preserves observed loss; live Disconnect remains voluntary");
         finDuringModeSamplingCannotReadyNativePeer();
         System.out.println("PASS FIN during mode sampling cannot make a retired wire ready in native");
+        tcpFinDuringEnqueueKeepsCopiedFrameAndTransportCause();
+        System.out.println("PASS TCP FIN inside native offer enqueue reports a transport cut and preserves the frame once");
         hostFinAfterPollDoesNotApplyBufferedAnswer();
         System.out.println("PASS FIN observed after polling a real TCP answer prevents native apply on the retired wire");
         finDuringEmptyOutputSampleRetiresCopiedFrameOnce();

@@ -125,6 +125,10 @@ final class DirectLinkOwner {
         // still owns the race between the check and the actual enqueue.
         if(channel!=null && channel.isClosed())return fail(TRANSPORT_LOST);
         if(channel!=null && p.valid() && channel.send(p))return true;
+        // A failed enqueue can be the first indication that the I/O worker
+        // retired the connection. Preserve the disconnect reason; an
+        // enqueue rejected by a still-live transport remains a send error.
+        if(channel!=null && channel.isClosed())return fail(TRANSPORT_LOST);
         return fail("Se cortó el envío del enlace");
     }
     private boolean mode() {

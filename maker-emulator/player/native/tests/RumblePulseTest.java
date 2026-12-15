@@ -40,5 +40,17 @@ public final class RumblePulseTest {
         RumblePulse.Options.Lease e=opts.open(new int[]{-2,-1});
         opts.end(e);
         check(!opts.consume(e,-2),"dismissed picker cannot change destination");
+        RumblePulse.Options.Lease paused=opts.open(new int[]{-2,-1,7,10,11});
+        opts.retireControllers();
+        opts.retireControllers();
+        for(int id:new int[]{7,10,11})
+            check(!opts.consume(paused,id),"background observation gap expires every controller row");
+        check(opts.consume(paused,-1),"handset choice survives controller retirement");
+        RumblePulse.Options.Lease resumed=opts.open(new int[]{-2,-1,7});
+        check(!opts.consume(paused,7),"old picker cannot reopen on resume");
+        check(opts.consume(resumed,7),"new picker may explicitly select the current controller");
+        RumblePulse.Options.Lease off=opts.open(new int[]{-2,7});
+        opts.retireControllers();
+        check(opts.consume(off,-2),"off remains available after controller retirement");
     }
 }
