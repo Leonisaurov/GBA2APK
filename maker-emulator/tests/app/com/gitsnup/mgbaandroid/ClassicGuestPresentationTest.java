@@ -189,7 +189,49 @@ final class ClassicGuestPresentationTest {
             workers.shutdownNow();
         }
     }
+    private static void selectedClassicPeerMustRemainEligibleAfterIdentityLookup()throws Exception {
+        InetAddress loop=InetAddress.getLoopbackAddress();
+        for(String scenario:new String[]{"live","revoked-during-lookup","expired-during-lookup"}){
+            AtomicBoolean eligible=new AtomicBoolean(true);
+            AtomicLong now=new AtomicLong(EDGE-1);
+            AtomicInteger accepted=new AtomicInteger(),inspected=new AtomicInteger();
+            ClassicInvitationDeadline deadline=new ClassicInvitationDeadline(START);
+            try(ServerSocket listener=new ServerSocket(0,1,loop);
+                Socket peer=new Socket(loop,listener.getLocalPort())){
+                peer.setSoTimeout(2000);
+                if(!scenario.equals("live")){
+                    try(Socket ignored=deadline.acceptSelected(now::get,eligible::get,ms->{
+                            accepted.incrementAndGet();
+                            listener.setSoTimeout(ms);
+                            return listener.accept();
+                        },transport->{
+                            inspected.incrementAndGet();
+                            if(scenario.equals("revoked-during-lookup"))eligible.set(false);
+                            else now.set(EDGE);
+                            return true;
+                        })){
+                        throw new AssertionError("Classic passed an ineligible socket to TLS after matching peer identity: "+scenario);
+                    }catch(IOException rejected){
+                        check("Bluetooth invitation unavailable".equals(rejected.getMessage()),"wrong refusal: "+rejected);
+                        check(peer.getInputStream().read()==-1,"rejected former transport did not close");
+                    }
+                }else{
+                    try(Socket retained=deadline.acceptSelected(now::get,eligible::get,ms->{
+                            accepted.incrementAndGet();
+                            listener.setSoTimeout(ms);
+                            return listener.accept();
+                        },transport->{inspected.incrementAndGet();return true;})){
+                        retained.getOutputStream().write(17);
+                        check(peer.getInputStream().read()==17,"live selected socket did not reach its caller");
+                    }
+                }
+            }
+            check(accepted.get()==1&&inspected.get()==1,"retried matching the same socket: "+scenario);
+        }
+    }
     public static void main(String[] args)throws Exception{
+        selectedClassicPeerMustRemainEligibleAfterIdentityLookup();
+        System.out.println("PASS matching Classic socket is closed when eligibility changes during the remote identity lookup");
         KeyStore store=KeyStore.getInstance("PKCS12");
         char[] password="temporary-test".toCharArray();
         try(InputStream in=Files.newInputStream(Paths.get(args[0]))){store.load(in,password);}

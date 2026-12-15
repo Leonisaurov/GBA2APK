@@ -545,7 +545,7 @@ public final class DirectActivity extends Activity implements InputManager.Input
             InputDevice d=e.getDevice();
             InputDevice.MotionRange[] ranges=new InputDevice.MotionRange[PAD_AXES.length];
             if(d!=null)for(int i=0;i<PAD_AXES.length;i++){
-                ranges[i]=i<4?d.getMotionRange(PAD_AXES[i],e.getSource())
+                ranges[i]=i<4?GamepadBindings.motionRange(d,PAD_AXES[i],e.getSource())
                     :GamepadBindings.triggerRange(d,e.getSource(),i==4);
             }
             int channels=0;

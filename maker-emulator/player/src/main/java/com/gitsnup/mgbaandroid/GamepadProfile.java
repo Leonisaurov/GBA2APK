@@ -20,6 +20,16 @@ final class GamepadProfile {
     static boolean remappableKey(boolean pad,boolean controllerSource,boolean gamepadKey,boolean directionalKey) {
         return pad&&(gamepadKey||(controllerSource&&directionalKey));
     }
+    static <T> T motionSourceRange(int source,int joystickSource,int otherPadSources,
+                                      java.util.function.IntFunction<T> exactLookup){
+        T exact=exactLookup.apply(source);
+        if(exact!=null||source==joystickSource)return exact;
+        // Android's lookup requires an exact source. Accept the joystick's
+        // own calibration for a joystick + gamepad/D-pad report, never for
+        // unrelated sources such as a composite pointer.
+        if((source&joystickSource)!=joystickSource||(source&~(joystickSource|otherPadSources))!=0)return null;
+        return exactLookup.apply(joystickSource);
+    }
     static boolean triggerRangeUsable(float min,float max,float flat) {
         return Float.isFinite(min)&&Float.isFinite(max)&&Float.isFinite(flat)
             &&flat>=0&&(double)max-min>flat;

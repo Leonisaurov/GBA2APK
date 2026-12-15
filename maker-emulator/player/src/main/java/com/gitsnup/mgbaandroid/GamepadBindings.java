@@ -169,13 +169,20 @@ final class GamepadBindings {
                         }).setNegativeButton("Cancelar",null).show());
                 }))));
     }
+    static InputDevice.MotionRange motionRange(InputDevice device,int axis,int source){
+        if(device==null)return null;
+        return GamepadProfile.motionSourceRange(source,InputDevice.SOURCE_JOYSTICK,
+            InputDevice.SOURCE_GAMEPAD|InputDevice.SOURCE_DPAD, candidate->device.getMotionRange(axis,candidate));
+    }
     static InputDevice.MotionRange triggerRange(InputDevice device,int source,boolean left){
         if(device==null)return null;
-        InputDevice.MotionRange match=device.getMotionRange(left?MotionEvent.AXIS_LTRIGGER:MotionEvent.AXIS_RTRIGGER,source);
-        // Choose a capability by its metadata, not by current sample values.
-        InputDevice.MotionRange alias=device.getMotionRange(left?MotionEvent.AXIS_BRAKE:MotionEvent.AXIS_GAS,source);
-        return GamepadProfile.preferTriggerRange(match,alias,
-            range->GamepadProfile.triggerRangeUsable(range.getMin(),range.getMax(),range.getFlat()));
+        // At each source, validate primary and alias before falling back
+        // to a different source's calibration.
+        return GamepadProfile.motionSourceRange(source,InputDevice.SOURCE_JOYSTICK,
+            InputDevice.SOURCE_GAMEPAD|InputDevice.SOURCE_DPAD,candidate->GamepadProfile.preferTriggerRange(
+                device.getMotionRange(left?MotionEvent.AXIS_LTRIGGER:MotionEvent.AXIS_RTRIGGER,candidate),
+                device.getMotionRange(left?MotionEvent.AXIS_BRAKE:MotionEvent.AXIS_GAS,candidate),
+                range->GamepadProfile.triggerRangeUsable(range.getMin(),range.getMax(),range.getFlat())));
     }
     private static boolean ownsEvent(PadRegistry.Pad pad,InputDevice device,int id){
         return device!=null&&pad.id==id&&pad.descriptor.equals(device.getDescriptor());

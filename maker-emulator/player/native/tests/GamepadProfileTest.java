@@ -52,6 +52,7 @@ public final class GamepadProfileTest {
         directionalCapabilities();
         directionalCalibrationPrecision();
         keySourceOwnership();
+        compositeMotionSource();
         System.out.println("PASS "+checks+" gamepad checks");
     }
     private static void directionalCalibrationPrecision(){
@@ -77,6 +78,32 @@ public final class GamepadProfileTest {
         pad.motion(3,GamepadProfile.axis(high,low,high,0),0,0,0);
         expect(pad.frame()==RIGHT);
         pad.cancelMotion(3);expect(pad.frame()==0);
+    }
+    private static void compositeMotionSource(){
+        int joystick=0x01000010,gamepad=0x00000401,mouse=0x00002002;
+        int composite=joystick|gamepad;
+        String signed="joystick range",raw="composite range",pointer="mouse range";
+        expect(GamepadProfile.motionSourceRange(joystick,joystick,gamepad,s->s==joystick?signed:null)==signed);
+        expect(GamepadProfile.motionSourceRange(composite,joystick,gamepad,s->s==joystick?signed:null)==signed);
+        expect(GamepadProfile.motionSourceRange(composite,joystick,gamepad,s->s==composite?raw:s==joystick?signed:null)==raw);
+        expect(GamepadProfile.motionSourceRange(gamepad,joystick,gamepad,s->s==joystick?signed:null)==null);
+        expect(GamepadProfile.motionSourceRange(composite,joystick,gamepad,s->s==mouse?pointer:null)==null);
+        expect(GamepadProfile.motionSourceRange(joystick|mouse,joystick,gamepad,s->s==joystick?signed:null)==null);
+        float[] axis={-1,1,.1f};
+        float[] trigger={0,255,3};
+        float[] alias={0,100,.1f};
+        expect(GamepadProfile.motionSourceRange(composite,joystick,gamepad,s->
+            GamepadProfile.preferTriggerRange(s==joystick?trigger:null,s==composite?alias:null,
+                r->GamepadProfile.triggerRangeUsable(r[0],r[1],r[2])))==alias);
+        float[] chosenAxis=GamepadProfile.motionSourceRange(composite,joystick,gamepad,s->s==joystick?axis:null);
+        float[] chosenTrigger=GamepadProfile.motionSourceRange(composite,joystick,gamepad,s->s==joystick?trigger:null);
+        InputState state=new InputState();
+        state.motionBatch(3,1,n->10,(n,ch)->ch==0?
+            GamepadProfile.axis(.8f,chosenAxis[0],chosenAxis[1],chosenAxis[2]):
+            GamepadProfile.trigger(210,chosenTrigger[0],chosenTrigger[1],chosenTrigger[2]),1|16,L,R);
+        expect(state.frame()==(RIGHT|L));
+        state.motionBatch(3,1,n->11,(n,ch)->0,1|16,L,R);
+        expect(state.frame()==0);
     }
     private static void keySourceOwnership(){
         expect(!GamepadProfile.remappableKey(true,false,false,true)); // composite keyboard arrow

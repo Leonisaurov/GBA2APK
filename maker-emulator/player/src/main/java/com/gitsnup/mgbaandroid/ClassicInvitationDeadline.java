@@ -38,7 +38,10 @@ final class ClassicInvitationDeadline {
             boolean keep=false;
             try{
                 if(!canContinue.getAsBoolean()||!fresh(clock.getAsLong()))break;
-                keep=selected.test(transport);
+                // Matching the Android device may cross an IPC boundary.
+                // A match never transfers a socket after the same invitation
+                // has been revoked or reached its original deadline.
+                keep=selected.test(transport)&&canContinue.getAsBoolean()&&fresh(clock.getAsLong());
                 if(keep)return transport;
             }finally{
                 if(!keep)transport.close();
