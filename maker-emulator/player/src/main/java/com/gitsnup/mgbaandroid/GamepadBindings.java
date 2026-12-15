@@ -222,8 +222,9 @@ final class GamepadBindings {
     static InputDevice.MotionRange motionRange(InputDevice device,int axis,int source){
         // A queued report can arrive before the device-change callback.
         if(!enabled(device))return null;
-        return GamepadProfile.motionSourceRange(source,InputDevice.SOURCE_JOYSTICK,
-            InputDevice.SOURCE_GAMEPAD|InputDevice.SOURCE_DPAD, candidate->device.getMotionRange(axis,candidate));
+        return GamepadProfile.directionalSourceRange(source,InputDevice.SOURCE_JOYSTICK,
+            InputDevice.SOURCE_GAMEPAD|InputDevice.SOURCE_DPAD,candidate->device.getMotionRange(axis,candidate),
+            range->GamepadProfile.directionalRangeUsable(range.getMin(),range.getMax(),range.getFlat()));
     }
     static InputDevice.MotionRange triggerRange(InputDevice device,int source,boolean left){
         if(!enabled(device))return null;

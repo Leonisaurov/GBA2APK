@@ -61,6 +61,16 @@ final class GamepadProfile {
         if((source&joystickSource)!=joystickSource||(source&~(joystickSource|otherPadSources))!=0)return null;
         return exactLookup.apply(joystickSource);
     }
+    static <T> T directionalSourceRange(int source,int joystickSource,int otherPadSources,
+                                         java.util.function.IntFunction<T> exactLookup,
+                                         java.util.function.Predicate<T> usable){
+        return motionSourceRange(source,joystickSource,otherPadSources,candidate->{
+            T range=exactLookup.apply(candidate);
+            // Unusable exact metadata is absent. In a composite HID report
+            // it must not mask a valid range declared for the joystick alone.
+            return range!=null&&usable.test(range)?range:null;
+        });
+    }
     static boolean triggerRangeUsable(float min,float max,float flat) {
         return Float.isFinite(min)&&Float.isFinite(max)&&Float.isFinite(flat)
             &&flat>=0&&(double)max-min>flat;

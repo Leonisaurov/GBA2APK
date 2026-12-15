@@ -705,6 +705,33 @@ public final class DirectLanTest {
         System.out.println("PASS presence localhost record must finish before its absolute read deadline");
     }
 
+    private static void discoveryReplyCannotOutliveOriginalSearch(InetAddress loop)throws Exception{
+        final String id="1234567890abcdef1234567890abcdef";
+        java.util.concurrent.atomic.AtomicBoolean fresh=new java.util.concurrent.atomic.AtomicBoolean(true);
+        AtomicInteger consent=new AtomicInteger();
+        try(DirectLanRequest.Host host=new DirectLanRequest.Host(loop,id,loop::equals,pending->{
+            consent.incrementAndGet();
+            // The peer legitimately answers, but only after the local search ended.
+            fresh.set(false);
+            return true;
+        },allow->{})){
+            try{
+                if(DirectLanRequest.send(loop,host.port(),id,SocketFactory.getDefault(),loop::equals,
+                    new DirectLanTls.AttemptSocket(),fresh::get)==DirectLanRequest.ACCEPT)
+                    throw new AssertionError("expired search returned a valid peer acceptance");
+                throw new AssertionError("expired search returned an unexpected outcome");
+            }catch(IOException expected){
+                if(!"La búsqueda de Link terminó".equals(expected.getMessage()))throw expected;
+            }
+            ok(consent.get()==1);
+        }
+        try(DirectLanRequest.Host host=new DirectLanRequest.Host(loop,id,loop::equals,pending->true,allow->{})){
+            ok(DirectLanRequest.send(loop,host.port(),id,SocketFactory.getDefault(),loop::equals,
+                new DirectLanTls.AttemptSocket(),()->true)==DirectLanRequest.ACCEPT);
+        }
+        System.out.println("PASS discovery reply cannot complete an expired search; fresh acceptance still works");
+    }
+
     public static void main(String[] args) throws Exception {
         KeyStore store=KeyStore.getInstance("PKCS12");char[] pass="lab-only-password".toCharArray();
         try(InputStream in=Files.newInputStream(Paths.get(args[0]))){store.load(in,pass);}
@@ -722,6 +749,7 @@ public final class DirectLanTest {
         discoveryConsentWakeAfterDeadlineDeclines(localhost);
         expiredOutgoingSearchCannotWriteKnock(localhost);
         discoveryReadCannotReturnACompletedFrameAfterDeadline(localhost);
+        discoveryReplyCannotOutliveOriginalSearch(localhost);
         duplicateDiscoverySendCannotReleaseFirstSocket(localhost);
         cancelAndRetry(localhost,km.getKeyManagers(),cert);
         manualTlsConsentTracksWaitingGuest(localhost,km.getKeyManagers(),cert);

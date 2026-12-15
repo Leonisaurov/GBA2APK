@@ -183,6 +183,9 @@ final class DirectLanRequest {
             if(!MessageDigest.isEqual(serial,echoed))throw new IOException("Respuesta de otra solicitud");
             int choice=wire.get()&255;
             if(choice>BUSY)throw new IOException("Respuesta inválida");
+            // The peer's answer timeout is independent of the local search.
+            // A valid response cannot revive a search that ended while waiting.
+            requireFresh(stillFresh);
             return choice;
         }finally{cancel.release(owned);}
     }

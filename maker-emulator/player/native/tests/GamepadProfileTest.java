@@ -53,6 +53,7 @@ public final class GamepadProfileTest {
         directionalCalibrationPrecision();
         keySourceOwnership();
         compositeMotionSource();
+        compositeDirectionalRange();
         buttonSourceMotion();
         bindingDescriptions();
         storedBindingTypes();
@@ -107,6 +108,27 @@ public final class GamepadProfileTest {
         expect(state.frame()==(RIGHT|L));
         state.motionBatch(3,1,n->11,(n,ch)->0,1|16,L,R);
         expect(state.frame()==0);
+    }
+    private static void compositeDirectionalRange(){
+        int joystick=0x01000010,gamepad=0x401,dpad=0x201,mouse=0x2002;
+        float[] signed={-1,1,.1f},raw={0,255,3},broken={1,1,0};
+        java.util.function.Predicate<float[]> usable=r->GamepadProfile.directionalRangeUsable(r[0],r[1],r[2]);
+        for(int source:new int[]{joystick|gamepad,joystick|dpad,joystick|gamepad|dpad}){
+            float[] fallback=GamepadProfile.directionalSourceRange(source,joystick,gamepad|dpad,
+                s->s==source?broken:s==joystick?signed:null,usable);
+            expect(fallback==signed);
+            InputState state=new InputState();
+            state.motion(7,GamepadProfile.axis(.8f,fallback[0],fallback[1],fallback[2]),0,0,0);
+            expect(state.frame()==RIGHT);
+            expect(GamepadProfile.directionalSourceRange(source,joystick,gamepad|dpad,
+                s->s==source?raw:signed,usable)==raw);
+            expect(GamepadProfile.directionalSourceRange(source,joystick,gamepad|dpad,s->broken,usable)==null);
+        }
+        expect(GamepadProfile.directionalSourceRange(joystick,joystick,gamepad|dpad,s->broken,usable)==null);
+        expect(GamepadProfile.directionalSourceRange(joystick|mouse,joystick,gamepad|dpad,
+            s->s==joystick?signed:broken,usable)==null);
+        expect(GamepadProfile.directionalSourceRange(gamepad,joystick,gamepad|dpad,
+            s->s==joystick?signed:broken,usable)==null);
     }
     private static void buttonSourceMotion(){
         int gamepad=0x401,dpad=0x201,mouse=0x2002,touch=0x1002;
