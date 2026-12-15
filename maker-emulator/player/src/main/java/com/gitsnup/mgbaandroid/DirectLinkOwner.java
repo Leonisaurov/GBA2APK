@@ -120,6 +120,10 @@ final class DirectLinkOwner {
     void stop(){fail("Enlace desconectado");}
     void stopByUser(){fail("Saliste de Link. Tu partida local continúa.");}
     private boolean send(Packet p) {
+        // The receive worker can observe FIN while native yields a packet.
+        // Do not hand that packet to a wire already marked dead. The channel
+        // still owns the race between the check and the actual enqueue.
+        if(channel!=null && channel.isClosed())return fail(TRANSPORT_LOST);
         if(channel!=null && p.valid() && channel.send(p))return true;
         return fail("Se cortó el envío del enlace");
     }

@@ -41,6 +41,7 @@ public final class GamepadHeldGestureTest {
         fallbackDownDuringOwnedGesture();
         untaggedKeyAfterDisconnectOrFocus();
         fallbackDownRecognizedAsHidAtRelease();
+        completedGestureDoesNotCrossClassification();
         System.out.println("PASS gamepad held gesture ownership on logically recycled IDs");
     }
     private static void sharedButtonAtDisconnect(){
@@ -224,6 +225,24 @@ public final class GamepadHeldGestureTest {
         require(s.fallbackKey(7,96,121,A)&&s.frame()==(A|L|R),"replacement pad works");
         s.clearAt(122);
         require(!s.consumeOwnedRelease(7,96,121,false)&&s.frame()==0,"focus resets fallback owner");
+    }
+    private static void completedGestureDoesNotCrossClassification(){
+        InputState s=new InputState();
+        require(s.fallbackKey(7,96,100,A)&&s.fallbackKey(7,96,100,0),
+            "one complete source-less gesture");
+        require(s.frame()==A&&s.frame()==0,"ordinary fallback tap stays exactly one frame");
+        require(!s.hidKey(7,96,100,true,0,false,B)&&s.frame()==0,
+            "completed fallback DOWN cannot replay as a remapped controller press");
+        require(!s.fallbackKey(7,96,100,A)&&s.frame()==0,
+            "completed fallback DOWN cannot replay without metadata either");
+        require(s.hidKey(7,96,110,true,0,false,B)&&s.hidKey(7,96,110,false,0,false,0),
+            "fresh controller gesture with the same key remains valid");
+        require(s.frame()==B&&s.frame()==0,"fresh controller tap lasts exactly one frame");
+        require(!s.fallbackKey(7,96,110,A)&&s.frame()==0,
+            "completed HID DOWN cannot replay with missing metadata");
+        s.disconnect(7,120);
+        require(!s.fallbackKey(7,96,120,A,1)&&s.frame()==0,"orphan repeat cannot start a replacement gesture");
+        require(s.fallbackKey(7,96,120,A)&&s.frame()==A,"recycled device can start its own gesture");
     }
     private static void fallbackDownDuringOwnedGesture(){
         InputState old=new InputState();

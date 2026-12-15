@@ -827,7 +827,74 @@ public final class DirectLinkLoopbackCutTest {
         }
     }
 
+    static final class HostFinDuringOfferTake extends Core {
+        Pair cut;
+        int pulled,frames;
+        @Override public int work(long c,int keys,int budget,int[] p){
+            work++;
+            offer=true;
+            p[0]=0x2300+frames;
+            return ++frames;
+        }
+        @Override public boolean take(long c,long[] event){
+            if(!super.take(c,event))return false;
+            pulled++;
+            if(cut!=null){
+                Pair old=cut;
+                cut=null;
+                try{old.peer.shutdownOutput();old.awaitClosed();}
+                catch(Exception e){throw new AssertionError("TCP FIN did not reach the production reader",e);}
+            }
+            return true;
+        }
+        @Override public void cancel(long c){offer=false;super.cancel(c);}
+    }
+    static void hostFinInsideOfferTakePreservesFrame()throws Exception{
+        HostFinDuringOfferTake core=new HostFinDuringOfferTake();
+        DirectLinkOwner link=new DirectLinkOwner(core);
+        int[] pixels=new int[1];
+        int[] writesAfterFin=new int[1];
+        try(Pair old=new Pair();Pair replacement=new Pair()){
+            DirectLinkOwner.Channel observed=new DirectLinkOwner.Channel(){
+                public boolean send(DirectLinkOwner.Packet p){
+                    if(old.channel.isClosed())writesAfterFin[0]++;
+                    return old.channel.send(p);
+                }
+                public DirectLinkOwner.Packet poll(){return old.channel.poll();}
+                public boolean isClosed(){return old.channel.isClosed();}
+                public void close(){old.channel.close();}
+            };
+            check(link.start(1,0,observed),"first host cable was not admitted");
+            old.send(mode(1,true));
+            core.cut=old;
+            check(link.render(1,0,pixels,10)==1&&pixels[0]==0x2300&&core.frames==1&&core.pulled==1,
+                    "completed frame disappeared when TCP FIN arrived inside host take");
+            check(!link.running()&&core.cancels==1&&writesAfterFin[0]==0
+                    &&link.status().contains("Se perdió la conexión"),
+                    "host tried to enqueue an offer after its receive-side TCP FIN was observed");
+            // The previous MODE may have been queued for transmission just
+            // before FIN; no OFFER can reach this closed wire.
+            DirectLanWire.Event announce=null;
+            try{announce=DirectLanWire.readEvent(old.in);}
+            catch(java.io.EOFException allowed){}
+            if(announce!=null)check(announce.kind==DirectLinkOwner.MODE&&old.in.read()==-1,
+                    "old wire sent a host offer after the cut");
+            check(link.render(1,0,pixels,11)==DirectLinkOwner.SOLO&&core.frames==1,
+                    "retired host performed another cable slice or duplicated the frame");
+            check(link.start(1,0,replacement.channel),"fresh host cable was not separately admitted");
+            replacement.send(mode(1,true));
+            check(link.render(1,0,pixels,12)==2&&pixels[0]==0x2301&&link.running()
+                    &&core.begins==2&&core.pulled==2&&core.cancels==1,"fresh cable did not preserve its own frame/offer");
+            expect(replacement,DirectLinkOwner.MODE,1,1);
+            expect(replacement,DirectLinkOwner.OFFER,1,7);
+            link.stop();
+            check(core.cancels==2&&replacement.in.read()==-1,"fresh host did not retire independently");
+        }
+    }
+
     public static void main(String[] args)throws Exception{
+        hostFinInsideOfferTakePreservesFrame();
+        System.out.println("PASS FIN inside native host offer take discards output and publishes the copied frame once");
         for(int at=1;at<=3;at++)peerFinFencesSameWireEpochReset(at);
         System.out.println("PASS TCP FIN fences same-wire native epoch renewal before, during and after release");
         guestCutBetweenNativeAcceptAndAnswerDrain();

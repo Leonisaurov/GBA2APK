@@ -11,7 +11,7 @@ public final class InputState {
     private final Map<Long,Integer> key=new HashMap<>();
     private final Map<Long,Long> heldHidGesture=new HashMap<>(),heldFallbackGesture=new HashMap<>();
     // Replayed initial DOWN must not start an already completed press again.
-    private final Map<Long,Long> completedHidGesture=new LinkedHashMap<>();
+    private final Map<Long,Long> completedKeyGesture=new LinkedHashMap<>();
     // Bounded retirement history survives UI focus clears. Android reuses device IDs.
     private final Map<Integer,Long> retiredHidBefore=new LinkedHashMap<>();
     private final Map<Integer,Integer> axis=new HashMap<>(),hat=new HashMap<>();
@@ -96,6 +96,9 @@ public final class InputState {
 
     /** A queued key without Android HID metadata still belongs to its original input epoch. */
     synchronized boolean fallbackKey(int device,int code,long downTime,int bit){
+        return fallbackKey(device,code,downTime,bit,0);
+    }
+    synchronized boolean fallbackKey(int device,int code,long downTime,int bit,int repeats){
         if(downTime<=hidWindowSince)return false;
         Long retired=retiredHidBefore.get(device);
         if(retired!=null&&downTime<retired)return false;
@@ -104,8 +107,10 @@ public final class InputState {
         if(bit==0){
             if(live==null||downTime!=live)return false;
             heldFallbackGesture.remove(identity);
+            rememberCompletedGesture(identity,downTime);
         }else{
-            if(live!=null&&downTime<=live)return false;
+            Long completed=completedKeyGesture.get(identity);
+            if(repeats!=0||(live!=null&&downTime<=live)||(completed!=null&&downTime<=completed))return false;
             heldFallbackGesture.put(identity,downTime);
         }
         key(device,code,bit);
@@ -148,7 +153,7 @@ public final class InputState {
         if(down&&!canceled){
             Long retired=retiredHidBefore.get(device);
             if(retired!=null&&downTime<retired)return false;
-            Long completed=completedHidGesture.get(identity);
+            Long completed=completedKeyGesture.get(identity);
             if(completed!=null&&downTime<=completed)return false;
             Long fallback=heldFallbackGesture.get(identity);
             if(repeat!=0||bit==0||(live!=null&&downTime<=live)||(fallback!=null&&downTime<=fallback))return false;
@@ -171,14 +176,18 @@ public final class InputState {
             Integer edge=pendingHidActive.remove(identity);
             if(edge!=null&&!canceled)latch(pendingHidReleased,identity,edge);
             heldHidGesture.remove(identity);
-            completedHidGesture.remove(identity);
-            completedHidGesture.put(identity,downTime);
-            if(completedHidGesture.size()>128)
-                completedHidGesture.remove(completedHidGesture.keySet().iterator().next());
+            rememberCompletedGesture(identity,downTime);
             set(key,identity,0);
         }
         changed();
         return true;
+    }
+    // A gesture keeps its completion when its Android source classification changes.
+    private void rememberCompletedGesture(long identity,long downTime){
+        Long previous=completedKeyGesture.remove(identity);
+        completedKeyGesture.put(identity,previous==null?downTime:Math.max(previous,downTime));
+        if(completedKeyGesture.size()>128)
+            completedKeyGesture.remove(completedKeyGesture.keySet().iterator().next());
     }
     private static int direction(float v,int prev,int neg,int pos){
         if(!Float.isFinite(v))return 0;
@@ -322,7 +331,7 @@ public final class InputState {
         key.entrySet().removeIf(e->(int)(e.getKey()>>32)==device);
         heldHidGesture.keySet().removeIf(identity->(int)(identity>>32)==device);
         heldFallbackGesture.keySet().removeIf(identity->(int)(identity>>32)==device);
-        completedHidGesture.keySet().removeIf(identity->(int)(identity>>32)==device);
+        completedKeyGesture.keySet().removeIf(identity->(int)(identity>>32)==device);
         pendingHidActive.keySet().removeIf(identity->(int)(identity>>32)==device);
         pendingHidReleased.keySet().removeIf(identity->(int)(identity>>32)==device);
         clearMotion(device);canceledMotionAt.remove(device);lastMotionTimes.remove(device);pendingDevices.remove(device);changed();

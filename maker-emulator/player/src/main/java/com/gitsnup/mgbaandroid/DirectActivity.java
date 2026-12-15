@@ -524,7 +524,7 @@ public final class DirectActivity extends Activity implements InputManager.Input
             boolean accepted=input.hidKey(e.getDeviceId(),e.getKeyCode(),e.getDownTime(),down,
                     e.getRepeatCount(),e.isCanceled(),bit);
             if(accepted&&down&&!e.isCanceled()&&gamepad!=null)gamepad.used(e.getDevice());
-        }else input.fallbackKey(e.getDeviceId(),e.getKeyCode(),e.getDownTime(),down&&!e.isCanceled()?bit:0);
+        }else input.fallbackKey(e.getDeviceId(),e.getKeyCode(),e.getDownTime(),down&&!e.isCanceled()?bit:0,e.getRepeatCount());
         if(display!=null)display.invalidate();
         return true;
     }
