@@ -7,11 +7,44 @@ if [[ ${1-} == --record ]]; then record=true; shift; fi
 rom=$(realpath -e "$1")
 printf '953620b49cda0fd894922574128e930efc2c86234850d0e5ef0e714a186b6140  %s\n' "$rom" | sha256sum -c -
 tmp=$(mktemp -d); trap 'rm -rf "$tmp"' EXIT
-j="${JAVA_HOME:+$JAVA_HOME/bin/}"
+j="${JAVA_HOME:+$(realpath -e "$JAVA_HOME")/bin/}"
 cp -- "$rom" "$tmp/input.gba"
 node "$root/tools/recompiler.js" "$tmp/input.gba" 10000 --java-dir "$tmp/gen" \
     --profile "$root/tools/profile-empty.json" --typed-crt --no-cartridge --audit "$tmp/audit.json"
 rm -- "$tmp/input.gba"
+# Only translated class files and validated PCM assets enter the test classpath.
+# Do not let arbitrary files placed next to the generated sources become resources.
+mkdir "$tmp/pcm" "$tmp/jvm"
+python3 - "$tmp/gen" "$tmp/pcm" <<'PY_PCM'
+import re
+import shutil
+import struct
+import sys
+from pathlib import Path
+
+source, output = map(Path, sys.argv[1:])
+for item in source.iterdir():
+    name = item.name
+    if item.is_symlink() or not item.is_file():
+        raise SystemExit("Unexpected object in detached Java output")
+    if re.fullmatch(r"Program|JavaBlock[0-9]+|NativeVideo|NativePcm", item.stem) and item.suffix == ".java":
+        continue
+    if not re.fullmatch(r"pcm-[0-9a-f]{8}-[01]\.wav", name):
+        raise SystemExit("Unexpected file in detached Java output: " + name)
+    size = item.stat().st_size
+    with item.open("rb") as stream:
+        header = stream.read(44)
+    if len(header) != 44:
+        raise SystemExit("Truncated detached PCM")
+    riff, total, wave, fmt, fmt_size, encoding, chan, rate, speed, align, bits, tag, payload = struct.unpack(
+        "<4sI4s4sIHHIIHH4sI", header)
+    if (riff, wave, fmt, fmt_size, encoding, chan, align, bits, tag) != (
+            b"RIFF", b"WAVE", b"fmt ", 16, 1, 1, 2, 16, b"data"):
+        raise SystemExit("Unexpected detached PCM format")
+    if total != size - 8 or payload != size - 44 or payload % 2 or not rate or speed != 2 * rate:
+        raise SystemExit("Invalid detached PCM length or sample rate")
+    shutil.copyfile(item, output / name)
+PY_PCM
 sources=("$tmp"/gen/*.java "$root"/java/src/com/gba2apk/game/*.java
     "$root/java/tests/SnekDetachedReplay.java" "$root/experiments/snek-restart-control/Probe.java")
 if command -v "${j}javac" >/dev/null; then
@@ -19,8 +52,12 @@ if command -v "${j}javac" >/dev/null; then
 else
     "${j}java" -m jdk.compiler/com.sun.tools.javac.Main -source 8 -target 8 -d "$tmp/classes" "${sources[@]}"
 fi
-"${j}java" -Xmx320m -XX:ActiveProcessorCount=1 -cp "$tmp/classes:$tmp/gen" com.gba2apk.game.SnekDetachedReplay "$tmp"
-"${j}java" -Xmx320m -XX:ActiveProcessorCount=1 -cp "$tmp/classes:$tmp/gen" Probe
+run_java() (
+    cd -- "$tmp/jvm"
+    "${j}java" -Xmx320m -XX:ActiveProcessorCount=1 "$@"
+)
+run_java -cp "$tmp/classes:$tmp/pcm" com.gba2apk.game.SnekDetachedReplay "$tmp"
+run_java -cp "$tmp/classes:$tmp/pcm" Probe
 if [[ $# == 2 ]]; then
     python3 "$root/tools/tests/compare_mgba.py" "$2" "$rom" "$tmp/snek-120.ppm" --frames 120 --rgb5
     python3 "$root/tools/tests/compare_mgba.py" "$2" "$rom" "$tmp/snek-198.ppm" --frames 199 --rgb5 --keys '120:8,130:0'
@@ -34,7 +71,7 @@ if "$record"; then
         "${j}java" -m jdk.compiler/com.sun.tools.javac.Main -d "$tmp/record" "$witness"
     fi
     for phase in produce reopen; do
-        "${j}java" -Xmx320m -XX:ActiveProcessorCount=1 -cp "$tmp/record:$tmp/classes:$tmp/gen" \
+        run_java -cp "$tmp/record:$tmp/classes:$tmp/pcm" \
             Probe "$tmp/earned.sav" "$tmp/control.sav" "$phase"
     done
     if [[ $# == 2 ]]; then
