@@ -190,7 +190,7 @@ final class DirectLanRequest {
         if(!stillFresh.getAsBoolean())throw new IOException("La búsqueda de Link terminó");
     }
     /** Absolute frame deadline; trickling bytes cannot extend the admission window. */
-    private static byte[] readExact(Socket socket,int bytes,int timeoutMs) throws IOException {
+    static byte[] readExact(Socket socket,int bytes,int timeoutMs) throws IOException {
         byte[] frame=new byte[bytes];
         long end=System.nanoTime()+TimeUnit.MILLISECONDS.toNanos(timeoutMs);
         InputStream input=socket.getInputStream();
@@ -202,6 +202,9 @@ final class DirectLanRequest {
             if(n<0)throw new EOFException();
             offset+=n;
         }
+        // The final blocking read can cross the absolute frame deadline,
+        // even if it ultimately returned enough bytes to decode.
+        if(end-System.nanoTime()<=0)throw new SocketTimeoutException();
         return frame;
     }
     private static void quiet(Closeable c){try{c.close();}catch(IOException ignored){}}

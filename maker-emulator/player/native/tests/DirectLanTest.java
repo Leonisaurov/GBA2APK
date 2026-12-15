@@ -657,6 +657,54 @@ public final class DirectLanTest {
         System.out.println("PASS original discovery deadline prevents a late outgoing knock; new timely search still works");
     }
 
+    private static void discoveryReadCannotReturnACompletedFrameAfterDeadline(InetAddress loop)throws Exception{
+        byte[] record=new byte[4+16+16];
+        for(int i=0;i<record.length;i++)record[i]=(byte)(i+1);
+        for(boolean late:new boolean[]{false,true}){
+            AtomicInteger bytesSeen=new AtomicInteger(),fragments=new AtomicInteger();
+            try(ServerSocket listener=new ServerSocket(0,1,loop);
+                Socket reader=new Socket(){
+                    @Override public InputStream getInputStream()throws IOException{
+                        return new FilterInputStream(super.getInputStream()){
+                            @Override public int read(byte[] b,int off,int length)throws IOException{
+                                int n=in.read(b,off,Math.min(3,length));
+                                if(n>0){
+                                    fragments.incrementAndGet();
+                                    if(bytesSeen.addAndGet(n)==record.length&&late){
+                                        // Real TCP delivered the entire last fragment,
+                                        // but the Java read did not return within the frame budget.
+                                        try{Thread.sleep(500);}
+                                        catch(InterruptedException ex){
+                                            Thread.currentThread().interrupt();throw new InterruptedIOException();
+                                        }
+                                    }
+                                }
+                                return n;
+                            }
+                        };
+                    }
+                }){
+                reader.connect(new InetSocketAddress(loop,listener.getLocalPort()),2000);
+                try(Socket sender=listener.accept()){
+                    sender.getOutputStream().write(record);
+                    sender.getOutputStream().flush();
+                    if(late){
+                        try{
+                            DirectLanRequest.readExact(reader,record.length,400);
+                            throw new AssertionError("presence reader accepted a fully returned record after the absolute deadline");
+                        }catch(SocketTimeoutException expected){
+                            ok(bytesSeen.get()==record.length&&fragments.get()>1);
+                        }
+                    }else{
+                        ok(Arrays.equals(DirectLanRequest.readExact(reader,record.length,400),record)
+                            &&bytesSeen.get()==record.length&&fragments.get()>1);
+                    }
+                }
+            }
+        }
+        System.out.println("PASS presence localhost record must finish before its absolute read deadline");
+    }
+
     public static void main(String[] args) throws Exception {
         KeyStore store=KeyStore.getInstance("PKCS12");char[] pass="lab-only-password".toCharArray();
         try(InputStream in=Files.newInputStream(Paths.get(args[0]))){store.load(in,pass);}
@@ -673,6 +721,7 @@ public final class DirectLanTest {
         completedDiscoveryRetiresOldWindow(localhost);
         discoveryConsentWakeAfterDeadlineDeclines(localhost);
         expiredOutgoingSearchCannotWriteKnock(localhost);
+        discoveryReadCannotReturnACompletedFrameAfterDeadline(localhost);
         duplicateDiscoverySendCannotReleaseFirstSocket(localhost);
         cancelAndRetry(localhost,km.getKeyManagers(),cert);
         manualTlsConsentTracksWaitingGuest(localhost,km.getKeyManagers(),cert);

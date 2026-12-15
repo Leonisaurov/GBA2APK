@@ -118,8 +118,10 @@ final class GamepadBindings {
         return mapped(device,e.getKeyCode(),fallback);
     }
     int mapped(InputDevice device,int key,int fallback){
-        return visible(device)?GamepadProfile.mapped(
-            prefs.getInt(GamepadProfile.bindingKey(device.getDescriptor(),key),0),fallback):fallback;
+        if(!visible(device))return fallback;
+        String binding=GamepadProfile.bindingKey(device.getDescriptor(),key);
+        // A bad saved type affects one binding, not every subsequent input.
+        return GamepadProfile.storedBinding(()->prefs.getInt(binding,0),fallback);
     }
     void show(Runnable clear) {
         if(!foreground)return;

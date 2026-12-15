@@ -55,6 +55,7 @@ public final class GamepadProfileTest {
         compositeMotionSource();
         buttonSourceMotion();
         bindingDescriptions();
+        storedBindingTypes();
         System.out.println("PASS "+checks+" gamepad checks");
     }
     private static void directionalCalibrationPrecision(){
@@ -141,6 +142,22 @@ public final class GamepadProfileTest {
         prefs.keySet().removeIf(k->k.startsWith(GamepadProfile.bindingPrefix("same")));
         expect(GamepadProfile.bindingDescription(prefs,"same",B,names).isEmpty());
         expect(!GamepadProfile.bindingDescription(prefs,"other",B,names).isEmpty());
+    }
+    private static void storedBindingTypes(){
+        java.util.Map<String,Object> prefs=new java.util.HashMap<>();
+        prefs.put("same/96","2"); // Restored malformed or obsolete profile representation.
+        prefs.put("same/97",L);
+        prefs.put("other/96",B);
+        java.util.function.Function<String,java.util.function.IntSupplier> read=key->()->
+            (int)prefs.getOrDefault(key,0);
+        expect(GamepadProfile.storedBinding(read.apply("same/96"),A)==A);
+        expect(GamepadProfile.storedBinding(read.apply("same/97"),A)==L);
+        expect(GamepadProfile.storedBinding(read.apply("other/96"),A)==B);
+        expect(GamepadProfile.storedBinding(read.apply("same/98"),R)==R);
+        prefs.put("same/96",B);
+        expect(GamepadProfile.storedBinding(read.apply("same/96"),A)==B);
+        prefs.put("same/96",3);
+        expect(GamepadProfile.storedBinding(read.apply("same/96"),A)==A);
     }
     private static void keySourceOwnership(){
         expect(!GamepadProfile.remappableKey(true,false,false,true)); // composite keyboard arrow

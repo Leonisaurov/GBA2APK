@@ -35,6 +35,10 @@ final class GamepadProfile {
         return text.toString();
     }
 
+    static int storedBinding(java.util.function.IntSupplier read,int fallback){
+        try{return mapped(read.getAsInt(),fallback);}
+        catch(ClassCastException malformed){return fallback;}
+    }
     static int mapped(int stored,int fallback) {
         for(int bit:TARGETS)if(stored==bit)return bit;
         return fallback;
