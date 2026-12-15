@@ -21,13 +21,18 @@ public final class ObjScanlineBudget {
             String[] a=row.split(" ");
             int thumb=Integer.parseInt(a[0]),phase=Integer.parseInt(a[1]),cut=Integer.parseInt(a[2]);
             int width=Integer.parseInt(a[3]),count=Integer.parseInt(a[4]),
-                old=Integer.parseInt(a[5]),next=Integer.parseInt(a[6]),partial=Integer.parseInt(a[7]),addr=IO;
+                old=Integer.parseInt(a[5]),next=Integer.parseInt(a[6]),partial=Integer.parseInt(a[7]),affine=Integer.parseInt(a[8]),addr=IO;
             Game g=new Game(new byte[0]);
             if(g.rom.length!=0)throw new AssertionError("cartridge payload");
             g.wh(IO,old);g.wh(0x05000000,0x6208);g.wh(0x05000202,0x2010);g.wh(0x05000204,0x4108);
             for(int i=0;i<128;i++)g.wh(0x07000000+i*8,0x0200);
+            int attr=affine==1?0x100:affine==2?0x300:0;
+            if(affine!=0){
+                g.wh(0x07000006,0x0100);g.wh(0x0700000e,0);
+                g.wh(0x07000016,0);g.wh(0x0700001e,0x0100);
+            }
             for(int i=0;i<count;i++){
-                g.wh(0x07000000+i*8,40);
+                g.wh(0x07000000+i*8,40|attr);
                 g.wh(0x07000002+i*8,(width==64?0xc000:0x8000)|8);
                 g.wh(0x07000004+i*8,0);
             }
@@ -63,18 +68,21 @@ public final class ObjScanlineBudget {
 }
 `;
 const rgb=p=>[p&31,(p>>>5)&31,p>>>10].map(n=>n.toString(32)).join("");
-const partial=process.env.GBA_OBJ_BUDGET_PARTIAL==="1";
+const partial=process.env.GBA_OBJ_BUDGET_PARTIAL==="1",affineRun=process.env.GBA_OBJ_BUDGET_AFFINE==="1";
+assert(!(partial&&affineRun),"run partial and affine matrices separately");
 function fixtures(){
     const rows=[],stock=[],unbounded=[],clip=[];
-    for(const thumb of [0,1])for(const width of [32,64])
-    for(const count of (partial?[Math.floor(954/width),Math.floor(1210/width)]:
-        [Math.floor(954/width),Math.ceil(954/width),Math.floor(1210/width),Math.ceil(1210/width)]))
-    for(const shorter of [false,true])for(const cut of [42,44]){
+    for(const thumb of [0,1])for(const width of (affineRun?[32]:[32,64]))
+    for(const affine of (affineRun?[1,2]:[0])){
+      const cost=affine?10+2*width*affine:width;
+      for(const count of (partial?[Math.floor(954/cost),Math.floor(1210/cost)]:
+        [Math.floor(954/cost),Math.ceil(954/cost),Math.floor(1210/cost),Math.ceil(1210/cost)]))
+      for(const shorter of [false,true])for(const cut of [42,44]){
         const long=0x1040,short=0x1060;
-        rows.push([thumb,1,cut,width,count,shorter?long:short,shorter?short:long,Number(partial)].join(" "));
+        rows.push([thumb,1,cut,width,count,shorter?long:short,shorter?short:long,Number(partial),affine].join(" "));
         let expected="",current="",hypothetical="";
         for(let y=0;y<160;y++)for(let x=0;x<240;x++){
-            const limit=(y>cut)===shorter?954:1210,remaining=limit-count*width,
+            const limit=(y>cut)===shorter?954:1210,remaining=limit-count*cost,
                 sentinelWidth=partial?width:8;
             const sentinel=y>=40&&y<48&&x>=88&&x<88+sentinelWidth;
             const late=partial&&y>=40&&y<48&&x>=176&&x<184;
@@ -84,6 +92,7 @@ function fixtures(){
             hypothetical+=rgb(sentinel&&x-88<remaining?0x2010:late&&remaining>sentinelWidth?0x4108:0x6208);
         }
         stock.push(expected);unbounded.push(current);clip.push(hypothetical);
+      }
     }
     return {rows,stock,unbounded,clip};
 }
@@ -126,6 +135,7 @@ try{
             "-d",classes,...src(gen),...src(path.join(root,"java/src/com/gba2apk/game")),file]);
         check(run(java,["-Xmx96m","-cp",classes,"com.gba2apk.game.ObjScanlineBudget",p.toString(16),matrix]),rows,unbounded,"detached JVM without OBJ budget "+off);
     }
-    console.log(partial?"APKC_GBA_OBJ_PARTIAL_BUDGET_DIAGNOSTIC 64 cases, stock draws crossing OBJ whole and drops following OBJ":
+    console.log(affineRun?"APKC_GBA_AFFINE_OBJ_SCANLINE_BUDGET_DIAGNOSTIC 128 cases, 96 expected divergent frames":
+        partial?"APKC_GBA_OBJ_PARTIAL_BUDGET_DIAGNOSTIC 64 cases, stock draws crossing OBJ whole and drops following OBJ":
         "APKC_GBA_OBJ_SCANLINE_BUDGET_DIAGNOSTIC 128 cases, 96 expected divergent frames");
 }finally{fs.rmSync(tmp,{recursive:true,force:true});}

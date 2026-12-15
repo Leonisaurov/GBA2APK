@@ -24,3 +24,12 @@ both. The fixture also computes a hypothetical left-to-right cutoff and
 checks its image is distinguishable on each case. That alternative is not a
 hardware oracle; do not infer the location or granularity of physical cuts
 from these comparisons.
+
+`GBA_OBJ_BUDGET_AFFINE=1` keeps the opaque sentinel regular and replaces
+the transparent preceding sprites with identity-matrix affine sprites. The
+source stays 32 pixels wide in both configurations. Stock's observed
+threshold tracks 74 cycles with a 32-pixel bounding box and 138 cycles
+with a doubled 64-pixel box (`10 + 2 × box width`). The 128-case comparison
+surrounds both thresholds under each DISPCNT budget, with the same two
+directions and cuts. This is a stock renderer diagnostic, not evidence of
+physical affine raster-edge timing or partial drawing.
