@@ -40,15 +40,17 @@ int main(int argc,char **argv) {
     const uint32_t p=(uint32_t)strtoul(argv[2],NULL,16);
     FILE *rows=fopen(argv[3],"r");
     if(!rows)return 5;
-    unsigned thumb,blank,cut,style,old,newV;
-    while(fscanf(rows,"%u %u %u %u %u %u",&thumb,&blank,&cut,&style,&old,&newV)==6){
+    unsigned thumb,blank,cut,old,newV,ctrl,scene;
+    while(fscanf(rows,"%u %u %u %u %u %u %u",&thumb,&blank,&cut,&old,&newV,&ctrl,&scene)==7){
         c->reset(c);
         uint32_t address=0x04000054,status=0xa00000df|(thumb?32:0),pc=p+8*thumb;
         c->busWrite16(c,0x04000000,0x403);
         c->busWrite16(c,0x04000020,0x0100);
+        c->busWrite16(c,0x04000028,scene?0x0100:0);
         c->busWrite16(c,0x04000026,0x0100);
-        for(unsigned i=0;i<240*160;i++)c->busWrite16(c,0x06000000+2*i,(i&1)?0x7fa4:0x103f);
-        c->busWrite16(c,0x04000050,(style<<6)|4);
+        for(unsigned i=0;i<240*160;i++)c->busWrite16(c,0x06000000+2*i,scene?((i&1)?0x4108:0x2010):((i&1)?0x7fa4:0x103f));
+        c->busWrite16(c,0x05000000,0x5ad6);
+        c->busWrite16(c,0x04000050,ctrl);
         c->busWrite16(c,address,old);
         if(!row(c,0,0)||!row(c,cut,blank))return 6;
         if(!c->writeRegister(c,"cpsr",&status)||!c->writeRegister(c,"r0",&address)||
