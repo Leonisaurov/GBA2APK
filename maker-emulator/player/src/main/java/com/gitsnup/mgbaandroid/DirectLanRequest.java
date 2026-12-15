@@ -34,9 +34,11 @@ final class DirectLanRequest {
             peer.check();
             long left=deadline-System.nanoTime();
             if(left<=0)return false;
-            if(answer.await(Math.min(left,TimeUnit.MILLISECONDS.toNanos(100)),TimeUnit.NANOSECONDS))return true;
+            if(answer.await(Math.min(left,TimeUnit.MILLISECONDS.toNanos(100)),TimeUnit.NANOSECONDS))break;
         }
-        return true;
+        // An answer and an elapsed wait can become observable together
+        // after scheduling delay. The original consent deadline still wins.
+        return deadline-System.nanoTime()>0;
     }
 
     // Each advertisement has a fresh 128-bit id. It identifies a window, not a person.

@@ -469,6 +469,45 @@ public final class DirectLanTest {
         }
         System.out.println("PASS localhost presence acceptance stops advertising before its result; old expiry/duplicate actions inert");
     }
+    private static void discoveryConsentWakeAfterDeadlineDeclines(InetAddress loop)throws Exception {
+        String id="0123456789abcdef0123456789abcdef";
+        AtomicInteger reachedLateWake=new AtomicInteger(),delivered=new AtomicInteger();
+        CountDownLatch reported=new CountDownLatch(1);
+        // Reproduce a scheduler overshoot: the worker finally wakes with
+        // a Yes, but the monotonic prompt deadline has already passed.
+        CountDownLatch late=new CountDownLatch(1){
+            @Override public boolean await(long timeout,TimeUnit unit)throws InterruptedException {
+                Thread.sleep(470);
+                reachedLateWake.incrementAndGet();
+                countDown();
+                return super.await(timeout,unit);
+            }
+        };
+        try(DirectLanRequest.Host host=new DirectLanRequest.Host(loop,id,loop::equals,
+                peer->DirectLanRequest.awaitConsent(late,peer,400),allow->{
+                    delivered.set(allow?DirectLanRequest.ACCEPT:DirectLanRequest.DECLINE);
+                    reported.countDown();
+                })){
+            int result=DirectLanRequest.send(loop,host.port(),id,SocketFactory.getDefault(),
+                    loop::equals,new DirectLanTls.AttemptSocket());
+            ok(reachedLateWake.get()==1&&reported.await(2,TimeUnit.SECONDS));
+            if(result!=DirectLanRequest.DECLINE||delivered.get()!=DirectLanRequest.DECLINE)
+                throw new AssertionError("Wi-Fi presence accepted a decision observed after the consent deadline");
+        }
+        try(DirectLanRequest.Host host=new DirectLanRequest.Host(loop,id,loop::equals,peer->{
+                CountDownLatch timely=new CountDownLatch(1){
+                    @Override public boolean await(long timeout,TimeUnit unit)throws InterruptedException{
+                        countDown();return super.await(timeout,unit);
+                    }
+                };
+                return DirectLanRequest.awaitConsent(timely,peer,400);
+            },allow->{})){
+            ok(DirectLanRequest.send(loop,host.port(),id,SocketFactory.getDefault(),
+                    loop::equals,new DirectLanTls.AttemptSocket())==DirectLanRequest.ACCEPT);
+        }
+        System.out.println("PASS localhost discovery declines a late consent wake; a timely decision still accepts");
+    }
+
     private static void duplicateDiscoverySendCannotReleaseFirstSocket(InetAddress loop)throws Exception {
         String id="0123456789abcdef0123456789abcdef";
         DirectLanTls.AttemptSocket cancellation=new DirectLanTls.AttemptSocket();
@@ -589,6 +628,7 @@ public final class DirectLanTest {
         declineOneDiscoveryRequestKeepsOriginalListener(localhost);
         completeInvitationHasOneDeadline(localhost);
         completedDiscoveryRetiresOldWindow(localhost);
+        discoveryConsentWakeAfterDeadlineDeclines(localhost);
         duplicateDiscoverySendCannotReleaseFirstSocket(localhost);
         cancelAndRetry(localhost,km.getKeyManagers(),cert);
         manualTlsConsentTracksWaitingGuest(localhost,km.getKeyManagers(),cert);

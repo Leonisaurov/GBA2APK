@@ -5,6 +5,7 @@ import static com.gitsnup.mgbaandroid.InputState.*;
 public final class GamepadHeldGestureTest {
     private static void require(boolean value,String reason){if(!value)throw new AssertionError(reason);}
     public static void main(String[] args){
+        sequentialOpposingDpadTaps();
         InputState before=new InputState();
         before.key(7,96,A);
         before.disconnect(7);
@@ -321,6 +322,45 @@ public final class GamepadHeldGestureTest {
         s.hidKey(7,96,600,false,0,false,LEFT);
         s.hidKey(8,97,601,true,0,false,RIGHT);
         require(s.frame()==RIGHT,"replacement does not manufacture an opposing direction");
+    }
+    private static void digitalTap(InputState s,int device,int code,long time,int bit,boolean canceled){
+        require(s.hidKey(device,code,time,true,0,false,bit),"D-pad DOWN accepted");
+        require(s.hidKey(device,code,time,false,0,canceled,0),"D-pad UP accepted");
+    }
+    private static void sequentialOpposingDpadTaps(){
+        InputState s=new InputState();
+        digitalTap(s,7,21,100,LEFT,false);
+        digitalTap(s,7,22,110,RIGHT,false);
+        require(s.held()==0&&s.frame()==RIGHT&&s.frame()==0,
+            "separate same-pad digital taps deliver the most recent direction once");
+        digitalTap(s,7,19,120,UP,false);
+        digitalTap(s,7,20,130,DOWN,true);
+        require(s.frame()==UP&&s.frame()==0,"canceled reversal cannot eat an earlier completed tap");
+        digitalTap(s,7,20,140,DOWN,false);
+        digitalTap(s,7,19,150,UP,false);
+        digitalTap(s,7,21,160,LEFT,false);
+        require(s.frame()==(UP|LEFT)&&s.frame()==0,"arbitrate vertical separately from horizontal");
+
+        digitalTap(s,7,21,170,LEFT,false);
+        digitalTap(s,8,22,180,RIGHT,false);
+        require(s.frame()==0,"opposing taps on different controllers remain conflicted");
+        s.hidKey(7,21,190,true,0,false,LEFT);
+        s.hidKey(7,22,200,true,0,false,RIGHT);
+        require(s.held()==0&&s.frame()==0,"same-pad simultaneous D-pad opposites still cancel");
+        s.disconnect(7);
+        require(s.frame()==0,"disconnect clears the tested HID pending state");
+
+        s.fallbackKey(7,21,210,LEFT);
+        s.consumeOwnedRelease(7,21,210,false);
+        digitalTap(s,7,22,220,RIGHT,false);
+        require(s.frame()==0,"controller reversal does not erase a separate fallback source");
+        digitalTap(s,7,32,240,RIGHT,false);
+        digitalTap(s,7,31,230,LEFT,false);
+        require(s.frame()==RIGHT&&s.frame()==0,"later delivery of an older independent key does not reverse chronology");
+        digitalTap(s,7,32,250,RIGHT,false);
+        digitalTap(s,7,32,270,RIGHT,true);
+        digitalTap(s,7,31,260,LEFT,false);
+        require(s.frame()==LEFT&&s.frame()==0,"cancellation does not change an earlier pulse's timestamp");
     }
     private static void touchAfterPadDetach(){
         InputState s=new InputState();

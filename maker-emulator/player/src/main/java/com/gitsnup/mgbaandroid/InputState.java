@@ -21,6 +21,12 @@ public final class InputState {
     private final Map<Integer,Integer> pendingDevices=new HashMap<>(), pendingMotion=new HashMap<>();
     // Provisional owned key edges can be revoked until their exact gesture is released or exposed to a frame.
     private final Map<Long,Integer> pendingKeyActive=new HashMap<>(),pendingKeyReleased=new HashMap<>();
+    private static final class HidPulse {
+        int bits;
+        long time;
+        HidPulse(int bits,long time){this.bits=bits;this.time=time;}
+    }
+    private final Map<Long,HidPulse> pendingHidReleased=new HashMap<>();
     private final Map<Integer,Long> canceledMotionAt=new HashMap<>();
     private final Map<Integer,long[]> lastMotionTimes=new HashMap<>();
     private int held,pendingTouch;
@@ -46,6 +52,8 @@ public final class InputState {
             clearPendingDirections(pendingMotion,conflicted);
             clearPendingDirections(pendingKeyActive,conflicted);
             clearPendingDirections(pendingKeyReleased,conflicted);
+            for(HidPulse pulse:pendingHidReleased.values())pulse.bits&=~conflicted;
+            pendingHidReleased.values().removeIf(pulse->pulse.bits==0);
         }
         next=normalize(next);
         int edges=next&~held;
@@ -182,7 +190,7 @@ public final class InputState {
             set(key,identity,bit);
         }else{
             if(live==null||downTime!=live)return false;
-            finishKeyEdge(identity,canceled);
+            finishHidEdge(device,identity,downTime,canceled);
             heldHidGesture.remove(identity);
             rememberCompletedGesture(identity,downTime);
             set(key,identity,0);
@@ -193,6 +201,34 @@ public final class InputState {
     private void finishKeyEdge(long identity,boolean canceled){
         Integer edge=pendingKeyActive.remove(identity);
         if(edge!=null&&!canceled)latch(pendingKeyReleased,identity,edge);
+    }
+    private void finishHidEdge(int device,long identity,long downTime,boolean canceled){
+        Integer edge=pendingKeyActive.remove(identity);
+        if(edge==null||canceled)return;
+        int pulse=edge,opposing=opposite(0,pulse,H)|opposite(0,pulse,V);
+        if(opposing!=0){
+            // A completed digital tap may replace an earlier opposite tap
+            // of this same pad, not a canceled, held or different source.
+            for(Map.Entry<Long,HidPulse> entry:pendingHidReleased.entrySet()){
+                long priorIdentity=entry.getKey();
+                if((int)(priorIdentity>>32)!=device)continue;
+                HidPulse event=entry.getValue();
+                int prior=event.bits&opposing;
+                if(prior!=0&&event.time>downTime){
+                    if((prior&H)!=0)pulse&=~H;
+                    if((prior&V)!=0)pulse&=~V;
+                }
+            }
+            final int superseded=opposite(0,pulse,H)|opposite(0,pulse,V);
+            for(Map.Entry<Long,HidPulse> entry:pendingHidReleased.entrySet())
+                if((int)(entry.getKey()>>32)==device)entry.getValue().bits&=~superseded;
+            pendingHidReleased.values().removeIf(event->event.bits==0);
+        }
+        if(pulse!=0){
+            HidPulse prior=pendingHidReleased.get(identity);
+            if(prior==null)pendingHidReleased.put(identity,new HidPulse(pulse,downTime));
+            else {prior.bits|=pulse;prior.time=Math.max(prior.time,downTime);}
+        }
     }
     // A gesture keeps its completion when its Android source classification changes.
     private void rememberCompletedGesture(long identity,long downTime){
@@ -348,6 +384,7 @@ public final class InputState {
         completedKeyGesture.keySet().removeIf(identity->(int)(identity>>32)==device);
         pendingKeyActive.keySet().removeIf(identity->(int)(identity>>32)==device);
         pendingKeyReleased.keySet().removeIf(identity->(int)(identity>>32)==device);
+        pendingHidReleased.keySet().removeIf(identity->(int)(identity>>32)==device);
         clearMotion(device);canceledMotionAt.remove(device);lastMotionTimes.remove(device);pendingDevices.remove(device);changed();
     }
     public synchronized void cancelTouch(){
@@ -358,7 +395,7 @@ public final class InputState {
         clear();
     }
     public synchronized void clear(){
-        touch.clear();key.clear();heldHidGesture.clear();heldFallbackGesture.clear();canceledMotionAt.clear();lastMotionTimes.clear();axis.clear();hat.clear();physicalTriggers.clear();mappedTriggers.clear();pendingDevices.clear();pendingMotion.clear();pendingKeyActive.clear();pendingKeyReleased.clear();held=pendingTouch=0;
+        touch.clear();key.clear();heldHidGesture.clear();heldFallbackGesture.clear();canceledMotionAt.clear();lastMotionTimes.clear();axis.clear();hat.clear();physicalTriggers.clear();mappedTriggers.clear();pendingDevices.clear();pendingMotion.clear();pendingKeyActive.clear();pendingKeyReleased.clear();pendingHidReleased.clear();held=pendingTouch=0;
     }
     public synchronized int frame(){
         // Presses shorter than a render clock tick still affect one guest frame.
@@ -367,11 +404,12 @@ public final class InputState {
         for(int bits:pendingMotion.values())pending|=bits;
         for(int bits:pendingKeyActive.values())pending|=bits;
         for(int bits:pendingKeyReleased.values())pending|=bits;
+        for(HidPulse pulse:pendingHidReleased.values())pending|=pulse.bits;
         // A short, finished direction may still be latched when the stick
         // reverses. It must not mask the currently held opposite.
         if((held&H)!=0)pending&=~H;
         if((held&V)!=0)pending&=~V;
-        pendingDevices.clear();pendingMotion.clear();pendingKeyActive.clear();pendingKeyReleased.clear();pendingTouch=0;
+        pendingDevices.clear();pendingMotion.clear();pendingKeyActive.clear();pendingKeyReleased.clear();pendingHidReleased.clear();pendingTouch=0;
         return normalize(held|pending);
     }
     public synchronized int held(){return held;}
