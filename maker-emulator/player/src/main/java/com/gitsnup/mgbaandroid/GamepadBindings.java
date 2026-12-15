@@ -44,9 +44,12 @@ final class GamepadBindings {
         return GamepadProfile.remappableKey(isPad(e.getDevice()),controllerSource,
             KeyEvent.isGamepadButton(key),key>=KeyEvent.KEYCODE_DPAD_UP&&key<=KeyEvent.KEYCODE_DPAD_CENTER);
     }
+    private static boolean enabled(InputDevice device){
+        return device!=null&&(Build.VERSION.SDK_INT<27||device.isEnabled());
+    }
     /** Common admission for selectable Android HID devices, including rumble output. */
     static boolean visible(InputDevice d){
-        return isPad(d)&&!d.isVirtual()&&(Build.VERSION.SDK_INT<27||d.isEnabled())
+        return isPad(d)&&!d.isVirtual()&&enabled(d)
             &&d.getDescriptor()!=null&&!d.getDescriptor().isEmpty();
     }
     void resume(){foreground=true;refresh(-1);}
@@ -171,12 +174,13 @@ final class GamepadBindings {
                 }))));
     }
     static InputDevice.MotionRange motionRange(InputDevice device,int axis,int source){
-        if(device==null)return null;
+        // A queued report can arrive before the device-change callback.
+        if(!enabled(device))return null;
         return GamepadProfile.motionSourceRange(source,InputDevice.SOURCE_JOYSTICK,
             InputDevice.SOURCE_GAMEPAD|InputDevice.SOURCE_DPAD, candidate->device.getMotionRange(axis,candidate));
     }
     static InputDevice.MotionRange triggerRange(InputDevice device,int source,boolean left){
-        if(device==null)return null;
+        if(!enabled(device))return null;
         // At each source, validate primary and alias before falling back
         // to a different source's calibration.
         return GamepadProfile.motionSourceRange(source,InputDevice.SOURCE_JOYSTICK,

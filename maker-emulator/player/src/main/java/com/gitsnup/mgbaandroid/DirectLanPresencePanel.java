@@ -170,7 +170,8 @@ final class DirectLanPresencePanel {
                         for(InetAddress ip:s.getHostAddresses())if(ip instanceof Inet4Address&&subnet.test(ip)){target=ip;break;}
                     }
                     if(!(target instanceof Inet4Address)||!target.isSiteLocalAddress()||target.equals(address)||!subnet.test(target)){failed();return;}
-                    query(current,ticket,target,s.getPort(),id);
+                    if(lease!=current||ticket!=attempt||!presence.selected(row))return;
+                    query(current,ticket,target,s.getPort(),id,presence.deadline());
                 }
             });
             handler.postDelayed(()->{if(ticket==attempt&&outgoing==null)failed();},4000);
@@ -183,11 +184,12 @@ final class DirectLanPresencePanel {
         if(stillLocal.getAsBoolean()&&presence.searching(current.epoch))return true;
         stop();return false;
     }
-    private void query(Lease current,int ticket,InetAddress target,int port,String id){
+    private void query(Lease current,int ticket,InetAddress target,int port,String id,long expires){
         DirectLanTls.AttemptSocket open=new DirectLanTls.AttemptSocket();outgoing=open;
         Thread worker=new Thread(()->{
             try{
-                int result=DirectLanRequest.send(target,port,id,network.getSocketFactory(),subnet,open);
+                int result=DirectLanRequest.send(target,port,id,network.getSocketFactory(),subnet,open,
+                    ()->SystemClock.elapsedRealtime()<expires);
                 handler.post(()->{
                     if(!ownsOutgoing(current,ticket,open)||!currentSearch(current))return;
                     // The peer may stop advertising after accepting; admission

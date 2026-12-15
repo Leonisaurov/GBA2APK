@@ -614,6 +614,49 @@ public final class DirectLanTest {
         System.out.println("PASS manual localhost TLS withdrawal retires consent and cannot cross handoff; live replacement sends");
     }
 
+    private static void expiredOutgoingSearchCannotWriteKnock(InetAddress loop)throws Exception{
+        String id="0123456789abcdef0123456789abcdef";
+        AtomicInteger creates=new AtomicInteger();
+        java.util.concurrent.atomic.AtomicBoolean fresh=new java.util.concurrent.atomic.AtomicBoolean(true);
+        SocketFactory delayedConnect=new SocketFactory(){
+            @Override public Socket createSocket(){
+                creates.incrementAndGet();
+                return new Socket(){
+                    @Override public void connect(SocketAddress endpoint,int timeout)throws IOException{
+                        super.connect(endpoint,timeout);
+                        fresh.set(false);
+                    }
+                };
+            }
+            @Override public Socket createSocket(String host,int port)throws IOException{throw new IOException("unexpected factory path");}
+            @Override public Socket createSocket(String host,int port,InetAddress from,int fromPort)throws IOException{throw new IOException("unexpected factory path");}
+            @Override public Socket createSocket(InetAddress host,int port)throws IOException{throw new IOException("unexpected factory path");}
+            @Override public Socket createSocket(InetAddress host,int port,InetAddress from,int fromPort)throws IOException{throw new IOException("unexpected factory path");}
+        };
+        ExecutorService peer=Executors.newSingleThreadExecutor();
+        try(ServerSocket listener=new ServerSocket(0,1,loop)){
+            listener.setSoTimeout(2500);
+            Future<Integer> first=peer.submit(()->{
+                try(Socket accepted=listener.accept()){
+                    accepted.setSoTimeout(2500);
+                    return accepted.getInputStream().read();
+                }
+            });
+            fail(()->DirectLanRequest.send(loop,listener.getLocalPort(),id,delayedConnect,loop::equals,
+                new DirectLanTls.AttemptSocket(),fresh::get));
+            if(first.get(3,TimeUnit.SECONDS)!=-1)
+                throw new AssertionError("expired Wi-Fi search wrote a knock after its delayed connect");
+            fail(()->DirectLanRequest.send(loop,listener.getLocalPort(),id,delayedConnect,loop::equals,
+                new DirectLanTls.AttemptSocket(),fresh::get));
+            ok(creates.get()==1);
+        }finally{peer.shutdownNow();}
+        try(DirectLanRequest.Host next=new DirectLanRequest.Host(loop,id,loop::equals,pending->true,allow->{})){
+            ok(DirectLanRequest.send(loop,next.port(),id,SocketFactory.getDefault(),loop::equals,
+                new DirectLanTls.AttemptSocket(),()->true)==DirectLanRequest.ACCEPT);
+        }
+        System.out.println("PASS original discovery deadline prevents a late outgoing knock; new timely search still works");
+    }
+
     public static void main(String[] args) throws Exception {
         KeyStore store=KeyStore.getInstance("PKCS12");char[] pass="lab-only-password".toCharArray();
         try(InputStream in=Files.newInputStream(Paths.get(args[0]))){store.load(in,pass);}
@@ -629,6 +672,7 @@ public final class DirectLanTest {
         completeInvitationHasOneDeadline(localhost);
         completedDiscoveryRetiresOldWindow(localhost);
         discoveryConsentWakeAfterDeadlineDeclines(localhost);
+        expiredOutgoingSearchCannotWriteKnock(localhost);
         duplicateDiscoverySendCannotReleaseFirstSocket(localhost);
         cancelAndRetry(localhost,km.getKeyManagers(),cert);
         manualTlsConsentTracksWaitingGuest(localhost,km.getKeyManagers(),cert);

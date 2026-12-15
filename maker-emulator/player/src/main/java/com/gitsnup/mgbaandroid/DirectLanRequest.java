@@ -158,14 +158,24 @@ final class DirectLanRequest {
     /** Network thread only; caller already scoped address and requested explicitly. */
     static int send(InetAddress destination,int port,String advertised,SocketFactory factory,
                     Predicate<InetAddress> local,DirectLanTls.AttemptSocket cancel) throws IOException {
+        return send(destination,port,advertised,factory,local,cancel,()->true);
+    }
+    static int send(InetAddress destination,int port,String advertised,SocketFactory factory,
+                    Predicate<InetAddress> local,DirectLanTls.AttemptSocket cancel,
+                    BooleanSupplier stillFresh) throws IOException {
         byte[] target=id(advertised);
         if(!local.test(destination)||port<1||port>65535)throw new IOException("Fuera de la red local");
+        requireFresh(stillFresh);
         Socket owned=factory.createSocket();
         try(Socket socket=owned){
             cancel.register(socket);
+            requireFresh(stillFresh);
             socket.connect(new InetSocketAddress(destination,port),MS);
             byte[] serial=new byte[NONCE];new SecureRandom().nextBytes(serial);
             DataOutputStream out=new DataOutputStream(socket.getOutputStream());
+            // Socket creation, connect or obtaining the stream may outlive
+            // the user's original search. Never send a queued late knock.
+            requireFresh(stillFresh);
             out.writeInt(VERSION);out.write(target);out.write(serial);out.flush();
             java.nio.ByteBuffer wire=java.nio.ByteBuffer.wrap(readExact(socket,5+NONCE,ANSWER_MS));
             if(wire.getInt()!=VERSION)throw new IOException("Respuesta inválida");
@@ -175,6 +185,9 @@ final class DirectLanRequest {
             if(choice>BUSY)throw new IOException("Respuesta inválida");
             return choice;
         }finally{cancel.release(owned);}
+    }
+    private static void requireFresh(BooleanSupplier stillFresh)throws IOException{
+        if(!stillFresh.getAsBoolean())throw new IOException("La búsqueda de Link terminó");
     }
     /** Absolute frame deadline; trickling bytes cannot extend the admission window. */
     private static byte[] readExact(Socket socket,int bytes,int timeoutMs) throws IOException {
