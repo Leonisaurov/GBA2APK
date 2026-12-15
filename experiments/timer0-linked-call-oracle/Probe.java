@@ -17,6 +17,8 @@ final class LinkedCallTimerProbe {
             g.R[15]=k&~1;g.CPSR=0xdf|((k&1)<<5);
             g.R[0]=out;g.R[1]=timer;g.R[3]=0x1234;g.R[4]=0;
             g.wh(0x04000204,wait);g.wh(timer,0x4000);g.wh(timer+2,0x80);
+            final boolean split=fields[4].equals("1");
+            final int last=out+(split?4:2);
             final int terminal=Integer.parseUnsignedInt(fields[3],16);
             // Read before the terminal self-loop, as the stock stepper does.
             // The observer never changes guest state or the measured interval.
@@ -25,8 +27,8 @@ final class LinkedCallTimerProbe {
                 g.stepLogicFrame(2048);
                 throw new AssertionError("terminal not reached "+line);
             }catch(EndWitness done){}
-            if(g.rh(out+4)!=0x1234)throw new AssertionError("incomplete "+line);
-            System.out.printf("%d %d %d%n",g.rh(out),g.rh(out+2),g.R[4]);
+            if(g.rh(last+2)!=0x1234)throw new AssertionError("incomplete "+line);
+            System.out.printf("%d %d %d %d%n",g.rh(out),g.rh(last),g.R[4],split?g.rh(out+2):0);
         }
     }
 }

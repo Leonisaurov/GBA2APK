@@ -24,10 +24,10 @@ int main(int argc,char **argv) {
     if(!rom||!c->loadROM(c,rom))return 4;
     FILE *vectors=fopen(argv[2],"r");
     if(!vectors)return 5;
-    unsigned key,work,link,stop;
+    unsigned key,work,link,stop,split;
     char line[80];
     while(fgets(line,sizeof line,vectors)){
-        if(sscanf(line,"%x %u %u %x",&key,&work,&link,&stop)!=4||link>1||(work!=2&&work!=8))return 8;
+        if(sscanf(line,"%x %u %u %x %u",&key,&work,&link,&stop,&split)!=5||split>1||link>1||(work!=2&&work!=(split?4:8)))return 8;
         (void)stop;
         uint32_t cpsr=0xdf|((key&1)<<5),pc=key&~1u,r4=0;
         c->reset(c);
@@ -37,18 +37,19 @@ int main(int argc,char **argv) {
         if(!c->writeRegister(c,"cpsr",&cpsr)||!c->writeRegister(c,"pc",&pc)||
            !c->writeRegister(c,"r0",&out)||!c->writeRegister(c,"r1",&timer)||
            !c->writeRegister(c,"r3",&mark)||!c->writeRegister(c,"r4",&r4))return 6;
+        const unsigned final=out+(split?4:2),completion=final+2;
         unsigned n=0;int bc=-1,rc=0;
-        while(c->busRead16(c,out+4)!=mark&&n<61){
+        while(c->busRead16(c,completion)!=mark&&n<96){
             const int32_t start=mTimingCurrentTime(c->timing);
             c->step(c);
             if(n==8+work)bc=mTimingCurrentTime(c->timing)-start;
             if((key&1)&&n==9+work)bc+=mTimingCurrentTime(c->timing)-start;
-            if(link&&n==8+work+((key&1)?2:1)+work+1)
+            if(link&&n==8+work+((key&1)?2:1)+work+1+(split?2+work:0))
                 rc=mTimingCurrentTime(c->timing)-start;
             ++n;
         }
-        if(n==61||bc<0||(link&&rc<=0)||!c->readRegister(c,"r4",&r4))return 7;
-        printf("%u %u %u %d %d\n",c->busRead16(c,out),c->busRead16(c,out+2),r4,bc,rc);
+        if(n==96||bc<0||(link&&rc<=0)||!c->readRegister(c,"r4",&r4))return 7;
+        printf("%u %u %u %d %d %u\n",c->busRead16(c,out),c->busRead16(c,final),r4,bc,rc,split?c->busRead16(c,out+2):0);
     }
     fclose(vectors);c->unloadROM(c);c->deinit(c);return 0;
 }
