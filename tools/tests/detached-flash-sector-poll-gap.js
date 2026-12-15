@@ -11,7 +11,7 @@ const tmp=fs.mkdtempSync(path.join(os.tmpdir(),"gba-flash-sector-poll-"));
 const base=0x08000000,sink=0x02000940,mark=0x345ecb91;
 // Characterize the pinned stock core, not the electrical behavior of a chip.
 const cases=[0x3000,0x4001,0x5ffe,0x6fff];
-const observations=8;
+const observations=10;
 function run(cmd,args){
     const p=spawnSync(cmd,args,{cwd:root,encoding:"utf8",timeout:65000});
     if(p.error)throw p.error;
@@ -19,7 +19,7 @@ function run(cmd,args){
 }
 function fixture(thumb,layout,bank){
     const rom=Buffer.alloc(0x8000), boot=layout?0x1c0:0xc0,
-        entry=layout?(thumb?0x512:0x510):0x400, step=0x440;
+        entry=layout?(thumb?0x512:0x510):0x400, step=0x600;
     const regs=layout?[6,3,4]:[0,1,2], [io,val,out]=regs;
     const w=(at,v)=>rom.writeUInt32LE(v>>>0,at);
     let pc=entry,pool=entry+0xa0;
@@ -52,7 +52,7 @@ function fixture(thumb,layout,bank){
     const stock=[],detached=[];
     for(const [i,offset] of cases.entries()){
         const begin=entry+i*step;
-        pc=begin;pool=(begin+0x260+3)&~3;
+        pc=begin;pool=(begin+0x320+3)&~3;
         lit(out,sink+i*observations*4);
         const flash=0x0e000000,at=flash+offset,other=flash+0x2057;
         const store=(a,b)=>{lit(io,a);lit(val,b);mem(false,0,val,io,0);};
@@ -68,19 +68,25 @@ function fixture(thumb,layout,bank){
         const cmd=cmd=>{unlock();store(flash+0x5555,cmd);};
         const put=(a,b)=>{cmd(0xa0);store(a,b);pause(384);};
         const peer=flash+(offset&0xf000)+((offset+0x451)&0xfff);
-        if(bank>=0){cmd(0xb0);store(flash,bank);}
+        const select=which=>{if(bank>=0){cmd(0xb0);store(flash,which);}};
+        if(bank>=0){select(bank^1);put(at,0x42);select(bank);}
         put(other,0x5a);put(peer,0x6c);put(at,0x23);
         read(at,0);read(peer,1);
         cmd(0x80);unlock();store(at,0x30);
         read(at,2);read(peer,3);read(other,4);
+        // A bank switch during the stock settling event is intentionally
+        // observable: the mask follows the offset, not the physical bank.
+        // Flash512's two extra observations are neighbor controls instead.
+        select(bank^1);read(bank<0?other:at,5);
         pause(5700);
-        read(at,5);read(peer,6);read(other,7);
+        read(bank<0?other:at,6);
+        select(bank);read(at,7);read(peer,8);read(other,9);
         // Pinned mGBA's low DQ7 busy status (0x5f) covers the entire
         // latched sector. This is not a silicon timing or DQ6 claim.
-        stock.push([0x23,0x6c,0x5f,0x5f,0x5a,0xff,0xff,0x5a]);
-        detached.push([0x23,0x6c,0xff,0xff,0x5a,0xff,0xff,0x5a]);
+        stock.push([0x23,0x6c,0x5f,0x5f,0x5a,bank<0?0x5a:0x5f,bank<0?0x5a:0x42,0xff,0xff,0x5a]);
+        detached.push([0x23,0x6c,0xff,0xff,0x5a,bank<0?0x5a:0x42,bank<0?0x5a:0x42,0xff,0xff,0x5a]);
         branch(begin+step);
-        assert.ok(pc<begin+0x260&&pool<=begin+step);
+        assert.ok(pc<begin+0x320&&pool<=begin+step);
     }
     pc=entry+cases.length*step;pool=(pc+0x30+3)&~3;
     lit(out,sink+cases.length*observations*4);lit(val,mark);mem(false,2,val,out,0);
@@ -148,6 +154,6 @@ try {
             for(const [j,value] of actual[i].entries())if(f.stock[i][j]!==value)contrasts++;
         }
     }
-    assert.equal(contrasts,96);
-    console.log(`PASS ${cases.length*12} Flash512/Flash1M sequences, ${cases.length*observations*12} observations; ${contrasts} early busy contrasts, settled target and adjacent sector controls agree.`);
+    assert.equal(contrasts,128);
+    console.log(`PASS ${cases.length*12} Flash512/Flash1M sequences, ${cases.length*observations*12} observations; ${contrasts} early busy contrasts, settled target and neighbor sector controls agree.`);
 } finally { fs.rmSync(tmp,{recursive:true,force:true}); }
