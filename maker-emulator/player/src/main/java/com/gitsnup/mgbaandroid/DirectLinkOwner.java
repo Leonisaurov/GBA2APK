@@ -135,7 +135,12 @@ final class DirectLinkOwner {
             if(!send(new Packet(MODE,epoch,0,local?1:0,0)))return false;
         }
         if(local && remote && !linked) {
-            if(!api.peer(core,nativeGeneration,true))return fail("No se pudo iniciar el cable GBA");
+            // Sampling native local mode can outlast the live wire even
+            // when there is no changed MODE to send through its own check.
+            if(channel.isClosed())return fail(TRANSPORT_LOST);
+            boolean peerReady=api.peer(core,nativeGeneration,true);
+            if(channel.isClosed())return fail(TRANSPORT_LOST);
+            if(!peerReady)return fail("No se pudo iniciar el cable GBA");
             linked=true;
             status="Cable listo: continúa el multijugador del juego";
         }

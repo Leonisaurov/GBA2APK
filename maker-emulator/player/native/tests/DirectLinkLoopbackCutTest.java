@@ -935,7 +935,50 @@ public final class DirectLinkLoopbackCutTest {
         }
     }
 
+    static final class FinDuringModeCheck extends Core {
+        Pair cut;
+        int samples, peerAdmits, cutAt;
+        @Override public boolean multi(long h){
+            if(++samples==cutAt && cut!=null){
+                try{cut.peer.shutdownOutput();cut.awaitClosed();}
+                catch(Exception e){throw new AssertionError("TCP FIN was not observed during mode check",e);}
+            }
+            return true;
+        }
+        @Override public boolean peer(long h,long g,boolean m){
+            if(m)peerAdmits++;
+            return super.peer(h,g,m);
+        }
+    }
+
+    static void finDuringModeSamplingCannotReadyNativePeer()throws Exception{
+        FinDuringModeCheck core=new FinDuringModeCheck();
+        DirectLinkOwner link=new DirectLinkOwner(core);
+        try(Pair old=new Pair();Pair replacement=new Pair()){
+            check(link.start(1,0,old.channel),"old mode session failed admission");
+            old.send(mode(1,true));
+            // The first multi() sends our MODE; the second follows receipt
+            // of the peer MODE and otherwise would directly mutate native.
+            core.cutAt=2;
+            core.cut=old;
+            check(link.render(1,0,new int[1],10)==DirectLinkOwner.SOLO&&!link.running()
+                    &&link.status().contains("Se perdió la conexión"),"old MODE wire failed to retire");
+            check(core.peerAdmits==0&&core.work==0&&core.cancels==1,
+                    "native peer became ready after TCP FIN during local mode sampling");
+            core.cut=null;
+            ready(link,replacement,11);
+            replacement.send(mode(1,true));
+            check(link.render(1,0,new int[1],12)==DirectLinkOwner.PENDING
+                    &&core.peerAdmits==1&&core.begins==2&&core.cancels==1&&link.running(),
+                    "replacement wire could not independently make native peer ready");
+            link.stop();
+            check(replacement.in.read()==-1&&core.cancels==2,"replacement did not retire normally");
+        }
+    }
+
     public static void main(String[] args)throws Exception{
+        finDuringModeSamplingCannotReadyNativePeer();
+        System.out.println("PASS FIN during mode sampling cannot make a retired wire ready in native");
         hostFinAfterPollDoesNotApplyBufferedAnswer();
         System.out.println("PASS FIN observed after polling a real TCP answer prevents native apply on the retired wire");
         hostFinInsideOfferTakePreservesFrame();

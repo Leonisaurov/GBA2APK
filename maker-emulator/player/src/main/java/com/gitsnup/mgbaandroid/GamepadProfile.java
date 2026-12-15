@@ -40,19 +40,21 @@ final class GamepadProfile {
         double center=axisCenter(min,max);
         return Math.max(max-center,center-min)>flat;
     }
-    private static float axisCenter(float min,float max){
-        return min<0&&max>0?0:(float)(((double)min+max)*.5);
+    private static double axisCenter(float min,float max){
+        return min<0&&max>0?0:((double)min+max)*.5;
     }
     static float axis(float v,float min,float max,float flat) {
         if(!Float.isFinite(v)||!Float.isFinite(min)||!Float.isFinite(max)||
            !Float.isFinite(flat)||min>=max||flat<0)return 0;
         // Signed axes use the reported zero. Zero is not a neutral
         // position when it is an endpoint of a raw directional range.
-        float center=axisCenter(min,max);
-        float delta=v-center;
-        if(!Float.isFinite(delta)||Math.abs(delta)<=flat)return 0;
-        float span=delta>0?max-center:center-min;
-        if(span<=flat||!Float.isFinite(span))return 0;
-        return Math.max(-1,Math.min(1,delta/span));
+        // Widen before calculating the midpoint and delta: a float midpoint
+        // can land on an endpoint, and a finite sample can overflow on subtraction.
+        double center=axisCenter(min,max);
+        double delta=v-center;
+        if(Math.abs(delta)<=flat)return 0;
+        double span=delta>0?max-center:center-min;
+        if(span<=flat)return 0;
+        return (float)Math.max(-1,Math.min(1,delta/span));
     }
 }

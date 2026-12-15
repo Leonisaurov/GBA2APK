@@ -50,8 +50,33 @@ public final class GamepadProfileTest {
         expect(input.frame()==0);
         triggerCapabilities();
         directionalCapabilities();
+        directionalCalibrationPrecision();
         keySourceOwnership();
         System.out.println("PASS "+checks+" gamepad checks");
+    }
+    private static void directionalCalibrationPrecision(){
+        // Android exposes floating-point ranges. A finite but noisy sample
+        // outside a raw range should saturate, not appear as a center/release.
+        float max=Float.MAX_VALUE;
+        expect(GamepadProfile.directionalRangeUsable(1,max,0));
+        expect(GamepadProfile.axis(-max,1,max,0)==-1);
+        expect(GamepadProfile.axis(max,-max,-1,0)==1);
+
+        // The exact midpoint of adjacent floats is not itself a float.
+        // Do not round it onto an endpoint and lose a direction.
+        float low=1, high=Math.nextUp(low);
+        expect(GamepadProfile.directionalRangeUsable(low,high,0));
+        expect(GamepadProfile.axis(low,low,high,0)==-1);
+        expect(GamepadProfile.axis(high,low,high,0)==1);
+        expect(!GamepadProfile.directionalRangeUsable(low,high,high-low));
+        expect(GamepadProfile.axis(low,low,high,high-low)==0);
+
+        InputState pad=new InputState();
+        pad.motion(3,GamepadProfile.axis(low,low,high,0),0,0,0);
+        expect(pad.frame()==LEFT);
+        pad.motion(3,GamepadProfile.axis(high,low,high,0),0,0,0);
+        expect(pad.frame()==RIGHT);
+        pad.cancelMotion(3);expect(pad.frame()==0);
     }
     private static void keySourceOwnership(){
         expect(!GamepadProfile.remappableKey(true,false,false,true)); // composite keyboard arrow
