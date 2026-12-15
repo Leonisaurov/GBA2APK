@@ -303,11 +303,43 @@ function irqTimerMmioCuts(blocks,rom,mixedTimerPrefix=false){
   return out;
 }
 
+// Exact non-link conditional direct branch from a statically decoded ROM word.
+function observedConditional(rom,pc,thumb) {
+  const off=pc-0x08000000;
+  if(off<0||off+(thumb?2:4)>rom.length)return null;
+  const op=thumb?rom.readUInt16LE(off):rom.readUInt32LE(off);
+  if(thumb&&(op&0xf000)!==0xd000||!thumb&&(op&0x0f000000)!==0x0a000000)return null;
+  const cond=thumb?(op>>>8)&15:op>>>28;
+  if(cond>=14)return null;
+  const dest=pc+(thumb?4+((op<<24)>>23):8+((op<<8)>>6));
+  const code=`if (g.cond(0x${cond.toString(16)})) { R[15] = ${thumb?"0x"+dest.toString(16).padStart(8,"0"):hex(dest)}; if(g.endBlock())return; }`;
+  return {cond,dest,code};
+}
+
 // Opt-in cuts around ordinary immediate LDRH, where a live base may resolve
 // to the timer bank. No address speculation: the original read still uses
 // its guest register. Restrict the whole block to recognized scalar forms.
-function observedHalfwordCuts(blocks,rom,observeArmCallRefill){
-  const keys=new Set(blocks.map(b=>b.key)),out=[],ROM=0x08000000;
+function observedHalfwordCuts(blocks,rom,observeArmCallRefill,thumbRefill,armRefill){
+  const owners=new Map(blocks.map(b=>[b.key,b])), keys=new Set(owners.keys()),out=[],ROM=0x08000000;
+  if(owners.size!==blocks.length)return blocks.slice();
+  // Limit the additional eligibility rules to exact forward conditionals
+  // and their existing canonical entry. The legacy direct B/BL rules remain.
+  const conditionalBlocks=new Set(), conditionalTargets=new Set();
+  for(const b of blocks){
+    const isa=b.key&1;
+    if(!(isa?thumbRefill:armRefill)||b.aliasOf!==undefined||b.byteCopyCycles!==undefined)continue;
+    for(let i=0;i<b.lines.length;i++){
+      const match=/^\s*\/\* (0x[0-9a-f]+):/i.exec(b.lines[i]);
+      if(!match)continue;
+      const pc=Number(match[1]), branch=observedConditional(rom,pc,isa);
+      if(!branch||branch.dest<=pc||!owners.has(branch.dest|isa))continue;
+      const actual=lower(b.lines[i+(isa?1:2)]||"",b.key).trim();
+      if(actual===branch.code){
+        conditionalBlocks.add(b.key);
+        conditionalTargets.add(branch.dest|isa);
+      }
+    }
+  }
   for(const b of blocks){
     const isa=b.key&1,width=isa?2:4,base=b.key&~1,parts=[];
     let p=null,ok=b.aliasOf===undefined&&b.byteCopyCycles===undefined&&base>=ROM;
@@ -321,6 +353,37 @@ function observedHalfwordCuts(blocks,rom,observeArmCallRefill){
       else if(line.trim()){ok=false;break;}
     }
     if(!ok||parts.length<3||parts.length>40){out.push(b);continue;}
+    const conditionalRefill=conditionalBlocks.has(b.key);
+    let canonicalEnd=false;
+    const tail=parts.at(-1).lines;
+    const next=parts.at(-1).at+width;
+    const lastTwo=tail.slice(-2).map(x=>lower(x,b.key).trim());
+    const terminalOwner=owners.get(next|isa);
+    if(conditionalTargets.has(b.key)&&terminalOwner&&terminalOwner.aliasOf===undefined&&terminalOwner.byteCopyCycles===undefined&&isPcSet(lastTwo[0]||"",next)&&lastTwo[1]==="if(g.endBlock())return;"){
+      tail.splice(-2);
+      canonicalEnd=true;
+    }
+    const canonicalBytes=(block, code)=>code.map(x=>lower(x,block.key).trim()).filter(Boolean);
+    const join=parts.findIndex((part,j)=>j>0&&owners.has(part.at|isa));
+    if(conditionalRefill&&join>0){
+      const owner=owners.get(parts[join].at|isa);
+      const a=canonicalBytes(owner,owner.lines);
+      // Reuse only an identical canonical prefix whose terminal is a
+      // direct sequential dispatch to the identical suffix's final branch.
+      const end=parts.length-1, last=parts[end], terminal=owners.get(last.at|isa);
+      const suffix=parts.slice(join,end);
+      const entryOffset=parts[join].at-ROM;
+      const entryWord=isa?rom.readUInt16LE(entryOffset):rom.readUInt32LE(entryOffset);
+      const startsWithRead=isa?(entryWord&0xf800)===0x8800:((entryWord&0xfff000f0)>>>0)===0xe1d000b0;
+      if(suffix.length<3||!startsWithRead||!terminal||terminal.aliasOf!==undefined||terminal.byteCopyCycles!==undefined||
+          canonicalBytes(b,last.lines).join("\n")!==canonicalBytes(terminal,terminal.lines).join("\n")||owner.aliasOf!==undefined||owner.byteCopyCycles!==undefined||end<=join||
+          !isPcSet(a.at(-2)||"",parts[end].at)||a.at(-1)!=="if(g.endBlock())return;"||
+          a.slice(0,-2).join("\n")!==suffix.flatMap(part=>canonicalBytes(b,part.lines)).join("\n")||
+          !parts.slice(0,join).some(part=>observedConditional(rom,part.at,isa)?.dest===(owner.key&~1))){out.push(b);continue;}
+      parts.splice(join);
+      parts.at(-1).nextCanonical=owner.key&~1;
+      canonicalEnd=true;
+    }
     const bounds=new Set([0,parts.length]);
     for(let j=0;j<parts.length&&ok;j++){
       const p=parts[j],off=p.at-ROM,w=isa?rom.readUInt16LE(off):rom.readUInt32LE(off);
@@ -328,15 +391,23 @@ function observedHalfwordCuts(blocks,rom,observeArmCallRefill){
       if(!isa&&!isPcSet(code.shift()||"",p.at+8)){ok=false;break;}
       if(code.length!==1){ok=false;break;}
       const actual=code[0];
-      if(j===parts.length-1){
+      if(j===parts.length-1&&!canonicalEnd){
         const linked=observeArmCallRefill&&!isa&&(w>>>24)===0xeb;
         const isBranch=isa?(w&0xf800)===0xe000:(w>>>24)===0xea||linked;
         const target=p.at+(isa?4+((w<<21)>>20):8+((w<<8)>>6));
         const branch=/^(?:R\[14\] = (0x[0-9a-f]+); )?R\[15\] = (0x[0-9a-f]+); if\(g\.endBlock\(\)\)return;$/.exec(actual);
         ok=isBranch&&branch!==null&&Number(branch[2])===target&&
             (linked?Number(branch[1])===p.at+4:branch[1]===undefined);
+      }else if(conditionalRefill&&observedConditional(rom,p.at,isa)){
+        const branch=observedConditional(rom,p.at,isa);
+        ok=actual===branch.code&&branch.dest>p.at&&keys.has(branch.dest|isa);
       }else if(isa){
         if(w===0x46c0){ok=actual==="R[8] = R[8];";continue;}
+        if(conditionalRefill&&(w&0xf800)===0x2000){
+          const rd=(w>>>8)&7;
+          ok=actual===`g.alu(13,${rd},${rd},g.imm(${w&255},0),true,false,false);`;
+          continue;
+        }
         if((w&0xf000)!==0x8000){ok=false;break;}
         const rb=(w>>>3)&7,rd=w&7,disp=((w>>>6)&31)*2,read=(w&0x800)!==0;
         ok=actual===(read?`R[${rd}] = g.ldrh((R[${rb}] + ${disp}));`:`g.wh((R[${rb}] + ${disp}), (short)R[${rd}]);`);
@@ -344,6 +415,11 @@ function observedHalfwordCuts(blocks,rom,observeArmCallRefill){
       }else{
         if(w===0xe1a08008){
           ok=actual==="g.alu(13,0,8,g.shift(8,0,0,false),false,false,false);";continue;
+        }
+        if(conditionalRefill&&((w&0xffff0f00)>>>0)===0xe3a00000){
+          const rd=(w>>>12)&15;
+          ok=rd<13&&actual===`g.alu(13,0,${rd},g.imm(${w&255},0),false,false,false);`;
+          continue;
         }
         // Unconditional, preindexed positive immediate with no writeback.
         if(((w&0xffe000f0)>>>0)!==0xe1c000b0){ok=false;break;}
@@ -363,6 +439,7 @@ function observedHalfwordCuts(blocks,rom,observeArmCallRefill){
       const begin=cuts[i-1],end=cuts[i],key=parts[begin].at|isa;
       const lines=parts.slice(begin,end).flatMap(p=>p.lines);
       if(end<parts.length)lines.push(`R[15] = ${hex(parts[end].at)};`);
+      else if(canonicalEnd)lines.push(`R[15] = ${hex(parts.at(-1).nextCanonical??next)};`);
       keys.add(key);out.push({...b,key,lines,ninstr:end-begin,observedHalfwordSlice:true});
     }
   }
@@ -397,7 +474,7 @@ module.exports = function emit(dir, rom, entry, blocks, noCartridge, cartFetchTi
   fs.mkdirSync(dir, {recursive:true});
   if (fs.readdirSync(dir).some(n => n === "Program.java" || /^JavaBlock\d+\.java$/.test(n)))
     throw Error("Use an empty directory for --java-dir");
-  const sorted = (observeHalfwordBoundaries?observedHalfwordCuts(blocks,rom,observeArmCallRefill):irqTimerMmioBoundaries?irqTimerMmioCuts(blocks,rom,mixedTimerPrefix):irqScalarBoundaries?irqScalarCuts(blocks,rom):blocks.slice()).sort((a,b) => (a.key>>>0) - (b.key>>>0));
+  const sorted = (observeHalfwordBoundaries?observedHalfwordCuts(blocks,rom,observeArmCallRefill,observeThumbBranchRefill,observeArmBranchRefill):irqTimerMmioBoundaries?irqTimerMmioCuts(blocks,rom,mixedTimerPrefix):irqScalarBoundaries?irqScalarCuts(blocks,rom):blocks.slice()).sort((a,b) => (a.key>>>0) - (b.key>>>0));
   const groups = [];
   for (let i=0;i<sorted.length;i+=128) groups.push(sorted.slice(i,i+128));
   let privateShard=null;
@@ -474,6 +551,9 @@ module.exports = function emit(dir, rom, entry, blocks, noCartridge, cartFetchTi
           const branch=/^\s*(?:R\[14\] = (0x[0-9a-f]+); )?R\[15\] = (0x[0-9a-f]+); if\(g\.endBlock\(\)\)return;$/.exec(statement);
           if(branch&&(!branch[1]||(observeArmCallRefill&&refill==="Arm")))
             statement=`g.observed${refill}Branch(${hex(sourcePc)}, ${branch[2]});`+statement;
+          const conditional=observedConditional(rom,sourcePc,refill==="Thumb");
+          if(conditional&&statement.trim()===conditional.code)
+            statement=statement.replace(" { ",` { g.observed${refill}Branch(${hex(sourcePc)}, ${hex(conditional.dest)}); `);
         }
         if(beat&&statement.includes(`g.${beat}(`)){
           statement=statement.replace(`g.${beat}(`,`g.beat_${beat}(`);

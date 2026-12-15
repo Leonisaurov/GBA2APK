@@ -31,7 +31,7 @@ const runs=[0,4,16].flatMap(wait=>[0x02000000,0x03000000].map(bank=>{
     return {wait,bank,args,stock:p(run(oracle,[cart,list,...args]))};
 }));
 const opts=["--cart-fetch-timing","--observe-halfword-boundaries","--observe-halfword-bus-timing",
-    "--observe-thumb-branch-refill","--observe-arm-branch-refill","--observe-arm-call-refill"];
+    ...(process.env.DISABLE_REFILL==="1"?[]:["--observe-thumb-branch-refill","--observe-arm-branch-refill","--observe-arm-call-refill"])];
 const generated=path.join(tmp,"gen"),classes=path.join(tmp,"classes");
 const audit=path.join(tmp,"audit.json");
 run(process.execPath,["tools/recompiler.js",cart,"2048","--profile",profile,"--audit",audit,
@@ -62,6 +62,10 @@ for(const {wait,bank,args,stock} of runs){
         if(diff){mismatch++;if(!discrepancies.has(k))discrepancies.set(k,new Set());discrepancies.get(k).add(diff);}
         console.log(JSON.stringify({...v,wait,bank,stock:b-a,java:y-x,diff,cost}));
     }
+}
+if(process.env.EXPECT_EXACT==="1"){
+    assert.equal(mismatch,0,"all observed Timer0 intervals match stock");
+    assert.equal(collapsed,0,"no distinct timer reads collapse");
 }
 if(process.env.EXPECT_BASELINE_GAP==="1"){
     assert.equal(mismatch,vectors.length*runs.length,"baseline timed path differences");
