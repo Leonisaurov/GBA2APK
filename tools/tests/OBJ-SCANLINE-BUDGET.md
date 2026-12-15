@@ -33,3 +33,12 @@ with a doubled 64-pixel box (`10 + 2 × box width`). The 128-case comparison
 surrounds both thresholds under each DISPCNT budget, with the same two
 directions and cuts. This is a stock renderer diagnostic, not evidence of
 physical affine raster-edge timing or partial drawing.
+
+`GBA_OBJ_BUDGET_X=1` instead tests horizontal eligibility of transparent
+regular sprites at X=240, X+width=511, X+width=512 and X+width=513. The
+first two positions do not consume stock's budget. The latter two do,
+including the exactly wrapped-offscreen box with no visible pixels.
+Both 32- and 64-pixel widths, both budgets and both switch directions are
+covered in 128 cases; 64 differ in Java. This exact-edge asymmetry makes
+the fixture useful for distinguishing a stock-model port from a hardware
+claim. It does not establish a physical chip's OAM clipping or fetch cost.
