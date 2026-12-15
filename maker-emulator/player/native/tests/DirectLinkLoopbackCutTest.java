@@ -183,7 +183,7 @@ public final class DirectLinkLoopbackCutTest {
     }
     // Native direct_link_slice yields while its accepted guest reply is in its
     // output queue. Without flushing it, the accepted clock never reaches IRQ.
-    static final class GuestClockCore implements DirectLinkOwner.Core {
+    static class GuestClockCore implements DirectLinkOwner.Core {
         long generation;
         int phase,accepts,frames,cancels;
         boolean queued,held;
@@ -779,6 +779,54 @@ public final class DirectLinkLoopbackCutTest {
         }
     }
 
+    // The peer announced menu exit after the accepted clock. A separate
+    // receive-side FIN arrives only while the guest samples the phase again
+    // to decide whether it is still permitted to drain its pending ANSWER.
+    static void guestFinDuringAcceptedClockPhaseDoesNotDrainReply()throws Exception {
+        class CutCore extends GuestClockCore {
+            Pair cut;
+            int samples,drained;
+            @Override public int transfer(long c){
+                if(cut!=null && ++samples==2){
+                    Pair closing=cut;
+                    cut=null;
+                    try{closing.peer.shutdownOutput();closing.awaitClosed();}
+                    catch(Exception e){throw new AssertionError("real TCP FIN unavailable after phase sampling",e);}
+                }
+                return super.transfer(c);
+            }
+            @Override public boolean take(long c,long[] e){
+                if(!super.take(c,e))return false;
+                drained++;
+                return true;
+            }
+        }
+        CutCore core=new CutCore();
+        DirectLinkOwner link=new DirectLinkOwner(core);
+        int[] pixels=new int[1];
+        try(Pair old=new Pair(); Pair fresh=new Pair()){
+            check(link.start(1,1,old.channel),"guest admission before ordered exit");
+            old.send(mode(1,true),new DirectLanWire.Event(DirectLinkOwner.OFFER,1,1,0x1234,2),mode(1,false));
+            core.cut=old;
+            check(link.render(1,0,pixels,20)==DirectLinkOwner.SOLO&&!link.running()
+                    &&core.samples==2&&core.accepts==1&&core.frames==0&&core.cancels==1,
+                    "guest failed to retire the cut accepted clock");
+            check(core.drained==0&&!core.queued&&link.status().contains("Se perdió la conexión"),
+                    "retired guest drained its native ANSWER after phase sampling saw real TCP FIN");
+
+            check(link.start(1,1,fresh.channel),"separate guest admission after phase cut");
+            fresh.send(mode(1,true),new DirectLanWire.Event(DirectLinkOwner.OFFER,1,1,0x1234,2));
+            check(link.render(1,0,pixels,21)==1&&pixels[0]==0x1234&&core.drained==1&&core.accepts==2,
+                    "fresh guest did not independently complete its accepted clock");
+            expect(fresh,DirectLinkOwner.MODE,1,1);
+            DirectLanWire.Event reply=DirectLanWire.readEvent(fresh.in);
+            check(reply.kind==DirectLinkOwner.ANSWER&&reply.epoch==1&&reply.round==1&&reply.word==0x8877&&reply.baud==2,
+                    "fresh guest answer was missing or changed");
+            link.stop();
+            check(core.cancels==2&&fresh.in.read()==-1,"fresh guest did not independently close");
+        }
+    }
+
     static final class DuringEpochReset extends Core {
         Pair cut;
         int at;
@@ -985,6 +1033,8 @@ public final class DirectLinkLoopbackCutTest {
         System.out.println("PASS FIN inside native host offer take discards output and publishes the copied frame once");
         for(int at=1;at<=3;at++)peerFinFencesSameWireEpochReset(at);
         System.out.println("PASS TCP FIN fences same-wire native epoch renewal before, during and after release");
+        guestFinDuringAcceptedClockPhaseDoesNotDrainReply();
+        System.out.println("PASS guest phase sampling FIN does not drain a reply after ordered peer exit");
         guestCutBetweenNativeAcceptAndAnswerDrain();
         System.out.println("PASS guest never drains a native answer after the receive-side TCP cut; a fresh admission replies");
         peerFinDuringFinalAuthorizationCannotPublishAdmission();

@@ -14,6 +14,7 @@ public final class GamepadMotionBatchTest {
     }
     public static void main(String[] args){
         analogShoulders();
+        quantizedTriggerRelease();
         overlappingAnalogButton();
         remappedShoulders();
         sparseReports();
@@ -267,6 +268,28 @@ public final class GamepadMotionBatchTest {
         s.motionBatch(7,2,i->140+i,(i,ch)->i==0?1:0,16,UP,DOWN);
         s.motionBatch(7,2,i->142+i,(i,ch)->i==0?1:0,32,UP,DOWN);
         check(s.frame()==DOWN&&s.frame()==0,"vertical remaps use the same rule");
+    }
+    private static void quantizedTriggerRelease(){
+        InputState s=new InputState();
+        // Quantized adapters can stop at exactly 35%. The remap chooser
+        // already treats this threshold as released; gameplay should too.
+        final int both=48;
+        java.util.function.BiConsumer<Float,Float> sample=(left,right)->
+            s.motionBatch(7,1,null,(i,ch)->GamepadProfile.trigger(ch==4?left:right,0,100,0),both,B,UP);
+        sample.accept(55f,56f);
+        check(s.frame()==(B|UP),"exact 55% still engages a trigger");
+        sample.accept(36f,36f);
+        check(s.frame()==(B|UP),"36% preserves both held controls");
+        sample.accept(35f,36f);
+        check(s.held()==UP&&s.frame()==UP,
+            "35% releases the mapped button without releasing the other trigger");
+        sample.accept(36f,35f);
+        check(s.held()==0&&s.frame()==0,
+            "36% cannot re-arm the released button and 35% releases the mapped direction");
+        sample.accept(54f,54f);
+        check(s.frame()==0,"below press threshold cannot retrigger either input");
+        sample.accept(55f,0f);
+        check(s.frame()==B,"a deliberate subsequent press still reaches the game");
     }
     private static void remappedShoulders(){
         InputState s=new InputState();

@@ -215,7 +215,9 @@ public final class InputState {
         motion(device,ax,ay,hx,hy,0,0,L,R,ALL_AXES);
     }
     private static int shoulder(float value,int old,int bit){
-        return Float.isFinite(value)&&value>=((old&bit)!=0?.35f:.55f)?bit:0;
+        // Match the remap chooser: exactly 35% is neutral. Some
+        // quantized adapters can stop reporting at that value.
+        return Float.isFinite(value)&&((old&bit)!=0?value>.35f:value>=.55f)?bit:0;
     }
     private boolean motion(int device,float ax,float ay,float hx,float hy,float lt,float rt,int leftTarget,int rightTarget,int channels){
         int old=axis.getOrDefault(device,0);
