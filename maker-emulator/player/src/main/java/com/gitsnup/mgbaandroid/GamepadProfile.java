@@ -20,6 +20,9 @@ final class GamepadProfile {
     static boolean remappableKey(boolean pad,boolean controllerSource,boolean gamepadKey,boolean directionalKey) {
         return pad&&(gamepadKey||(controllerSource&&directionalKey));
     }
+    static boolean buttonSourceCarriesMotion(int source,int gamepad,int dpad,boolean calibrated){
+        return calibrated&&(source&gamepad)==gamepad&&(source&~(gamepad|dpad))==0;
+    }
     static <T> T motionSourceRange(int source,int joystickSource,int otherPadSources,
                                       java.util.function.IntFunction<T> exactLookup){
         T exact=exactLookup.apply(source);

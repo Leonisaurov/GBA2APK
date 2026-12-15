@@ -538,14 +538,14 @@ public final class DirectActivity extends Activity implements InputManager.Input
         MotionEvent.AXIS_LTRIGGER,MotionEvent.AXIS_RTRIGGER
     };
     @Override public boolean dispatchGenericMotionEvent(MotionEvent e){
-        if(e.isFromSource(InputDevice.SOURCE_JOYSTICK)&&(!active||!hasWindowFocus()))
+        if(!active||!hasWindowFocus()||!GamepadBindings.controllerMotion(e))
             return super.dispatchGenericMotionEvent(e);
-        if(e.isFromSource(InputDevice.SOURCE_JOYSTICK)&&e.getActionMasked()==MotionEvent.ACTION_CANCEL){
+        if(e.getActionMasked()==MotionEvent.ACTION_CANCEL){
             input.cancelMotion(e.getDeviceId(),e.getEventTime());
             if(display!=null)display.invalidate();
             return true;
         }
-        if(e.isFromSource(InputDevice.SOURCE_JOYSTICK)&& e.getActionMasked()==MotionEvent.ACTION_MOVE){
+        if(e.getActionMasked()==MotionEvent.ACTION_MOVE){
             InputDevice d=e.getDevice();
             InputDevice.MotionRange[] ranges=new InputDevice.MotionRange[PAD_AXES.length];
             if(d!=null)for(int i=0;i<PAD_AXES.length;i++){

@@ -292,6 +292,42 @@ public final class DirectLinkLoopbackCutTest {
             check(p.in.read()==-1,"second-round timeout closes wire");
         }
     }
+    static void goodRoundsRearmOnlyTheOutOfRoundBudget()throws Exception{
+        BackToBackCore core=new BackToBackCore();
+        DirectLinkOwner link=new DirectLinkOwner(core);
+        int[] pixels=new int[1];
+        try(Pair p=new Pair()){
+            check(link.start(1,0,p.channel),"start round validation link");
+            p.send(mode(1,true));
+            check(link.render(1,0,pixels,1)==DirectLinkOwner.PENDING,"first offer waits");
+            expect(p,DirectLinkOwner.MODE,1,1);
+            expect(p,DirectLinkOwner.OFFER,1,0x1122);
+            for(int round=1;round<=5;round++){
+                DirectLanWire.Event[] batch=new DirectLanWire.Event[round==1?1:6];
+                for(int i=0;i<batch.length-1;i++)batch[i]=new DirectLanWire.Event(DirectLinkOwner.ANSWER,1,round-1,0x9966,0);
+                batch[batch.length-1]=new DirectLanWire.Event(DirectLinkOwner.ANSWER,1,round,0x4500+round,0);
+                p.send(batch);
+                check(link.render(1,0,pixels,2+round)==DirectLinkOwner.PENDING&&link.running()
+                        &&core.accepts==round&&core.completions==round&&core.lastWord==0x4500+round,
+                        "stale answers across healthy clocks consumed one permanent failure budget");
+                DirectLanWire.Event offer=DirectLanWire.readEvent(p.in);
+                check(offer.kind==DirectLinkOwner.OFFER&&offer.epoch==1&&offer.round==round+1,
+                        "round after genuine native progress did not remain usable");
+            }
+            DirectLanWire.Event[] blocked=new DirectLanWire.Event[16];
+            java.util.Arrays.fill(blocked,new DirectLanWire.Event(DirectLinkOwner.ANSWER,1,5,0x9966,0));
+            blocked[10]=mode(1,true);
+            p.send(blocked);
+            check(link.render(1,0,pixels,9)==DirectLinkOwner.PENDING&&link.running()&&core.accepts==5,
+                    "15 refused frames retired a live clock");
+            p.send(new DirectLanWire.Event(DirectLinkOwner.ANSWER,1,5,0x9966,0));
+            check(link.render(1,0,pixels,10)==DirectLinkOwner.SOLO&&!link.running()&&core.accepts==5
+                    &&link.status().contains("fuera de ronda")&&core.cancels==1,
+                    "repeated MODE masked an uninterrupted burst of stale rounds");
+            check(p.in.read()==-1,"out-of-round flood did not retire the cable");
+        }
+    }
+
     static void bufferedAnswerGetsItsTurnAtDeadline(boolean answered)throws Exception{
         int[] pixels=new int[1];
         DirectLinkFrameExitTest.Core core=new DirectLinkFrameExitTest.Core();
@@ -1130,6 +1166,8 @@ public final class DirectLinkLoopbackCutTest {
     }
 
     public static void main(String[] args)throws Exception{
+        goodRoundsRearmOnlyTheOutOfRoundBudget();
+        System.out.println("PASS native round progress clears old refusals; repeated MODE does not hide an invalid burst");
         refusedOwnerPostReleasesOldAdmission();
         System.out.println("PASS rejected owner post retires its pending TCP admission and allows a fresh owner");
         lateWifiDisconnectKeepsObservedLoss();

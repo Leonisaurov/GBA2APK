@@ -53,6 +53,7 @@ public final class GamepadProfileTest {
         directionalCalibrationPrecision();
         keySourceOwnership();
         compositeMotionSource();
+        buttonSourceMotion();
         System.out.println("PASS "+checks+" gamepad checks");
     }
     private static void directionalCalibrationPrecision(){
@@ -104,6 +105,16 @@ public final class GamepadProfileTest {
         expect(state.frame()==(RIGHT|L));
         state.motionBatch(3,1,n->11,(n,ch)->0,1|16,L,R);
         expect(state.frame()==0);
+    }
+    private static void buttonSourceMotion(){
+        int gamepad=0x401,dpad=0x201,mouse=0x2002,touch=0x1002;
+        expect(GamepadProfile.buttonSourceCarriesMotion(gamepad,gamepad,dpad,true));
+        expect(GamepadProfile.buttonSourceCarriesMotion(gamepad|dpad,gamepad,dpad,true));
+        expect(!GamepadProfile.buttonSourceCarriesMotion(gamepad,gamepad,dpad,false));
+        expect(!GamepadProfile.buttonSourceCarriesMotion(dpad,gamepad,dpad,true));
+        expect(!GamepadProfile.buttonSourceCarriesMotion(mouse,gamepad,dpad,true));
+        expect(!GamepadProfile.buttonSourceCarriesMotion(gamepad|mouse,gamepad,dpad,true));
+        expect(!GamepadProfile.buttonSourceCarriesMotion(gamepad|touch,gamepad,dpad,true));
     }
     private static void keySourceOwnership(){
         expect(!GamepadProfile.remappableKey(true,false,false,true)); // composite keyboard arrow

@@ -177,6 +177,30 @@ final class GamepadBindings {
                         }).setNegativeButton("Cancelar",null).show());
                 }))));
     }
+    static boolean controllerMotion(MotionEvent event){
+        if(event.isFromSource(InputDevice.SOURCE_JOYSTICK))return true;
+        return calibratedButtonMotion(event.getDevice(),event.getSource());
+    }
+    static boolean calibratedButtonMotion(InputDevice device,int source){
+        if(!GamepadProfile.buttonSourceCarriesMotion(source,InputDevice.SOURCE_GAMEPAD,
+                InputDevice.SOURCE_DPAD,enabled(device)&&isPad(device)))return false;
+        // Button-source MOVE is only real gamepad motion when Android
+        // advertises a supported, usable axis for that exact source.
+        for(InputDevice.MotionRange range:device.getMotionRanges()){
+            if(range.getSource()!=source)continue;
+            switch(range.getAxis()){
+                case MotionEvent.AXIS_X: case MotionEvent.AXIS_Y:
+                case MotionEvent.AXIS_HAT_X: case MotionEvent.AXIS_HAT_Y:
+                    if(GamepadProfile.directionalRangeUsable(range.getMin(),range.getMax(),range.getFlat()))return true;
+                    break;
+                case MotionEvent.AXIS_LTRIGGER: case MotionEvent.AXIS_RTRIGGER:
+                case MotionEvent.AXIS_BRAKE: case MotionEvent.AXIS_GAS:
+                    if(GamepadProfile.triggerRangeUsable(range.getMin(),range.getMax(),range.getFlat()))return true;
+                    break;
+            }
+        }
+        return false;
+    }
     static InputDevice.MotionRange motionRange(InputDevice device,int axis,int source){
         // A queued report can arrive before the device-change callback.
         if(!enabled(device))return null;
@@ -218,7 +242,7 @@ final class GamepadBindings {
             KeyEvent.KEYCODE_BUTTON_L2,KeyEvent.KEYCODE_BUTTON_R2);
         AlertDialog chooser=new AlertDialog(activity){
             @Override public boolean dispatchGenericMotionEvent(MotionEvent e){
-                if(!e.isFromSource(InputDevice.SOURCE_JOYSTICK)||
+                if(!controllerMotion(e)||
                    !ownsEvent(pad,e.getDevice(),e.getDeviceId()))
                     return super.dispatchGenericMotionEvent(e);
                 if(!captureReady(this,pad))return super.dispatchGenericMotionEvent(e);

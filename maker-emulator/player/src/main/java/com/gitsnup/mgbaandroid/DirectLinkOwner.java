@@ -198,6 +198,10 @@ final class DirectLinkOwner {
                 if(++bad>=MAX_BAD)return fail("Demasiados paquetes de cable fuera de ronda");
                 continue;
             }
+            // Limit an uninterrupted run of rejected serial packets. A
+            // valid current-round packet admitted by native demonstrates
+            // progress; unrelated MODE repeats do not replenish the budget.
+            bad=0;
             // Native may finish this clock and start the next one in the
             // same work slice, returning WAIT without a YIELD or a frame.
             // Only an accepted host answer ends its wait budget.
