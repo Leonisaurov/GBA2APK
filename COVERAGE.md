@@ -527,3 +527,15 @@ prioridad, el fondo que aparece por píxeles transparentes, referencia afín
 horizontal negativa, desborde con y sin wrap, y escrituras ARM/Thumb en
 visible o HBlank. No mide eventos dentro de una sola línea ni introduce
 código de juego o cambios en la temporización.
+
+### Límite de caracteres del fondo de texto
+
+`check-text-character-aperture-mgba.sh` comprueba el límite de 64 KiB
+para los píxeles de un carácter de BG de texto. Cada cuadro alterna
+caracteres inmediatamente a ambos lados del límite, con colores señuelo
+en el principio de BG y el principio de OBJ. La prueba cubre los cuatro BG,
+4 y 8 bpp, las cuatro combinaciones de inversión y un cambio de base
+por escritura ARM/Thumb durante visible u HBlank. El oráculo compara
+512 cuadros (19 660 800 píxeles por motor) en modo 0 con desplazamiento
+horizontal alineado y sin ventanas. No cambia la selección de mapas de
+pantalla, el bus de VRAM, OBJ ni los fondos afines.

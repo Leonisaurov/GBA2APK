@@ -3878,7 +3878,10 @@ public final class Game {
                 int page=(xx>>>8)+(yy>>>8)*(cols>>>8), idx=((yy&255)>>>3)*32+((xx&255)>>>3);
                 int tile=videoHalf(video,(screen+page*0x800+idx*2)&0xffff);
                 int tx=xx&7,ty=yy&7;if((tile&1024)!=0)tx=7-tx;if((tile&2048)!=0)ty=7-ty;
-                int a=(chr+(tile&1023)*(deep?64:32)+ty*(deep?8:4)+(deep?tx:tx/2))&0xffff;
+                int a=chr+(tile&1023)*(deep?64:32)+ty*(deep?8:4)+(deep?tx:tx/2);
+                // A text character outside the BG aperture supplies no
+                // pixels; it neither wraps to BG tile zero nor reads OBJ.
+                if(a>=0x10000)continue;
                 int value=videoByte(video,a); if(!deep)value=(value>>((tx&1)*4))&15;
                 if(value!=0){int index=deep?value:(tile>>>12)*16+value;pixel(x,y,raw16(colors,index*2),p);}
             }

@@ -74,6 +74,7 @@ case $mode in
             oracle obj-mosaic-width-mgba.c detached-obj-mosaic-width.js
             oracle display-mode-crossing-mgba.c detached-display-mode-crossing.js
             oracle text-affine-crossing-mgba.c detached-text-affine-crossing.js
+            oracle text-character-aperture-mgba.c detached-text-character-aperture.js
         fi
         echo 'PASS detached stock PPU matrix';;
 esac
