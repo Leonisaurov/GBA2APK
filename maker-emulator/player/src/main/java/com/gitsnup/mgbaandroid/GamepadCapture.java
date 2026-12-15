@@ -95,14 +95,23 @@ final class GamepadCapture {
             if(code>=0)committed=true;
             return code;
         }
+        private void fenceCanceledAlias(int code,long time,boolean canceled){
+            if(!canceled||keys.key!=code||keys.downTime!=time)return;
+            int side=code==leftKey?Trigger.LEFT:code==rightKey?Trigger.RIGHT:0;
+            // These are two reports of the same physical gesture. If the
+            // digital report is canceled, drain its active analog alias too.
+            if((triggers.held()&side)!=0)ambiguous=true;
+        }
         void down(int code,long time,int repeats,boolean canceled){
             if(committed)return;
+            fenceCanceledAlias(code,time,canceled);
             keys.down(code,time,repeats,canceled);
             inspect();result(-1);
         }
         int up(int code,long time,boolean canceled){
             if(committed)return -1;
             inspect();
+            fenceCanceledAlias(code,time,canceled);
             return result(keys.up(code,time,canceled)?code:-1);
         }
         int sample(long time,float left,float right){

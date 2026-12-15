@@ -20,6 +20,11 @@ final class DirectLanInvitationActions {
             if(stillUsable.getAsBoolean())action.run();
         });
     }
+    static void leaveCable(DirectLanWire wire,BooleanSupplier leftByUser){
+        // Receive-side loss may be visible before the queued button
+        // callback. Do not revoke the owner's still-pending loss notice.
+        if(!wire.isClosed()&&!leftByUser.getAsBoolean())wire.close();
+    }
     /** UI-owned handle; removes the queued task without disturbing active I/O. */
     static final class WorkSlot {
         private final java.util.concurrent.ThreadPoolExecutor executor;

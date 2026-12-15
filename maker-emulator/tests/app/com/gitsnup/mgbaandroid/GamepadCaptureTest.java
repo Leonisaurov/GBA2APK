@@ -66,7 +66,30 @@ public final class GamepadCaptureTest {
         mixedTransportChords();
         analogHysteresisChords();
         rejectedAnalogChordCannotCaptureDigitalAlias();
+        canceledDigitalAliasCannotCaptureAnalogRelease();
         System.out.println("PASS remap cancellation, orphan release, exact downTime, focus reset and one-shot; checks="+checks);
+    }
+    private static void canceledDigitalAliasCannotCaptureAnalogRelease(){
+        int L2=104,R2=105;
+        for(boolean cancelDown:new boolean[]{false,true}){
+            GamepadCapture.Mixed m=new GamepadCapture.Mixed(1400,L2,R2);
+            m.sample(1401,0,0);
+            m.down(L2,1402,0,false);
+            check(m.sample(1403,1,0)<0,"held trigger cannot bind");
+            if(cancelDown)m.down(L2,1402,1,true);
+            else check(m.up(L2,1402,true)<0,"canceled digital alias cannot bind");
+            check(m.sample(1404,0,0)<0,"analog release cannot revive canceled digital alias");
+            check(m.sample(1405,1,0)<0&&m.sample(1406,0,0)==L2,
+                "new trigger gesture can bind after cancellation drains both streams");
+        }
+
+        GamepadCapture.Mixed m=new GamepadCapture.Mixed(1450,L2,R2);
+        m.sample(1451,0,0);
+        m.down(R2,1452,0,false);
+        m.sample(1453,0,1);
+        check(m.up(R2,1451,true)<0,"older canceled release cannot bind");
+        m.down(L2,1451,0,true);
+        check(m.sample(1454,0,0)==R2,"stale or unrelated cancellation cannot suppress a valid alias");
     }
     private static void rejectedAnalogChordCannotCaptureDigitalAlias(){
         int L2=104,R2=105,A=96;

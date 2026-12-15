@@ -120,7 +120,11 @@ final class DirectLanPanel {
     }
     void showMenu(){
         if(!foreground())return;
-        if(channel!=null&&channel.isClosed())stop();
+        if(channel!=null&&channel.isClosed()){
+            // Retire only the stale presentation. The core owner keeps its
+            // ticket and observes the already-published transport loss.
+            channel=null;admission=null;dismiss();
+        }
         if(channel!=null||attempt!=null){
             DirectLanWire shownWire=channel;
             Attempt shownAttempt=attempt;
@@ -307,7 +311,7 @@ final class DirectLanPanel {
         Attempt p=attempt;attempt=null;if(p!=null)p.stop();
         DirectLanWire w=channel;channel=null;admission=null;
         if(w!=null){
-            if(requested){if(!peer.leftByUser())w.close();}
+            if(requested){DirectLanInvitationActions.leaveCable(w,peer::leftByUser);}
             else{w.close();peer.stopped();}
         }
         dismiss();

@@ -1024,7 +1024,35 @@ public final class DirectLinkLoopbackCutTest {
         }
     }
 
+    // A Disconnect button can have been shown just before TCP reports EOF.
+    // Unlike an ordinary voluntary leave, it must not revoke the already
+    // interrupted owner ticket and hide its pending unexpected-loss reason.
+    static void lateWifiDisconnectKeepsObservedLoss()throws Exception {
+        Core core=new Core();
+        DirectLinkOwner owner=new DirectLinkOwner(core);
+        int[] localLeaves={0};
+        try(Pair old=new Pair();Pair fresh=new Pair()){
+            ready(owner,old,0);
+            old.peer.shutdownOutput();
+            old.awaitClosed();
+            DirectLanInvitationActions.leaveCable(old.wire,()->{
+                localLeaves[0]++;owner.stopByUser();return true;
+            });
+            check(localLeaves[0]==0,"late Wi-Fi Disconnect relabeled an observed remote TCP cut as a voluntary leave");
+            check(owner.render(1,0,new int[1],10)==DirectLinkOwner.SOLO&&!owner.running()&&core.cancels==1
+                    &&owner.status().contains("Se perdió la conexión"),"core did not retain its unexpected-loss reason");
+            ready(owner,fresh,11);
+            DirectLanInvitationActions.leaveCable(fresh.wire,()->{
+                localLeaves[0]++;owner.stopByUser();return true;
+            });
+            check(localLeaves[0]==1&&core.cancels==2&&fresh.in.read()==-1
+                    &&owner.status().contains("Saliste de Link"),"actual voluntary Disconnect lost its distinct reason");
+        }
+    }
+
     public static void main(String[] args)throws Exception{
+        lateWifiDisconnectKeepsObservedLoss();
+        System.out.println("PASS late Wi-Fi Disconnect preserves observed loss; live Disconnect remains voluntary");
         finDuringModeSamplingCannotReadyNativePeer();
         System.out.println("PASS FIN during mode sampling cannot make a retired wire ready in native");
         hostFinAfterPollDoesNotApplyBufferedAnswer();
