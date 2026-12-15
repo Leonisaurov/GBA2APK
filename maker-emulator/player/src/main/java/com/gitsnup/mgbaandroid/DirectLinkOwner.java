@@ -202,6 +202,10 @@ final class DirectLinkOwner {
         return true;
     }
     private boolean flushForClock(long nowMs) {
+        // The reader can observe EOF while native accepts an inbound clock.
+        // Retire before taking its queued reply: taken is how the guest
+        // native state records that its answer left the owner.
+        if(channel.isClosed())return fail(TRANSPORT_LOST);
         // A guest reply belongs to the OFFER we already accepted. Native
         // yields without advancing that clock until its queued reply is taken.
         // A host has no such reply, so never send a new offer after peer exit.

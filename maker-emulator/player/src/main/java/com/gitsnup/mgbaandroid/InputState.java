@@ -9,7 +9,7 @@ public final class InputState {
     private static final int H=RIGHT|LEFT,V=UP|DOWN,ALL_AXES=0x3f;
     private final Map<Integer,Integer> touch=new HashMap<>();
     private final Map<Long,Integer> key=new HashMap<>();
-    private final Map<Long,Long> heldHidGesture=new HashMap<>();
+    private final Map<Long,Long> heldHidGesture=new HashMap<>(),heldFallbackGesture=new HashMap<>();
     // Replayed initial DOWN must not start an already completed press again.
     private final Map<Long,Long> completedHidGesture=new LinkedHashMap<>();
     // Bounded retirement history survives UI focus clears. Android reuses device IDs.
@@ -99,7 +99,26 @@ public final class InputState {
         if(downTime<=hidWindowSince)return false;
         Long retired=retiredHidBefore.get(device);
         if(retired!=null&&downTime<retired)return false;
+        long identity=keyIdentity(device,code);
+        Long live=heldFallbackGesture.get(identity);
+        if(bit==0){
+            if(live==null||downTime!=live)return false;
+            heldFallbackGesture.remove(identity);
+        }else{
+            if(live!=null&&downTime<=live)return false;
+            heldFallbackGesture.put(identity,downTime);
+        }
         key(device,code,bit);
+        return true;
+    }
+
+    // Resolve UP from its accepted DOWN, not the current device/source.
+    // A pad may become classifiable as HID after a fallback DOWN was accepted.
+    synchronized boolean consumeOwnedRelease(int device,int code,long downTime,boolean canceled){
+        if(consumeHeldHidRelease(device,code,downTime,canceled))return true;
+        if(!heldFallbackGesture.containsKey(keyIdentity(device,code)))return false;
+        fallbackKey(device,code,downTime,0);
+        // Even an older foreign UP must not fall through to another mapping.
         return true;
     }
 
@@ -131,7 +150,9 @@ public final class InputState {
             if(retired!=null&&downTime<retired)return false;
             Long completed=completedHidGesture.get(identity);
             if(completed!=null&&downTime<=completed)return false;
-            if(repeat!=0||bit==0||(live!=null&&downTime<=live))return false;
+            Long fallback=heldFallbackGesture.get(identity);
+            if(repeat!=0||bit==0||(live!=null&&downTime<=live)||(fallback!=null&&downTime<=fallback))return false;
+            heldFallbackGesture.remove(identity);
             // The aggregate bit may already be held by another source. Keep
             // this short button press owned by its pad in case the first
             // source is removed before the next frame. Direction arbitration
@@ -300,6 +321,7 @@ public final class InputState {
     public synchronized void disconnect(int device) {
         key.entrySet().removeIf(e->(int)(e.getKey()>>32)==device);
         heldHidGesture.keySet().removeIf(identity->(int)(identity>>32)==device);
+        heldFallbackGesture.keySet().removeIf(identity->(int)(identity>>32)==device);
         completedHidGesture.keySet().removeIf(identity->(int)(identity>>32)==device);
         pendingHidActive.keySet().removeIf(identity->(int)(identity>>32)==device);
         pendingHidReleased.keySet().removeIf(identity->(int)(identity>>32)==device);
@@ -313,7 +335,7 @@ public final class InputState {
         clear();
     }
     public synchronized void clear(){
-        touch.clear();key.clear();heldHidGesture.clear();canceledMotionAt.clear();lastMotionTimes.clear();axis.clear();hat.clear();physicalTriggers.clear();mappedTriggers.clear();pendingDevices.clear();pendingMotion.clear();pendingHidActive.clear();pendingHidReleased.clear();held=pendingTouch=0;
+        touch.clear();key.clear();heldHidGesture.clear();heldFallbackGesture.clear();canceledMotionAt.clear();lastMotionTimes.clear();axis.clear();hat.clear();physicalTriggers.clear();mappedTriggers.clear();pendingDevices.clear();pendingMotion.clear();pendingHidActive.clear();pendingHidReleased.clear();held=pendingTouch=0;
     }
     public synchronized int frame(){
         // Presses shorter than a render clock tick still affect one guest frame.

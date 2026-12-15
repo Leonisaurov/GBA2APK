@@ -40,6 +40,7 @@ public final class GamepadHeldGestureTest {
         releaseWithoutSourceOrMapping();
         fallbackDownDuringOwnedGesture();
         untaggedKeyAfterDisconnectOrFocus();
+        fallbackDownRecognizedAsHidAtRelease();
         System.out.println("PASS gamepad held gesture ownership on logically recycled IDs");
     }
     private static void sharedButtonAtDisconnect(){
@@ -199,6 +200,30 @@ public final class GamepadHeldGestureTest {
             "fresh keyboard input works after refocus for both devices");
         require(!s.fallbackKey(8,96,132,0)&&s.frame()==(L|A),"old fallback release cannot affect refocused keys");
         require(s.fallbackKey(8,96,141,0)&&s.frame()==A,"refocused keyboard release survives the fence");
+    }
+    private static void fallbackDownRecognizedAsHidAtRelease(){
+        InputState s=new InputState();
+        s.touch(1,L);
+        require(s.fallbackKey(7,96,100,A)&&s.fallbackKey(8,96,101,R),"fallback and independent keyboard");
+        require(s.frame()==(A|L|R),"initial source-less button reached the game");
+        require(!s.hidKey(7,96,100,true,0,false,B)&&s.frame()==(A|L|R),
+            "metadata changing mid-gesture must not silently remap the held button");
+        require(s.consumeOwnedRelease(7,96,99,false)&&s.frame()==(A|L|R),
+            "a stale HID-classified UP is consumed without clearing the fallback gesture");
+        require(s.consumeOwnedRelease(7,96,100,false)&&s.frame()==(L|R),
+            "matching HID-classified UP clears original fallback gesture");
+        require(s.fallbackKey(7,96,110,A)&&s.frame()==(A|L|R),"fresh fallback press at same address");
+        require(s.hidKey(7,96,111,true,0,false,B)&&s.frame()==(B|L|R),
+            "genuinely new HID gesture still uses remapping");
+        require(s.consumeOwnedRelease(7,96,110,false)&&s.frame()==(B|L|R),
+            "former fallback release cannot clear new HID press");
+        require(s.consumeOwnedRelease(7,96,111,false)&&s.frame()==(L|R),"new HID releases normally");
+        require(s.fallbackKey(7,96,120,A),"device optionally starts in fallback again");
+        s.disconnect(7,121);
+        require(!s.consumeOwnedRelease(7,96,120,false)&&s.frame()==(L|R),"device retirement clears fallback owner");
+        require(s.fallbackKey(7,96,121,A)&&s.frame()==(A|L|R),"replacement pad works");
+        s.clearAt(122);
+        require(!s.consumeOwnedRelease(7,96,121,false)&&s.frame()==0,"focus resets fallback owner");
     }
     private static void fallbackDownDuringOwnedGesture(){
         InputState old=new InputState();

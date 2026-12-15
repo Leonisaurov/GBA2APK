@@ -722,7 +722,66 @@ public final class DirectLinkLoopbackCutTest {
         }
     }
 
+    // Involuntary close after a guest accepted a real, typed OFFER
+    // but before the owner drains the corresponding native ANSWER.
+    static final class CloseDuringGuestAccept extends Core {
+        Pair drop;
+        boolean answerQueued;
+        int pulledAnswers;
+        @Override public boolean accept(long h,long g,DirectLinkOwner.Packet packet){
+            if(g!=generation||packet.kind!=DirectLinkOwner.OFFER||packet.round!=1)return false;
+            accepts++;answerQueued=true;
+            if(drop!=null){
+                Pair old=drop;
+                drop=null;
+                try{old.peer.shutdownOutput();old.awaitClosed();}
+                catch(Exception e){throw new AssertionError("TCP FIN did not reach the production reader",e);}
+            }
+            return true;
+        }
+        @Override public boolean take(long h,long[] e){
+            if(!answerQueued)return false;
+            answerQueued=false;pulledAnswers++;
+            e[0]=generation;e[1]=1;e[2]=0x2468;e[3]=DirectLinkOwner.ANSWER;e[4]=2;
+            return true;
+        }
+        @Override public void cancel(long h){answerQueued=false;super.cancel(h);}
+    }
+    static void guestCutBetweenNativeAcceptAndAnswerDrain()throws Exception {
+        CloseDuringGuestAccept core=new CloseDuringGuestAccept();
+        DirectLinkOwner link=new DirectLinkOwner(core);
+        try(Pair cut=new Pair(); Pair replacement=new Pair()){
+            check(link.start(1,1,cut.channel),"guest failed to take the first reservation");
+            cut.send(new DirectLanWire.Event(DirectLinkOwner.MODE,1,0,1,0),
+                     new DirectLanWire.Event(DirectLinkOwner.OFFER,1,1,0x1357,2));
+            core.drop=cut;
+            check(link.render(1,0,new int[1],0)==DirectLinkOwner.SOLO&&!link.running()
+                    &&core.accepts==1&&core.work==0&&core.cancels==1,
+                    "old guest did not retire before advancing the accepted clock");
+            check(core.pulledAnswers==0&&!core.answerQueued
+                    &&link.status().contains("Se perdió la conexión"),
+                    "owner drained an accepted guest answer after observing transport loss");
+            check(link.render(1,0,new int[1],1)==DirectLinkOwner.SOLO&&core.begins==1,
+                    "retired guest started a new reservation without a separate offer");
+            check(link.start(1,1,replacement.channel),"fresh guest admission failed");
+            cut.channel.close();
+            replacement.send(new DirectLanWire.Event(DirectLinkOwner.MODE,1,0,1,0),
+                             new DirectLanWire.Event(DirectLinkOwner.OFFER,1,1,0x1379,2));
+            check(link.render(1,0,new int[1],2)==DirectLinkOwner.PENDING&&link.running()
+                    &&core.accepts==2&&core.pulledAnswers==1&&core.work==1&&core.cancels==1,
+                    "old guest loss prevented the independent admission and reply");
+            expect(replacement,DirectLinkOwner.MODE,1,1);
+            DirectLanWire.Event reply=DirectLanWire.readEvent(replacement.in);
+            check(reply.kind==DirectLinkOwner.ANSWER&&reply.epoch==1&&reply.round==1
+                    &&reply.word==0x2468&&reply.baud==2,"fresh guest did not send exactly the expected answer");
+            link.stop();
+            check(core.cancels==2&&replacement.in.read()==-1,"replacement did not close independently");
+        }
+    }
+
     public static void main(String[] args)throws Exception{
+        guestCutBetweenNativeAcceptAndAnswerDrain();
+        System.out.println("PASS guest never drains a native answer after the receive-side TCP cut; a fresh admission replies");
         peerFinDuringFinalAuthorizationCannotPublishAdmission();
         System.out.println("PASS Link rejects actual TCP FIN during final authorization before publishing pacing");
         canceledLanWorkDoesNotOccupyTheOnlyWaitingSlot();

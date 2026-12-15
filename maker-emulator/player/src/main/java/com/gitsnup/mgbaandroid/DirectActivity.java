@@ -505,7 +505,7 @@ public final class DirectActivity extends Activity implements InputManager.Input
         if((action!=KeyEvent.ACTION_DOWN&&action!=KeyEvent.ACTION_UP)||!active||!hasWindowFocus())
             return super.dispatchKeyEvent(e);
         if(action==KeyEvent.ACTION_UP&&
-                input.consumeHeldHidRelease(e.getDeviceId(),e.getKeyCode(),e.getDownTime(),e.isCanceled())){
+                input.consumeOwnedRelease(e.getDeviceId(),e.getKeyCode(),e.getDownTime(),e.isCanceled())){
             if(display!=null)display.invalidate();
             return true;
         }
