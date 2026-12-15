@@ -65,6 +65,7 @@ case $mode in
             node "$here/detached-thumb-bl-pair-stock.js" "$core"
             node "$here/detached-arm-multiple-user-bank-stock.js" "$core"
             node "$here/detached-arm-str-pc-stock.js" "$core"
+            node "$here/detached-unaligned-load-stock.js" "$core"
             node "$here/detached-bios-dynamic-copy-source.js"
         fi
         echo 'PASS detached stock CPU/BIOS matrix';;

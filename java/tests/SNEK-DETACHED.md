@@ -24,6 +24,22 @@ observed first movement was JVM F231 / mGBA F239, and reset on the Up path
 JVM F376 / mGBA F398. This regression
 does not claim other paths, the full game or Android packaging.
 
+## From an egg to a saved record
+
+Run the same command with `--record` before the ROM path (Java 11+ for
+this extra probe). Two new cold games are identical until one turns toward
+the egg; only that game eats and grows from four to five segments, and it
+reports a record of 8 rather than 4 after the two games collide. A second
+JVM opens the ordinary SRAM regions and starts new four-segment boards;
+only the record differs in the HUD. No checkpoint or resumed board is
+used. With the pinned mGBA core, the test also opens the two JVM saves in
+stock. It matches the record-difference pixels in the HUD and refuses
+32 KiB conversion if Java wrote anything beyond that aperture.
+The separate stock run can reach the same results by turning upon the
+same tiles, not on the same frames. This does not prove timing parity
+or Android save behavior. All generated ROM copies, classes, screen
+captures and SRAM are temporary; nothing ships with the source.
+
 ## Separate no-input phase comparison
 
 A separate cold no-input probe crossed the former detached asset stop at
