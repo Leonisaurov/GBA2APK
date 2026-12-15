@@ -130,7 +130,14 @@ final class GamepadCapture {
         }
         void cancelMotion(long time){
             if(committed)return;
-            triggers.cancel(time);result(-1);
+            int held=triggers.held();
+            if(!triggers.cancel(time))return;
+            int keySide=keys.key==leftKey?Trigger.LEFT:keys.key==rightKey?Trigger.RIGHT:0;
+            // Android can report a trigger as an axis and a key. Canceling
+            // the axis must not let the other lane commit that same press.
+            // A digital press that started after the cancel is independent.
+            if((held&keySide)!=0&&keys.downTime<=time)ambiguous=true;
+            result(-1);
         }
     }
 
@@ -146,12 +153,13 @@ final class GamepadCapture {
             ready=active=physicalHeld=0;blocked=false;leftTime=rightTime=cutoff;
             leftLevel=rightLevel=Float.NaN;
         }
-        void cancel(long eventTime){
+        boolean cancel(long eventTime){
             // A queued cancellation predating either newer trigger stream
             // cannot invalidate that newer gesture.
-            if(committed||eventTime<=canceledAt||eventTime<Math.max(leftTime,rightTime))return;
+            if(committed||eventTime<=canceledAt||eventTime<Math.max(leftTime,rightTime))return false;
             canceledAt=eventTime;
             reset(eventTime);
+            return true;
         }
         private int held(){return physicalHeld;}
         int sample(long time,float left,float right){

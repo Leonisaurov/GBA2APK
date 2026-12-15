@@ -67,6 +67,7 @@ public final class GamepadCaptureTest {
         analogHysteresisChords();
         rejectedAnalogChordCannotCaptureDigitalAlias();
         canceledDigitalAliasCannotCaptureAnalogRelease();
+        canceledMotionCannotCaptureDigitalAlias();
         lostChordReleaseDoesNotLockChooser();
         System.out.println("PASS remap cancellation, orphan release, exact downTime, focus reset and one-shot; checks="+checks);
     }
@@ -113,6 +114,43 @@ public final class GamepadCaptureTest {
         check(m.up(R2,1451,true)<0,"older canceled release cannot bind");
         m.down(L2,1451,0,true);
         check(m.sample(1454,0,0)==R2,"stale or unrelated cancellation cannot suppress a valid alias");
+    }
+    private static void canceledMotionCannotCaptureDigitalAlias(){
+        final int L2=104,R2=105,A=96;
+        for(boolean left:new boolean[]{true,false}){
+            final int key=left?L2:R2;
+            final float l=left?1:0, r=left?0:1;
+            GamepadCapture.Mixed m=new GamepadCapture.Mixed(1700,L2,R2);
+            m.sample(1701,0,0);
+            m.down(key,1702,0,false);
+            m.sample(1703,l,r);
+            m.cancelMotion(1704);
+            check(m.up(key,1702,false)<0,"digital release revived canceled motion alias");
+            m.cancelMotion(1704);
+            check(m.sample(1705,0,0)<0,"complete neutral is not a new press");
+            m.down(key,1706,0,false);
+            check(m.up(key,1706,false)==key,"fresh digital trigger must remain capturable");
+
+            m=new GamepadCapture.Mixed(1750,L2,R2);
+            m.sample(1751,0,0);
+            m.down(key,1752,0,false);
+            m.sample(1753,l,r);
+            m.cancelMotion(1752);
+            check(m.up(key,1752,false)==key,"stale motion cancel must preserve fresh trigger");
+
+            m=new GamepadCapture.Mixed(1800,L2,R2);
+            m.sample(1801,0,0);
+            m.sample(1802,l,r);
+            m.down(key,1804,0,false);
+            m.cancelMotion(1803);
+            check(m.up(key,1804,false)==key,"motion cancel precedes this later digital press");
+        }
+
+        GamepadCapture.Mixed m=new GamepadCapture.Mixed(1900,L2,R2);
+        m.sample(1901,0,0);
+        m.down(A,1902,0,false);
+        m.cancelMotion(1903);
+        check(m.up(A,1902,false)==A,"motion cancel without held trigger cannot eat a digital button");
     }
     private static void rejectedAnalogChordCannotCaptureDigitalAlias(){
         int L2=104,R2=105,A=96;

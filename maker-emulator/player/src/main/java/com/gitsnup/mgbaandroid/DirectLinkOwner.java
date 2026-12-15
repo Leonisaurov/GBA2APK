@@ -198,7 +198,12 @@ final class DirectLinkOwner {
                 if(!mode())return false;
                 continue;
             }
-            if(!linked || p.kind!=(role==0?ANSWER:OFFER) || !api.accept(core,nativeGeneration,p)){
+            boolean accepted=linked && p.kind==(role==0?ANSWER:OFFER) && api.accept(core,nativeGeneration,p);
+            // A native round check can return after the reader has retired
+            // the wire. Do not report a stale-round limit or publish progress
+            // from that closed session.
+            if(channel.isClosed())return fail(TRANSPORT_LOST);
+            if(!accepted){
                 if(++bad>=MAX_BAD)return fail("Demasiados paquetes de cable fuera de ronda");
                 continue;
             }

@@ -1252,7 +1252,41 @@ public final class DirectLinkLoopbackCutTest {
         }
     }
 
+    // Close the real wire during the final native rejection. The same
+    // rejection on a live wire must still exhaust the round budget.
+    static void finDuringRejectedNativeAnswer(boolean cut)throws Exception {
+        try(Pair p=new Pair()){
+            Core core=new Core(){
+                @Override public boolean accept(long h,long g,DirectLinkOwner.Packet packet){
+                    if(++accepts==16 && cut){
+                        try{p.peer.shutdownOutput();p.awaitClosed();}
+                        catch(Exception e){throw new AssertionError("FIN during native rejection",e);}
+                    }
+                    return false;
+                }
+            };
+            DirectLinkOwner link=new DirectLinkOwner(core);
+            ready(link,p,0);
+            p.send(mode(1,true));
+            check(link.render(1,0,new int[1],1)==DirectLinkOwner.PENDING&&link.running(),"link mode did not settle");
+            DirectLanWire.Event stale=new DirectLanWire.Event(DirectLinkOwner.ANSWER,1,1,0x2345,0);
+            DirectLanWire.Event[] rejects=new DirectLanWire.Event[16];
+            java.util.Arrays.fill(rejects,stale);
+            p.send(rejects);
+            int slices=core.work;
+            check(link.render(1,0,new int[1],2)==DirectLinkOwner.SOLO&&!link.running()
+                    &&core.accepts==16&&core.work==slices&&core.cancels==1,
+                    "last rejected answer did not retire exactly once before more native work");
+            check(link.status().contains(cut?"Se perdió la conexión":"fuera de ronda"),
+                    "native round limit masked an observed transport cut (or live limit changed): "+link.status());
+            check(p.in.read()==-1,"retired wire did not close");
+        }
+    }
+
     public static void main(String[] args)throws Exception{
+        finDuringRejectedNativeAnswer(true);
+        finDuringRejectedNativeAnswer(false);
+        System.out.println("PASS FIN during final native answer rejection preserves transport cause; live budget still applies");
         tcpLossDuringEndModeCheckKeepsTransportCause();
         System.out.println("PASS TCP loss during the END mode sample preserves its reason without disturbing new admission");
         goodRoundsRearmOnlyTheOutOfRoundBudget();
