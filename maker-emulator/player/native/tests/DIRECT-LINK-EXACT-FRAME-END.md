@@ -30,3 +30,11 @@ RESULT actual=4 missing_frame_result=0 legal_end_only=120390 normal_link_frames=
 The JNI check compares the delivered array to the actual copied frame and
 verifies that the completed frame is returned exactly once. The Java owner test
 checks one old-epoch mode exit, same-wire reentry, refusal and disconnect cases.
+
+The optional JVM run also opens a real localhost TLS session with a temporary
+certificate and a single explicit test approval. The real Java owner publishes
+frame 4 from the same native step, then the peer observes MODE ready in epoch 1,
+one MODE exit in epoch 1, and the idle MODE in epoch 2 on the original TLS
+connection. A subsequent typed marker proves wire ordering and detects
+duplicate terminal notifications. This does not exercise Android networking
+or physical Link hardware.

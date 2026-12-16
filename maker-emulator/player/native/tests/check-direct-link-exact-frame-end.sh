@@ -47,7 +47,10 @@ if [[ -n ${JNI_HEADERS:-} ]]; then
         "$MGBA_HOST/libmgba.a" -pthread -lm -o "$work/frame-end.so"
     src=../../src/main/java/com/gitsnup/mgbaandroid
     "${JAVA:-java}" -m jdk.compiler/com.sun.tools.javac.Main -source 8 -target 8 -d "$work" \
-        "$src"/DirectLink{Owner,Native}.java DirectLinkExactFrameEndTest.java
+        "$src"/DirectLink{Owner,Native}.java "$src"/DirectLan{Tls,Wire,Channel}.java \
+        DirectLinkExactFrameEndTest.java
+    "${KEYTOOL:-keytool}" -genkeypair -keyalg RSA -keysize 2048 -alias test -dname CN=MakerFrameBoundary \
+        -validity 1 -storetype PKCS12 -keystore "$work/key.p12" -storepass lab-only-password >/dev/null 2>&1
     timeout 20 "${JAVA:-java}" -ea -cp "$work" com.gitsnup.mgbaandroid.DirectLinkExactFrameEndTest \
-        "$work/frame-end.so" "$work/control.gba" | grep -o 'PASS exact JNI.*'
+        "$work/frame-end.so" "$work/control.gba" "$work/key.p12" | grep -o 'PASS exact .*'
 fi

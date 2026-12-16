@@ -39,6 +39,7 @@ public final class GamepadHeldGestureTest {
         repeatedCompletedDown();
         touchAfterPadDetach();
         replacementDownAfterMissingUp();
+        fallbackReplacementAfterMissingHidUp();
         releaseWithoutSourceOrMapping();
         fallbackDownDuringOwnedGesture();
         untaggedKeyAfterDisconnectOrFocus();
@@ -191,7 +192,7 @@ public final class GamepadHeldGestureTest {
         InputState s=new InputState();
         require(s.hidKey(7,96,100,true,0,false,B)&&s.frame()==B,"old remapped pad was recognized");
         s.disconnect(7,120);
-        require(!s.consumeHeldHidFallbackDown(7,96,100,false),"old pad no longer owns the gesture");
+        require(!s.consumeHeldHidFallbackDown(7,96,100,0,false),"old pad no longer owns the gesture");
         require(!s.fallbackKey(7,96,100,A)&&s.frame()==0,"source-less old DOWN cannot become a keyboard tap");
         require(s.fallbackKey(8,96,100,L)&&s.frame()==L,"retirement does not fence another keyboard");
         require(s.fallbackKey(7,96,120,R)&&s.frame()==(R|L),"same-millisecond new device input remains usable");
@@ -290,21 +291,32 @@ public final class GamepadHeldGestureTest {
         s.hidKey(7,96,101,true,0,false,B);
         s.key(8,32,L);
         require(s.frame()==(B|L),"pad and keyboard held");
-        require(s.consumeHeldHidFallbackDown(7,96,101,false)&&s.frame()==(B|L),
+        require(s.consumeHeldHidFallbackDown(7,96,101,0,false)&&s.frame()==(B|L),
             "source-less repeat must not change the active mapping");
-        require(s.consumeHeldHidFallbackDown(7,96,100,true)&&s.frame()==(B|L),
+        require(s.consumeHeldHidFallbackDown(7,96,100,0,true)&&s.frame()==(B|L),
             "older canceled DOWN cannot steal the current gesture");
-        require(s.consumeHeldHidFallbackDown(7,96,101,true)&&s.frame()==L,
+        require(s.consumeHeldHidFallbackDown(7,96,101,0,true)&&s.frame()==L,
             "exact canceled DOWN retires the owned gesture even with no fallback mapping");
-        require(!s.consumeHeldHidFallbackDown(8,32,101,false),"normal keyboard still handled independently");
+        require(!s.consumeHeldHidFallbackDown(8,32,101,0,false),"normal keyboard still handled independently");
         s.key(8,32,0);
         require(s.frame()==0,"keyboard releases normally");
 
         s.hidKey(7,97,103,true,0,false,R);
-        require(s.consumeHeldHidFallbackDown(7,97,103,true)&&s.frame()==0,
+        require(s.consumeHeldHidFallbackDown(7,97,103,0,true)&&s.frame()==0,
             "exact cancellation before first frame revokes the provisional pulse");
-        require(!s.consumeHeldHidFallbackDown(7,97,103,false),"nothing left to consume after release");
+        require(!s.consumeHeldHidFallbackDown(7,97,103,0,false),"nothing left to consume after release");
         require(s.hidKey(7,97,104,true,0,false,R)&&s.frame()==R,"next real HID gesture still accepted");
+    }
+    private static void fallbackReplacementAfterMissingHidUp(){
+        InputState s=new InputState();
+        require(s.hidKey(7,96,101,true,0,false,B)&&s.frame()==B,"original remapped press");
+        require(s.consumeHeldHidFallbackDown(7,96,201,1,false)&&s.frame()==B,
+            "orphan source-less repeat with newer downTime cannot replace an active mapping");
+        require(!s.consumeHeldHidFallbackDown(7,96,202,0,false),
+            "new source-less initial DOWN must retire a HID press whose UP was lost");
+        require(s.fallbackKey(7,96,202,A)&&s.frame()==A,"new fallback replaces retired mapped bit");
+        require(s.consumeOwnedRelease(7,96,101,false)&&s.frame()==A,"late original release does not affect new press");
+        require(s.consumeOwnedRelease(7,96,202,false)&&s.frame()==0,"new press releases normally");
     }
     private static void replacementDownAfterMissingUp(){
         InputState s=new InputState();

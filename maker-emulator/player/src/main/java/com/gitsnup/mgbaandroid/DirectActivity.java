@@ -519,7 +519,7 @@ public final class DirectActivity extends Activity implements InputManager.Input
         boolean hid=e.isFromSource(InputDevice.SOURCE_GAMEPAD)||e.isFromSource(InputDevice.SOURCE_JOYSTICK)
             ||GamepadBindings.eligible(e);
         if(down&&(!hid||e.isCanceled())&&
-                input.consumeHeldHidFallbackDown(e.getDeviceId(),e.getKeyCode(),e.getDownTime(),e.isCanceled())){
+                input.consumeHeldHidFallbackDown(e.getDeviceId(),e.getKeyCode(),e.getDownTime(),e.getRepeatCount(),e.isCanceled())){
             if(display!=null)display.invalidate();
             return true;
         }
