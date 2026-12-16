@@ -67,6 +67,7 @@ public final class GamepadCaptureTest {
         analogHysteresisChords();
         rejectedAnalogChordCannotCaptureDigitalAlias();
         canceledDigitalAliasCannotCaptureAnalogRelease();
+        bufferedAxisFromCanceledKeyCannotCapture();
         canceledMotionCannotCaptureDigitalAlias();
         lostChordReleaseDoesNotLockChooser();
         System.out.println("PASS remap cancellation, orphan release, exact downTime, focus reset and one-shot; checks="+checks);
@@ -93,6 +94,25 @@ public final class GamepadCaptureTest {
         c.down(A,1602,0,false);
         check(c.up(A,1602,false),"fresh gesture after orphan can assign");
     }
+    private static void bufferedAxisFromCanceledKeyCannotCapture(){
+        final int L2=104,R2=105;
+        float absent=Float.NaN;
+        GamepadCapture.Mixed m=new GamepadCapture.Mixed(100,L2,R2);
+        m.sample(102,0,0);
+        m.down(L2,105,0,false);
+        check(m.up(L2,105,111,true)<0,"canceled key is not assigned");
+        check(m.sample(109,1,absent)<0,"history after downTime but before cancellation cannot assign yet");
+        check(m.sample(112,0,absent)<0,"late buffered alias of canceled digital gesture must not assign");
+        check(m.sample(115,1,absent)<0&&m.sample(117,0,absent)==L2,
+              "fresh same-trigger press still works after release");
+        GamepadCapture.Mixed independent=new GamepadCapture.Mixed(200,L2,R2);
+        independent.sample(202,0,0);
+        independent.down(L2,205,0,false);
+        independent.down(L2,205,211,1,true);
+        check(independent.sample(209,1,1)<0&&independent.sample(212,absent,0)==R2,
+              "canceled repeated DOWN fences its alias only, not the independent trigger");
+    }
+
     private static void canceledDigitalAliasCannotCaptureAnalogRelease(){
         int L2=104,R2=105;
         for(boolean cancelDown:new boolean[]{false,true}){

@@ -305,9 +305,9 @@ final class GamepadBindings {
         chooser.setOnKeyListener((dialog,key,e)->{
             if(!captureReady(chooser,pad)){gesture.reset(SystemClock.uptimeMillis());return false;}
             if(!eligible(e)||!ownsEvent(pad,e.getDevice(),e.getDeviceId()))return false;
-            if(e.getAction()==KeyEvent.ACTION_DOWN)gesture.down(key,e.getDownTime(),e.getRepeatCount(),e.isCanceled());
+            if(e.getAction()==KeyEvent.ACTION_DOWN)gesture.down(key,e.getDownTime(),e.getEventTime(),e.getRepeatCount(),e.isCanceled());
             if(e.getAction()==KeyEvent.ACTION_UP){
-                int accepted=gesture.up(key,e.getDownTime(),e.isCanceled());
+                int accepted=gesture.up(key,e.getDownTime(),e.getEventTime(),e.isCanceled());
                 if(accepted>=0)finishCapture(chooser,pad,label,pos,accepted);
             }
             return true;

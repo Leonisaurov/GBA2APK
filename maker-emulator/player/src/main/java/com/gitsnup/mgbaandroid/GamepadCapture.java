@@ -76,6 +76,7 @@ final class GamepadCapture {
         private final Trigger triggers;
         private final int leftKey,rightKey;
         private boolean ambiguous,committed;
+        private long canceledLeftAt=Long.MIN_VALUE,canceledRightAt=Long.MIN_VALUE;
         Mixed(long cutoff,int leftKey,int rightKey){
             this.leftKey=leftKey;this.rightKey=rightKey;
             keys.reset(cutoff);
@@ -102,29 +103,40 @@ final class GamepadCapture {
             if(code>=0)committed=true;
             return code;
         }
-        private void fenceCanceledAlias(int code,long time,boolean canceled){
+        private void fenceCanceledAlias(int code,long time,long eventTime,boolean canceled){
             if(!canceled||keys.key!=code||keys.downTime!=time)return;
             int side=code==leftKey?Trigger.LEFT:code==rightKey?Trigger.RIGHT:0;
+            // History can reach the dialog after this KeyEvent. Fence by
+            // actual cancellation time, not the start of the digital press.
+            if(side==Trigger.LEFT)canceledLeftAt=Math.max(canceledLeftAt,Math.max(time,eventTime));
+            if(side==Trigger.RIGHT)canceledRightAt=Math.max(canceledRightAt,Math.max(time,eventTime));
             // These are two reports of the same physical gesture. If the
             // digital report is canceled, drain its active analog alias too.
             if((triggers.held()&side)!=0)ambiguous=true;
         }
         void down(int code,long time,int repeats,boolean canceled){
+            down(code,time,time,repeats,canceled);
+        }
+        void down(int code,long time,long eventTime,int repeats,boolean canceled){
             if(committed)return;
-            fenceCanceledAlias(code,time,canceled);
+            fenceCanceledAlias(code,time,eventTime,canceled);
             keys.down(code,time,repeats,canceled);
             inspect();result(-1);
         }
         int up(int code,long time,boolean canceled){
+            return up(code,time,time,canceled);
+        }
+        int up(int code,long time,long eventTime,boolean canceled){
             if(committed)return -1;
             inspect();
-            fenceCanceledAlias(code,time,canceled);
+            fenceCanceledAlias(code,time,eventTime,canceled);
             return result(keys.up(code,time,canceled)?code:-1);
         }
         int sample(long time,float left,float right){
             if(committed)return -1;
             inspect();
-            int side=triggers.sample(time,left,right);
+            int side=triggers.sample(time,time<=canceledLeftAt?Float.NaN:left,
+                time<=canceledRightAt?Float.NaN:right);
             inspect();
             return result(side==Trigger.LEFT?leftKey:side==Trigger.RIGHT?rightKey:-1);
         }
