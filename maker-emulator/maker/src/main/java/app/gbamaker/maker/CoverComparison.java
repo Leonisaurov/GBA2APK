@@ -23,17 +23,18 @@ final class CoverComparison<T> {
         final String query;
         final List<T> items;
         final byte[][] previews;
+        private final String resultNote;
         String note;
         State state;
         private Failure failure;
         boolean canFetchPreviews(){return failure!=Failure.RATE_LIMITED;}
         String heading(){
             String suffix=state==State.FAILED?(note==null?Failure.UNAVAILABLE.description:note):
-                items.isEmpty()?"Sin resultados":note;
+                items.isEmpty()?(note==null?"Sin resultados":"Sin resultados · "+note):note;
             return suffix==null?source.label:source.label+" · "+suffix;
         }
         Batch(CoverProvider source,String query,List<T> candidates,String note){
-            this.source=source;this.query=query;this.note=note;
+            this.source=source;this.query=query;this.resultNote=note;this.note=note;
             this.items=Collections.unmodifiableList(new ArrayList<>(
                 candidates.subList(0,Math.min(CoverSearchPlan.MAX_RESULTS,candidates.size()))));
             previews=new byte[items.size()][]; state=items.isEmpty()?State.EMPTY:State.READY;
@@ -120,8 +121,9 @@ final class CoverComparison<T> {
     void failure(CoverProvider source,String query,String note){
         Batch<T> existing=bySource.get(source);
         if(existing==null||!existing.query.equals(query))
-            existing=record(source,query,Collections.emptyList(),note);
-        else existing.note=existing.items.isEmpty()?note:note+" Se conservan los resultados anteriores.";
+            existing=record(source,query,Collections.emptyList(),null);
+        existing.note=existing.items.isEmpty()?note:note+" Se conservan los resultados anteriores."
+            +(existing.resultNote==null?"":" · "+existing.resultNote);
         awaiting.remove(source);
         existing.state=State.FAILED;
         existing.failure=null;

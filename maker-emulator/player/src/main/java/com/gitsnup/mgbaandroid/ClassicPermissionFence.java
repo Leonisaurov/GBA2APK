@@ -58,13 +58,29 @@ final class ClassicPermissionFence {
         private final java.util.concurrent.atomic.AtomicReference<Boolean> decision=
             new java.util.concurrent.atomic.AtomicReference<>();
         private final java.util.concurrent.CountDownLatch completed=new java.util.concurrent.CountDownLatch(1);
+        private final java.util.function.LongSupplier monotonic;
+        private final long deadline;
+
+        HostApproval(){this(System::nanoTime,20,java.util.concurrent.TimeUnit.SECONDS);}
+        HostApproval(java.util.function.LongSupplier monotonic,long window,java.util.concurrent.TimeUnit unit){
+            this.monotonic=monotonic;
+            deadline=monotonic.getAsLong()+unit.toNanos(window);
+        }
+        private long remaining(){return deadline-monotonic.getAsLong();}
         void answer(boolean currentPrompt,boolean approved) {
-            if(currentPrompt&&decision.compareAndSet(null,approved))completed.countDown();
+            if(currentPrompt&&decision.compareAndSet(null,approved&&remaining()>0))completed.countDown();
         }
         void dismiss(){answer(true,false);}
         boolean await(long timeout,java.util.concurrent.TimeUnit unit) throws InterruptedException {
-            try{return completed.await(timeout,unit)&&Boolean.TRUE.equals(decision.get());}
-            finally{dismiss();}
+            // The consent window begins before Android queues the prompt.
+            // A stalled worker must not start a new full wait or release a
+            // decision after the original cutoff.
+            long left=remaining();
+            try{
+                return left>0&&completed.await(Math.min(left,unit.toNanos(timeout)),
+                        java.util.concurrent.TimeUnit.NANOSECONDS)
+                        &&remaining()>0&&Boolean.TRUE.equals(decision.get());
+            }finally{dismiss();}
         }
     }
     /** UI-thread receipt for one authenticated Bluetooth wire, not just its TLS handshake. */

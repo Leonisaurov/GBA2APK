@@ -26,7 +26,7 @@ final class RetailIndex {
         AtomicFile store=new AtomicFile(new File(cacheDirectory,"libretro-gba-index-v1"));
         long age=System.currentTimeMillis()-store.getBaseFile().lastModified();
         List<String> previous=age>=0&&age<=STALE_TTL?readCache(store):Collections.emptyList();
-        if(age<TTL && !previous.isEmpty())return new Snapshot(previous,false);
+        if(age<TTL && !previous.isEmpty())return new Snapshot(previous,true);
         try{
             long deadline=android.os.SystemClock.elapsedRealtime()+30000L;
             Tree all;

@@ -155,7 +155,30 @@ public final class CoverComparisonTest {
         check(!gallery.isCurrentPreview(next,1,exact,replacement),"deselected provider cannot confirm");
         System.out.println("PASS retired cover tiles and previews cannot supply a later confirmation");
     }
+    private static void sourceNotesSurviveEmptyAndPartialRefresh(){
+        CoverComparison<String> gallery=new CoverComparison<>();
+        CoverComparison.Batch<String> empty=gallery.record(LIBRETRO,"España",Collections.emptyList(),"Catálogo guardado");
+        check(empty.heading().equals("Libretro · Sin resultados · Catálogo guardado"),"empty result must show cached provenance");
+        CoverComparison.Batch<String> commons=gallery.record(WIKIMEDIA,"España",Collections.emptyList(),"Ninguna imagen incorporable");
+        check(commons.heading().contains("Ninguna imagen incorporable")&&!commons.heading().contains("Catálogo guardado"),
+            "empty source reasons stay independent");
+        CoverComparison.Batch<String> retained=gallery.record(LIBRETRO,"España",Collections.singletonList("Arte"),"Catálogo guardado");
+        retained.keepPreview(0,new byte[]{9});
+        gallery.failure(LIBRETRO,"España",CoverComparison.Failure.TIMEOUT);
+        check(retained.heading().contains("tardó demasiado")&&retained.heading().contains("Catálogo guardado")
+            &&retained.previews[0][0]==9,"failed refresh preserves its matching snapshot and provenance");
+        gallery.failure(LIBRETRO,"España",CoverComparison.Failure.RATE_LIMITED);
+        check(retained.heading().contains("Límite de consultas")
+            &&retained.heading().split("Catálogo guardado",-1).length==2&&!retained.heading().contains("tardó demasiado"),
+            "repeated failures refresh the reason and do not accumulate provenance");
+        check(gallery.groups().contains(commons)&&commons.heading().contains("Ninguna imagen incorporable"),
+            "partial refresh never touches another provider");
+        gallery.failure(LIBRETRO,"Europa",CoverComparison.Failure.UNAVAILABLE);
+        check(!gallery.groups().get(0).heading().contains("Catálogo guardado")&&gallery.groups().get(0).items.isEmpty(),
+            "cached provenance belongs only to the exact query that produced it");
+    }
     public static void main(String[] args){
+        sourceNotesSurviveEmptyAndPartialRefresh();
         rejectsStaleCoverConfirmation();
         dismissedSearchRestoresRetainedThumbnailEligibility();
         commonsRegionRetry();

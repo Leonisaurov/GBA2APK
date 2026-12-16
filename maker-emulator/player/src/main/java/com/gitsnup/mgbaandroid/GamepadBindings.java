@@ -239,7 +239,7 @@ final class GamepadBindings {
                 range->GamepadProfile.triggerRangeUsable(range.getMin(),range.getMax(),range.getFlat())));
     }
     private static boolean ownsEvent(PadRegistry.Pad pad,InputDevice device,int id){
-        return device!=null&&pad.id==id&&pad.descriptor.equals(device.getDescriptor());
+        return visible(device)&&device.getId()==id&&pad.ownsEvent(id,device.getDescriptor(),device.getName());
     }
     private static float triggerSample(MotionEvent e,InputDevice.MotionRange range,int sample,int history){
         if(range==null)return Float.NaN; // triggerRange already validates metadata.

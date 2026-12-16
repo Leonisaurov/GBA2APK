@@ -87,12 +87,16 @@ final class ClassicGuestPresentationTest {
                     wire.handshake();
                     try {
                         wire.host(token,()->{
-                            ClassicPermissionFence.HostApproval decision=new ClassicPermissionFence.HostApproval();
+                            AtomicLong now=new AtomicLong(47);
+                            ClassicPermissionFence.HostApproval decision=new ClassicPermissionFence.HostApproval(
+                                    now::get,100,TimeUnit.NANOSECONDS);
                             switch(mode){
-                                case "accept": decision.answer(true,true);decision.dismiss();break;
+                                case "accept":now.addAndGet(99);decision.answer(true,true);decision.dismiss();break;
                                 case "reject": decision.answer(true,false);decision.answer(true,true);break;
                                 case "dismiss": decision.dismiss();decision.answer(true,true);break;
                                 case "stale": decision.answer(false,true);decision.dismiss();break;
+                                case "late": now.addAndGet(100);decision.answer(true,true);break;
+                                case "late-wake":decision.answer(true,true);now.addAndGet(100);break;
                                 default: throw new AssertionError(mode);
                             }
                             try{return decision.await(0,TimeUnit.MILLISECONDS);}
@@ -238,9 +242,9 @@ final class ClassicGuestPresentationTest {
         KeyManagerFactory keys=KeyManagerFactory.getInstance(KeyManagerFactory.getDefaultAlgorithm());
         keys.init(store,password);Arrays.fill(password,'\0');
         SSLContext host=SSLContext.getInstance("TLS");host.init(keys.getKeyManagers(),null,null);
-        for(String mode:new String[]{"accept","reject","dismiss","stale"})
+        for(String mode:new String[]{"reject","dismiss","stale","late","late-wake","accept"})
             hostApproval(host,store.getCertificate("test"),mode);
-        System.out.println("PASS Classic TLS host: current acceptance succeeds; reject, dismiss and stale callbacks cannot admit");
+        System.out.println("PASS Classic TLS host: timely acceptance succeeds; reject, dismiss, stale and deadline-crossing callbacks cannot admit");
         if(args.length>1&&args[1].equals("--host-approval-only"))return;
         for(String mode:new String[]{"valid","after-connect","after-hello","slow-bond","cancel-in-bond",
                 "permission","unpaired","bond-exception"})
