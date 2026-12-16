@@ -115,6 +115,57 @@ public final class DirectLinkTlsReconnectProbe {
         check((read(cores[0],IF,2)&IRQ)==0&&(read(cores[0],SIOCNT,2)&0x80)!=0&&cycles(cores[0])==frozen,
                 "host has not accepted the queued answer or advanced its pending CPU");
     }
+    private static void orderedExitAfterAnswer(KeyManagerFactory keys,X509Certificate cert,
+                                                ExecutorService workers,AtomicInteger approvals,
+                                                String left,String right)throws Exception{
+        final int initialApprovals=approvals.get();
+        long[] cores={open(left),open(right)};
+        DirectLinkOwner[] owners={new DirectLinkOwner(),new DirectLinkOwner()};
+        int[][] pixels={new int[LEN],new int[LEN]};
+        try{
+            check(cores[0]!=0&&cores[1]!=0,"open ordered-exit carts");
+            int[] solo={frameSolo(cores[0],0,pixels[0]),frameSolo(cores[1],0,pixels[1])};
+            DirectLanWire[] first=pair(keys,cert,workers,approvals);
+            try(DirectLanWire host=first[0];DirectLanWire guest=first[1]){
+                start(owners,cores,first);
+                readyFrames(owners,cores,pixels,solo);
+                guestCommitsBeforeHost(owners,cores,pixels,host);
+
+                // Precisely schedule the peer's protocol announcement on its
+                // authenticated wire, after the authored cartridge's native reply.
+                // Unlike a socket cut, the host must honor the preceding answer.
+                check(guest.send(new DirectLanWire.Event(DirectLinkOwner.MODE,1,0,0,0)),
+                        "schedule ordered voluntary departure");
+                Field field=DirectLanWire.class.getDeclaredField("incoming");field.setAccessible(true);
+                BlockingQueue<?> pending=(BlockingQueue<?>)field.get(host);
+                long until=System.nanoTime()+TimeUnit.SECONDS.toNanos(1);
+                while(pending.size()<2&&System.nanoTime()<until)Thread.sleep(1);
+                Object[] queued=pending.toArray();
+                check(queued.length==2,"native answer and menu exit must share the same receive batch");
+                DirectLanWire.Event answer=(DirectLanWire.Event)queued[0],exit=(DirectLanWire.Event)queued[1];
+                check(answer.kind==DirectLinkOwner.ANSWER&&answer.epoch==1&&answer.round==1&&answer.word==0x2468
+                        &&exit.kind==DirectLinkOwner.MODE&&exit.epoch==1&&exit.word==0,"wire ordering changed");
+                int frame=-1;
+                until=System.nanoTime()+TimeUnit.SECONDS.toNanos(2);
+                while(System.nanoTime()<until&&(frame<0||!finished(cores[0],SIOMULTI1,0x2468))){
+                    int result=owners[0].render(cores[0],0,pixels[0],now());
+                    check(result!=DirectLinkOwner.SOLO,"host must keep the authorized wire");
+                    if(result>=0)frame=result;
+                    Thread.sleep(1);
+                }
+                check(frame>=0&&finished(cores[0],SIOMULTI1,0x2468),
+                        "ordered MODE departure erased the preceding native word or IRQ");
+                check(approvals.get()==initialApprovals+1&&!host.isClosed()&&!guest.isClosed()
+                        &&stateSave(cores[0])==5,"voluntary departure must keep the authorized wire and active Link lock");
+                System.out.println("PASS real TLS+JNI ordered departure in same batch: host publishes a frame with its preceding native word and IRQ");
+            }
+        }finally{
+            for(int side=0;side<2;side++){
+                owners[side].stop();if(cores[side]!=0)close(cores[side]);
+            }
+        }
+    }
+
     private static void interruptedTransferThenFreshClock(KeyManagerFactory keys,X509Certificate cert,
                                                           ExecutorService workers,AtomicInteger approvals,
                                                           String left,String right,boolean lateCut)throws Exception{
@@ -828,6 +879,7 @@ public final class DirectLinkTlsReconnectProbe {
             slotFilesSurviveLiveLink(keys,cert,workers,approvals,args[14],args[15]);
             silentPeerDeadline(keys,cert,workers,approvals,args[18],args[19]);
             queuedAnswerAtDeadline(keys,cert,workers,approvals,args[20],args[21]);
+            orderedExitAfterAnswer(keys,cert,workers,approvals,args[22],args[23]);
         }finally{
             for(int side=0;side<2;side++){
                 owners[side].stop();if(cores[side]!=0)close(cores[side]);

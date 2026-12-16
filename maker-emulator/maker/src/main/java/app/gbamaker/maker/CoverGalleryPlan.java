@@ -14,6 +14,15 @@ final class CoverGalleryPlan {
         Throttled(){super("El catálogo está limitando consultas. Intenta más tarde.");}
     }
 
+    // GitHub returns 403 for ordinary refusals as well as exhausted quotas.
+    // Distinguish only the explicit rate-limit headers; the caller still
+    // decides whether its existing local index can satisfy the request.
+    static void requireGithubIndexResponse(int status, String remaining, String retryAfter) throws IOException {
+        if(status==429 || status==403 && ("0".equals(remaining) ||
+                retryAfter!=null && !retryAfter.trim().isEmpty()))throw new Throttled();
+        if(status!=200)throw new IOException("El catálogo de Libretro respondió HTTP "+status+".");
+    }
+
     interface Loader<T>{
         byte[] read(T source) throws IOException;
     }

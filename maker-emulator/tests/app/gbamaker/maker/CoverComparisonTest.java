@@ -1,10 +1,34 @@
 package app.gbamaker.maker;
 
+import java.io.IOException;
 import java.util.*;
 import static app.gbamaker.maker.CoverProvider.*;
 
 public final class CoverComparisonTest {
     private static void check(boolean value,String note){if(!value)throw new AssertionError(note);}
+    private static IOException indexFailure(int status,String remaining,String retry){
+        try{CoverGalleryPlan.requireGithubIndexResponse(status,remaining,retry);return null;}
+        catch(IOException failure){return failure;}
+    }
+    private static void githubIndexBackpressure(){
+        CoverComparison<String> gallery=new CoverComparison<>();
+        CoverComparison.Batch<String> retail=gallery.record(LIBRETRO,"Spain",Arrays.asList("cached","missing"),null);
+        retail.keepPreview(0,new byte[]{1});
+        CoverComparison.Batch<String> commons=gallery.record(WIKIMEDIA,"Spain",Collections.singletonList("independent"),null);
+        check(indexFailure(200,"0",null)==null,"successful index response accepted even on last request");
+        check(indexFailure(429,null,null) instanceof CoverGalleryPlan.Throttled,"HTTP 429 throttles without headers");
+        check(indexFailure(403,"0",null) instanceof CoverGalleryPlan.Throttled,"quota exhausted");
+        check(indexFailure(403,"25","120") instanceof CoverGalleryPlan.Throttled,"secondary quota throttles despite remaining requests");
+        check(CoverComparison.Failure.from(indexFailure(403,"25"," "))==CoverComparison.Failure.UNAVAILABLE,
+            "ordinary 403 is not a rate limit");
+        check(CoverComparison.Failure.from(indexFailure(503,"0","120"))==CoverComparison.Failure.UNAVAILABLE,
+            "503 is still a provider failure");
+        gallery.failure(LIBRETRO,"Spain",CoverComparison.Failure.from(indexFailure(429,null,null)));
+        check(retail.heading().contains("Límite de consultas") && retail.previews[0]!=null &&
+            !gallery.canLoadPreviews(retail) && gallery.canLoadPreviews(commons),
+            "index throttling keeps cached tiles and stops only its own missing thumbnails");
+        System.out.println("PASS Libretro index backpressure is scoped and classified from GitHub status");
+    }
     private static void sourceBackpressure(){
         CoverComparison<String> comparison=new CoverComparison<>();
         CoverComparison.Batch<String> prior=comparison.record(LIBRETRO,"Spain",Arrays.asList("cached","missing"),null);
@@ -192,6 +216,7 @@ public final class CoverComparisonTest {
         dismissedSearchRestoresRetainedThumbnailEligibility();
         commonsRegionRetry();
         sourceFeedback();
+        githubIndexBackpressure();
         sourceBackpressure();
         thumbnailBackpressure();
         successfulRefreshKeepsUniquePreviews();

@@ -32,3 +32,11 @@ travels on the same authenticated transport and is drained without releasing
 the parked CPU or raising a serial IRQ. The guest's new offer remains queued;
 when the guest actually handles it, both native cores complete the new exchange
 with the new word and without another consent.
+
+A separate ordered-departure test queues the native guest's genuine ANSWER
+and a fixture-scheduled MODE departure on the same authenticated wire,
+before the host drains either. With both events in one receive batch, the
+host must publish a frame with the preceding exact guest word and serial
+IRQ while keeping the approved connection and Link save lock. Unlike a
+carrier cut, the voluntary protocol notice does not invalidate the earlier
+completed exchange. This case does not model a physical cable or radio.

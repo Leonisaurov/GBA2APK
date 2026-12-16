@@ -104,9 +104,8 @@ final class RetailIndex {
         request.setRequestProperty("Accept-Encoding","gzip");
         try{
             if(Thread.currentThread().isInterrupted())throw new InterruptedIOException();
-            int status=request.getResponseCode();
-            if(status==403||status==429)throw new IOException("GitHub limitó la consulta del catálogo; inténtalo más tarde.");
-            if(status!=200)throw new IOException("El catálogo de Libretro respondió HTTP "+status+".");
+            CoverGalleryPlan.requireGithubIndexResponse(request.getResponseCode(),
+                request.getHeaderField("X-RateLimit-Remaining"),request.getHeaderField("Retry-After"));
             String mime=request.getContentType();
             if(mime==null||!mime.toLowerCase(Locale.ROOT).contains("json"))throw new IOException("El índice de Libretro no tiene formato JSON.");
             if(request.getContentLength()>cap)throw new IndexTooLarge();
