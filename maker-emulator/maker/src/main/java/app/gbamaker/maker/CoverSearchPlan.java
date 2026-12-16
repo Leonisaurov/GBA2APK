@@ -6,7 +6,7 @@ import java.util.regex.*;
 
 final class CoverSearchPlan {
     static final int PER_QUERY=7, MAX_RESULTS=6;
-    private static final String REGION="(?:usa|u\\.s\\.a\\.|united states|europe|europa|eu|spain|españa|japan|japón|france|germany|italy|world|australia|canada|en|es|fr|de|it|ja|english|español|spanish|japanese)";
+    private static final String REGION="(?:usa|u\\.s\\.a\\.|united states|europe|europa|eu|spain|españa|japan|japón|france|francia|germany|alemania|deutschland|italy|italia|world|australia|canada|canadá|en|es|fr|de|it|ja|english|español|spanish|japanese)";
     private static final Pattern SUFFIX=Pattern.compile(
         "(?iu)\\s*[\\[(](?:"+REGION+"(?:\\s*[,/]\\s*"+REGION+")*"
         +"|rev(?:ision)?\\.?\\s*\\d+|v(?:er(?:sion)?\\.?)?\\s*\\d+(?:\\.\\d+)*|gba|game boy advance)[\\])]$");
@@ -64,7 +64,7 @@ final class CoverSearchPlan {
         else if(file.matches(".*\\b(boxart|box art|cover|portada|caratula|jaquette|verpackung)\\b.*"))value+=27;
         if(file.matches(".*\\b(back cover|box back|cover back|contraportada|cartucho|cartridge|screenshot|captura|logo|map|mapa)\\b.*"))value-=24;
         if(!region.isEmpty()){
-            String match=region.equals("es")?"spain|espana|spanish|espanol":region.equals("jp")?"japan|japon|japanese":region.equals("us")?"usa|united states|north america":region.equals("eu")?"eur|europe|europa":"";
+            String match=regionalTerms(region);
             if(!match.isEmpty()&&(file+" "+desc).matches(".*\\b("+match+")\\b.*"))value+=15;
         }
         return Math.max(0,value);
@@ -76,7 +76,28 @@ final class CoverSearchPlan {
         return Normalizer.normalize(text==null?"":text,Normalizer.Form.NFKD).toLowerCase(Locale.ROOT)
             .replaceAll("\\p{M}+","").replaceAll("[^\\p{L}\\p{N}]+"," ").trim();
     }
+    private static String regionalTerms(String region){
+        switch(region){
+            case "es":return "spain|espana|spanish|espanol";
+            case "jp":return "japan|japon|japanese";
+            case "us":return "usa|united states|north america";
+            case "eu":return "eur|europe|europa";
+            case "fr":return "france|francia|french|francais|frances";
+            case "de":return "germany|alemania|deutschland|german|deutsch|aleman";
+            case "it":return "italy|italia|italian|italiano";
+            case "au":return "australia|australian";
+            case "ca":return "canada|canadian|canadiense";
+            default:return "";
+        }
+    }
     private static String region(String text){
+        String raw=text==null?"":text.trim().replaceFirst("(?i)\\.gba$","");
+        String suffix=key(raw.substring(withoutSuffix(raw).length()));
+        // New region cues must be in a stripped suffix, not part of a game title.
+        for(String code:new String[]{"fr","de","it","au","ca"}){
+            String tag=code.matches("fr|de|it")?"|"+code:"";
+            if(suffix.matches(".*\\b("+regionalTerms(code)+tag+")\\b.*"))return code;
+        }
         String value=key(text);
         if(value.matches(".*\\b(spain|espana|spanish|espanol)\\b.*"))return "es";
         if(value.matches(".*\\b(japan|japon|japanese)\\b.*"))return "jp";

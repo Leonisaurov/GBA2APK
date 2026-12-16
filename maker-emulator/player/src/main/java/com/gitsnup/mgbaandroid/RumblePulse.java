@@ -4,9 +4,17 @@ package com.gitsnup.mgbaandroid;
 final class RumblePulse {
     static final int IGNORE=-1, STOP=0, DURATION_MS=48, REFRESH_MS=32;
     private long last;
-    private boolean playing;
+    private boolean playing,focused;
+
+    boolean focused(){return focused;}
+    /** Returns whether Android has a live pulse to cancel. Selection is independent. */
+    boolean focus(boolean enabled){
+        focused=enabled;
+        return !enabled&&stop();
+    }
 
     int onFrame(int strength,long now){
+        if(!focused)return IGNORE;
         int bounded=Math.max(0,Math.min(255,strength));
         if(bounded==0){
             return stop()?STOP:IGNORE;

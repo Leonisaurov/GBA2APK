@@ -132,6 +132,15 @@ public final class CoverComparisonTest {
         check(gallery.groups().equals(Collections.singletonList(retail)),"new Commons region retires old tile immediately");
         gallery.failure(WIKIMEDIA,us.comparisonKey(),"Offline");
         check(gallery.groups().get(1).items.isEmpty(),"failed new Commons region cannot restore old art");
+        CoverSearchPlan fr=CoverSearchPlan.of("Synthetic Quest (France)","Synthetic Quest");
+        CoverSearchPlan de=CoverSearchPlan.of("Synthetic Quest (Germany)","Synthetic Quest");
+        CoverComparison.Batch<String> french=gallery.record(WIKIMEDIA,fr.comparisonKey(),Collections.singletonList("France"),null);
+        byte[] png={12};french.keepPreview(0,png);
+        requested.put(WIKIMEDIA,de.comparisonKey());
+        gallery.beginSearch(requested);
+        check(gallery.groups().equals(Collections.singletonList(retail))
+            &&!gallery.isCurrentPreview(french,0,french.items.get(0),png),"France cannot remain selectable in Germany search");
+
     }
     private static void rejectsStaleCoverConfirmation(){
         CoverComparison<String> gallery=new CoverComparison<>();

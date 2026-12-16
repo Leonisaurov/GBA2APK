@@ -24,6 +24,21 @@ public final class CoverSearchPlanTest {
         catch(IllegalArgumentException expected){}
         try{CoverSearchPlan.of("0123456789abcdef0123456789abcdef","Emerald");throw new AssertionError("accepted hash");}
         catch(IllegalArgumentException expected){}
+        String[] locales={"France","Germany","Italy","Australia","Canada"};
+        for(String locale:locales){
+            CoverSearchPlan selected=CoverSearchPlan.of("Synthetic Quest ("+locale+") (Rev 1).gba","Synthetic Quest");
+            check(selected.preview().equals("Synthetic Quest"),"local preference must not go on the network: "+locale);
+            check(selected.score("Synthetic Quest box front "+locale+".png","")>
+                selected.score("Synthetic Quest box front Japan.png",""),"regional preference missing for "+locale);
+        }
+        CoverSearchPlan france=CoverSearchPlan.of("Synthetic Quest (France)","Synthetic Quest");
+        CoverSearchPlan germany=CoverSearchPlan.of("Synthetic Quest (Germany)","Synthetic Quest");
+        check(!france.comparisonKey().equals(germany.comparisonKey()),"different regions must not share a preview key");
+        check(CoverSearchPlan.of("Synthetic Quest (Francia)","Synthetic Quest").comparisonKey().equals(france.comparisonKey()),
+            "localized equivalent region can reuse previews");
+        check(CoverSearchPlan.of("France Quest","France Quest").score("France Quest box front Japan","")==
+            CoverSearchPlan.of("France Quest","France Quest").score("France Quest box front Canada",""),
+            "a region word inside a title alone is not a new region preference");
         CoverSearchPlan authored=CoverSearchPlan.of("Apotris","Apotris");
         check(authored.preview().equals("Apotris"),"unmapped general title still searchable twice");
         System.out.println("PASS Commons two-query plan, localized candidate scoring, suffixes, no paths/hash");

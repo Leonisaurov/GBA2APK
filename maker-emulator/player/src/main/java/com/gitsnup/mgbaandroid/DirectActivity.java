@@ -429,6 +429,7 @@ public final class DirectActivity extends Activity implements InputManager.Input
         if(inputManager!=null)inputManager.registerInputDeviceListener(this,new Handler(getMainLooper()));
         if(gamepad!=null)gamepad.resume();
         if(bluetoothPanel!=null)bluetoothPanel.resume();
+        rumble.focused(hasWindowFocus());
         rumble.running(true);
         motion.running(true);
         if(drawn)setSoundActive(true);
@@ -473,6 +474,7 @@ public final class DirectActivity extends Activity implements InputManager.Input
     }
     @Override public void onWindowFocusChanged(boolean focused){
         super.onWindowFocusChanged(focused);
+        rumble.focused(focused);
         if(focused && bluetoothPanel!=null)bluetoothPanel.resume();
         if(focused)refreshChatPresentation();else clearChatPresentation();
         input.clearAt(SystemClock.uptimeMillis());

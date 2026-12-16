@@ -5,6 +5,7 @@ public final class RumblePulseTest {
     private static void check(boolean condition,String reason){if(!condition)throw new AssertionError(reason);}
     public static void main(String[] args){
         RumblePulse p=new RumblePulse();
+        p.focus(true);
         check(p.onFrame(0,0)==RumblePulse.IGNORE);
         check(p.onFrame(700,0)==255);
         for(int i=1;i<32;i++)check(p.onFrame(80,i)==RumblePulse.IGNORE);
@@ -18,8 +19,20 @@ public final class RumblePulseTest {
         check(p.onFrame(47,0)==47); // clock reset must not lock the gate
         check(RumblePulse.DURATION_MS>RumblePulse.REFRESH_MS);
         check(RumblePulse.DURATION_MS<=50);
+        focusCut();
         pickerLease();
-        System.out.println("PASS rumble pulse amplitude, finite duration, rate limit, immediate cut, clock reset and hotplug picker ownership");
+        System.out.println("PASS rumble pulse amplitude, finite duration, rate limit, focus cut and resume, clock reset and hotplug picker ownership");
+    }
+    private static void focusCut(){
+        RumblePulse p=new RumblePulse();
+        check(p.onFrame(79,99)==RumblePulse.IGNORE,"no motor before first foreground focus");
+        check(!p.focus(true)&&p.onFrame(79,100)==79,"foreground pulse");
+        check(p.focus(false),"the active motor is canceled immediately");
+        check(!p.focus(false),"a duplicate blur must not cancel twice");
+        check(p.onFrame(180,101)==RumblePulse.IGNORE&&p.onFrame(180,150)==RumblePulse.IGNORE,
+            "emulated frames during focus loss must not repulse");
+        check(!p.focus(true)&&p.onFrame(53,151)==53,"a new post-focus sample resumes the motor");
+        check(p.onFrame(0,152)==RumblePulse.STOP,"fresh zero retires the resumed pulse");
     }
     private static void pickerLease(){
         RumblePulse.Options opts=new RumblePulse.Options();

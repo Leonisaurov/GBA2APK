@@ -44,6 +44,13 @@ final class DirectRumble {
         }
     }
 
+    /** Transient overlays do not retire the selected motor, but must stop all output. */
+    synchronized void focused(boolean enabled){
+        if(closed||pulses.focused()==enabled)return;
+        if(pulses.focus(enabled))cancelSink();
+        if(!enabled)resetNative=true;
+    }
+
     synchronized void close(){
         running(false);
         closed=true;
@@ -60,7 +67,7 @@ final class DirectRumble {
     /** On the core owner: use after nativeFrame, or on a posted lifecycle cut. */
     synchronized void ownerFrame(long core){
         if(core==0){nativeAttached=false;return;}
-        boolean desired=running && !closed && sink!=null;
+        boolean desired=running && !closed && pulses.focused() && sink!=null;
         if(nativeAttached && (resetNative || !desired)){
             enable(core,false);
             nativeAttached=false;
@@ -87,9 +94,10 @@ final class DirectRumble {
     }
 
     private void cancelPulse(){
-        if(pulses.stop() && sink!=null){
-            try{sink.cancel();}catch(RuntimeException deviceGone){/* finite pulse expires */}
-        }
+        if(pulses.stop())cancelSink();
+    }
+    private void cancelSink(){
+        if(sink!=null)try{sink.cancel();}catch(RuntimeException deviceGone){/* finite pulse expires */}
     }
 
     private synchronized void choose(Vibrator vibrator,int id){
