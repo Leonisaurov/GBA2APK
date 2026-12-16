@@ -10,6 +10,12 @@ public final class CheatBatchTest {
             last=e("Último",0,"3203F002 0000");
         ok(CheatBatch.matches(first,"instantaneo demostra",-1));ok(CheatBatch.matches(first,"répel",0));
         ok(!CheatBatch.matches(first,"répel",1));ok(!CheatBatch.matches(first,"safari",-1));
+        CheatCatalog.Entry japanese=new CheatCatalog.Entry("ポケモン ＨＰ",0,first.codes,"日本版");
+        ok(CheatBatch.matches(japanese,"ポケモン hp 日本版",0));
+        ok(!CheatBatch.matches(first,"ポケモン",-1));
+        ok(!CheatBatch.matches(japanese,"ホケモン",-1));
+        ok(!CheatBatch.matchesText("En pausa","戦闘"));
+        ok(CheatBatch.matchesText("Покемон","ПОКЕМОН"));
         CheatBatch.Selection s=new CheatBatch.Selection();
         ok(s.set(first,true)&&s.set(duplicate,true)&&s.has(duplicate)&&s.size()==1);
         ok(s.set(different,true)&&s.size()==2); // a code's format is part of its identity

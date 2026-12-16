@@ -32,8 +32,10 @@ final class CheatBatch {
         return true;
     }
     private static String plain(String s){
-        return Normalizer.normalize(s,Normalizer.Form.NFD).replaceAll("\\p{M}+","")
-            .toLowerCase(Locale.ROOT).replaceAll("[^a-z0-9]+"," ").trim();
+        // Fold Latin accents and character width, but preserve other scripts
+        // and their marks (e.g. Japanese voicing) as searchable text.
+        return Normalizer.normalize(s,Normalizer.Form.NFKD).replaceAll("(?<=[A-Za-z])\\p{M}+","")
+            .toLowerCase(Locale.ROOT).replaceAll("[^\\p{L}\\p{M}\\p{N}]+"," ").trim();
     }
 
     static final class Selection {

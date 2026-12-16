@@ -541,6 +541,66 @@ public final class DirectLinkTlsReconnectProbe {
             }
         }
     }
+    /** Use the supplied owner clock, not a wall-clock sleep, to hit the exact deadline. */
+    private static void silentPeerDeadline(KeyManagerFactory keys,X509Certificate cert,
+                                            ExecutorService workers,AtomicInteger approvals,
+                                            String left,String right)throws Exception{
+        int initial=approvals.get();
+        long[] cores={open(left),open(right)};
+        DirectLinkOwner[] owners={new DirectLinkOwner(),new DirectLinkOwner()};
+        int[][] pixels={new int[LEN],new int[LEN]};
+        final long offeredAt=10000;
+        try{
+            check(cores[0]!=0&&cores[1]!=0,"open deadline fixtures");
+            int[] solo={frameSolo(cores[0],0,pixels[0]),frameSolo(cores[1],0,pixels[1])};
+            DirectLanWire[] old=pair(keys,cert,workers,approvals);
+            try(DirectLanWire host=old[0];DirectLanWire guest=old[1]){
+                start(owners,cores,old);
+                readyFrames(owners,cores,pixels,solo);
+                long until=System.nanoTime()+TimeUnit.SECONDS.toNanos(3);
+                DirectLanWire.Event offer=null;
+                while(offer==null&&System.nanoTime()<until){
+                    check(owners[0].render(cores[0],1,pixels[0],offeredAt)!=DirectLinkOwner.SOLO,
+                            "host must produce the pending clock");
+                    DirectLanWire.Event packet=guest.poll();
+                    if(packet!=null&&packet.kind==DirectLinkOwner.OFFER)offer=packet;
+                    if(offer==null)Thread.sleep(1);
+                }
+                check(offer!=null&&offer.epoch==1&&offer.round==1&&offer.word==0x1357&&offer.baud==0,
+                        "paused TLS peer received the exact offer but did not feed it to its core");
+                long frozen=cycles(cores[0]);
+                check(!host.isClosed()&&!guest.isClosed()&&(read(cores[0],SIOCNT,2)&0x80)!=0,
+                        "the transport and native pending clock remain live before the deadline");
+                check(owners[0].render(cores[0],1,pixels[0],offeredAt+1499)==DirectLinkOwner.PENDING
+                        &&cycles(cores[0])==frozen&&stateSave(cores[0])==5,
+                        "at 1499 ms the native CPU and save lock must still be parked");
+                check(owners[0].render(cores[0],1,pixels[0],offeredAt+1500)==DirectLinkOwner.SOLO
+                        &&owners[0].status().startsWith("El cable no respondió"),
+                        "the exact 1500 ms deadline must report a silent cable, not peer EOF");
+                check(cycles(cores[0])==frozen&&(read(cores[0],SIOCNT,2)&0x80)==0
+                        &&(read(cores[0],IF,2)&IRQ)==0&&read(cores[0],SIOMULTI1,2)!=0x2468
+                        &&stateSave(cores[0])==0,"timeout must not fabricate cycles, an IRQ or a guest word");
+                until=System.nanoTime()+TimeUnit.SECONDS.toNanos(3);
+                while(!guest.isClosed()&&System.nanoTime()<until)Thread.sleep(1);
+                check(guest.isClosed()&&owners[1].render(cores[1],0,pixels[1],now())==DirectLinkOwner.SOLO
+                        &&stateSave(cores[1])==0,"peer sees actual closure and releases its save lock");
+            }
+            for(int side=0;side<2;side++)solo[side]=frameSolo(cores[side],0,pixels[side]);
+            DirectLanWire[] fresh=pair(keys,cert,workers,approvals);
+            try(DirectLanWire host=fresh[0];DirectLanWire guest=fresh[1]){
+                start(owners,cores,fresh);
+                readyFrames(owners,cores,pixels,solo);
+                expectActualTransfer(owners,cores,pixels,0x1357);
+                check(approvals.get()==initial+2&&!host.isClosed()&&!guest.isClosed(),
+                        "a fresh transfer needed independent consent and stayed connected");
+            }
+            System.out.println("PASS exact TLS+JNI silent peer deadline: parked through 1499 ms, canceled at 1500 ms, fresh transfer succeeds");
+        }finally{
+            for(int side=0;side<2;side++){
+                owners[side].stop();if(cores[side]!=0)close(cores[side]);
+            }
+        }
+    }
     private static void checkStateEnvelope(byte[] image){
         check(image.length>36&&Arrays.equals(Arrays.copyOf(image,8),
                 new byte[]{'G','B','A','M','K','S','T',1}),"native metadata marks the exact state format");
@@ -661,6 +721,7 @@ public final class DirectLinkTlsReconnectProbe {
             voluntaryLanToClassic(keys,cert,workers,approvals,args[12],args[13]);
             classicCutThenFreshLan(keys,cert,workers,approvals,args[16],args[17]);
             slotFilesSurviveLiveLink(keys,cert,workers,approvals,args[14],args[15]);
+            silentPeerDeadline(keys,cert,workers,approvals,args[18],args[19]);
         }finally{
             for(int side=0;side<2;side++){
                 owners[side].stop();if(cores[side]!=0)close(cores[side]);

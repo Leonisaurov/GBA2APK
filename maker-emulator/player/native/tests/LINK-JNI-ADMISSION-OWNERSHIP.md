@@ -10,3 +10,11 @@ that both owners see the loss, the parked host does not advance or commit an
 IRQ or response, and local saves work again. A separately approved LAN TLS
 connection on the same cores completes its own exact transfer. This tests the
 Classic stream and ownership boundary, not Android RFCOMM or a radio.
+
+The silent-peer case leaves the authenticated TLS transport open and has the
+guest observe (but not apply) the exact native clock offer. With an injected
+owner timestamp, the host remains parked and keeps its save lock at 1499 ms.
+At 1500 ms it reports a cable timeout, does not fabricate an IRQ, word, or
+CPU cycles, and releases the save lock. The other owner observes actual
+transport closure. A fresh, separately authorized TLS wire then completes
+a transfer on the same cores. These are host tests, not radio tests.
