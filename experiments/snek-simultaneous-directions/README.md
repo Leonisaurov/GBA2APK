@@ -7,8 +7,14 @@ Reuses pinned detached Snek Java output from revision
 bash check.sh JAVA 'FROZEN_CLASSES:FROZEN_GENERATED_RESOURCES' MGBA_LIBRETRO PINNED_AUTHOR_ROM SCRATCH_DIRECTORY
 ```
 
-The author ROM is supplied locally by the operator and used only by
-mGBA. The JVM creates a fresh empty cartridge for every run and checks
+For a fresh compilation using the current translator with an empty profile,
+run `java/check-snek-detached.sh --directions PINNED_AUTHOR_ROM MGBA_LIBRETRO`
+from the repository root. The launcher removes the input cartridge after
+translation and runs the same independent stock/Java checks below. The
+expected timing difference remains a documented observation, not an accepted
+claim of cycle parity.
+
+After translation, the author ROM is used only by mGBA. The JVM creates a fresh empty cartridge for every run and checks
 the detached program identity. No translated game contents or save
 are part of this experiment. It reads head coordinates after each
 completed frame of the initial game and stops at 260/268 frames.

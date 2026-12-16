@@ -1,6 +1,7 @@
 "use strict";
 const assert=require("node:assert/strict"),{prove}=require("../thumb-list-widget-publication");
 const {inspectConsumer}=require("../thumb-list-widget-consumer");
+const {inspectTraversal}=require("../thumb-list-widget-traversal");
 const GBA=0x08000000;
 for(const [s,a,link,table] of [[0x224,0x420,0x610,0x830],[0x376,0x540,0x802,0xa40],[0x4a0,0x640,0x850,0xb00]]){
     const rom=Buffer.alloc(0x1800);
@@ -40,6 +41,24 @@ for(const [s,a,link,table] of [[0x224,0x420,0x610,0x830],[0x376,0x540,0x802,0xa4
     seq(relocated,0x0007|(n<<3),0x68b8,0x6801,0x6988|target);
     bl(relocated+8,veneer);
     assert.equal(inspectConsumer(rom,s,relocated,relocated+12,n)?.slot24,result.slot24);
+    const walk=table+0x300,end=walk+22,exit=end+4,owner=7;
+    const branch=p=>0xd000|((exit-p-4)>>1);
+    seq(walk,0x683e,0x2e00,branch(walk+4),0x6830|n,0x2800|(n<<8),branch(walk+10));
+    const body=walk+12;
+    seq(body,0x6880|(n<<3),0x6801,0x6988|target);
+    bl(body+6,veneer);
+    const direct=inspectTraversal(rom,s,walk+6,body,end,6);
+    assert.equal(direct?.steps.length,n===6?undefined:1);
+    const traversal=inspectTraversal(rom,s,walk,body,end,owner);
+    assert.deepEqual(traversal?.steps,[{load:walk,guard:walk+4,source:7,node:6,nullExit:exit},
+        {load:walk+6,guard:walk+10,source:6,node:n,nullExit:exit}]);
+    for(const [at,op] of [[walk,0x687e],[walk,0x683f],[walk+2,0x2e01],
+        [walk+4,0xd100|(branch(walk+4)&255)],[walk+4,0xd000],
+        [walk+6,0x6838|n],[walk+8,0x2801|(n<<8)],
+        [walk+10,branch(walk+10)+1],[body,0x6880|((n^1)<<3)]]){
+        const bad=Buffer.from(rom);bad.writeUInt16LE(op,at);
+        assert.equal(inspectTraversal(bad,s,walk,body,end,owner),null);
+    }
     for(const [p,v] of [[s,0x200c],[s-10,0x2601],[s+6,0x4e20],[s+12,0x6045],[s+14,0x6007],
         [s+16,0x0006],[s+18,0x2008],[s+24,0x0020],[s+26,0x6045],[s+30,0xf800],
         [s+34,0x3302],[a+20,0xbc04],[link+8,0x6088],[table-8,1],[table+24,0],[leaf+24,0x2000]]){
@@ -48,4 +67,4 @@ for(const [s,a,link,table] of [[0x224,0x420,0x610,0x830],[0x376,0x540,0x802,0xa4
         assert.equal(prove(bad,s),null,`mutation 0x${p.toString(16)}`);
     }
 }
-console.log("PASS widget publication: 3 relocated producers, 6 compatible consumer suffixes, 87 rejected mutations; no consumer liveness or lowering");
+console.log("PASS widget publication: 3 relocated producers, 6 compatible consumer suffixes, 87 rejected producer/consumer mutations; 5 traversal paths and 27 rejected traversal mutations; no liveness or lowering");
