@@ -2607,10 +2607,10 @@ public final class Game {
         if(off==SIO_RCNT){
             val&=SIO_RCNT_MASK;
             int previous=raw16(io,SIO_RCNT);
-            // In an already selected driverless serial mode the four low
-            // bits report pins: an RCNT write is not a pin update. Do not
-            // reinterpret GPIO/JoyBus transitions or an attached link.
-            if(sioMultiplayer==null&&((previous|val)&0x8000)==0)
+            // Without a serial driver, writes configure RCNT but never
+            // replace the latched pin inputs, even across selector modes.
+            // An attached link still receives the original write.
+            if(sioMultiplayer==null)
                 val=(val&~15)|(previous&15);
         }
         if((off>=SIO_DATA0&&off<=SIO_SEND||off==SIO_RCNT)&&writeMultiplayerHalf(off,val))return;

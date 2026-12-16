@@ -103,6 +103,7 @@ case $mode in
         node "$here/detached-normal-sio.js" "$core"
         node "$here/detached-rcnt-reserved-lanes.js" "$core"
         RCNT_SERIAL_PIN_WITNESS=1 node "$here/detached-rcnt-reserved-lanes.js" "$core"
+        RCNT_MODE_PIN_WITNESS=1 node "$here/detached-rcnt-reserved-lanes.js" "$core"
         node "$here/detached-multiplayer-no-peer.js" "$core"
         node "$here/detached-bios-joybus-reset.js" "$core"
         node "$here/detached-boot-control-word.js" "$core"

@@ -32,7 +32,7 @@ public final class BiosSerialResetProbe {
         for(boolean child:new boolean[]{false,true})for(boolean linked:new boolean[]{false,true}){
             cases++;
             Game g=new Game(new byte[0]);
-            set(g,RCNT,1);
+            set(g,RCNT,0x0100); // Configure RCNT without trying to write the pin inputs.
             set(g,CTL,0x6001);
             set(g,SEND,0x1ace);
             set(g,0x82,0x030a);
@@ -67,7 +67,7 @@ public final class BiosSerialResetProbe {
             // high) before switching RCNT to GPIO. An attached multiplayer
             // transport still takes the modeled mode-exit path.
             need(get(g,CTL)==(reset?(linked?0:4):linked?child?0x608d:0x6089:0x600d),"SIOCNT selected",mask);
-            need(get(g,RCNT)==(reset?0x8000:1),"RCNT selected",mask);
+            need(get(g,RCNT)==(reset?0x8000:0x0100),"RCNT selected",mask);
             need(get(g,SEND)==(reset?0:0x1ace),"SIODATA8/SEND selected",mask);
             need(wire.queued==queued,"BIOS itself sends no wire messages",mask);
             need((get(g,0x202)&0x80)==(!linked&&(mask&0x80)==0?0x80:0),

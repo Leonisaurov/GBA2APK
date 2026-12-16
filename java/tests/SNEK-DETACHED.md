@@ -77,3 +77,14 @@ Observed differences are at most one RGB5 level in red and green and
 zero in blue; both endpoints match exactly. This locates a reference
 renderer arithmetic difference, not an independent GBA hardware ruling.
 No production brightness behavior was changed.
+
+## Pause and resume with Start
+
+`bash java/check-snek-detached.sh --pause AUTHOR_ROM PINNED_MGBA_LIBRETRO`
+starts three new detached Java games and three separate stock runs. All
+enter the four-segment board. One keeps moving, one pauses and stays
+paused, and one reuses the same pause input then presses Start again.
+Each runtime must preserve the paused coordinates and then resume one
+step from that position, not reset or jump. The comparison uses phase
+brackets, not equality of frame indices between the runtimes. The game
+cartridge is not read by Java and the temporary data is removed at exit.

@@ -59,7 +59,7 @@ function fixture(i){
     bl(tail,method);seq(tail+4,0x2107);bl(tail+6,method);b(tail+10,tail-16);
     seq(site-6,0x465b,0x6198,0x6803,0x68db);bl(site+2,thunk);
     h(thunk,0x4718);
-    return {rom,ctor,veneer,child,source,dest,clear,wrapper,bank,bytes,object,point,type,subtype,method,site,h,w};
+    return {rom,ctor,veneer,child,source,dest,clear,wrapper,bank,bytes,object,parent,point,type,subtype,method,site,thunk,alloc,h,w};
 }
 for(const i of [0,1,2]){
     const q=fixture(i),{rom,ctor,veneer,child,source,dest,clear,wrapper,bank,bytes,object,point,type,subtype,method,site,h,w}=q;
@@ -105,3 +105,47 @@ for(const i of [0,1,2]){
     assert.equal(prove([bank,{...bank,dest:dest+wrapper+4,bytes:8}]),null);
 }
 console.log("PASS owned cold-clear and slot +12: 3 relocations and 69 refused provenance cases");
+
+for(const i of [0,1,2]){
+    const {rom,ctor,bytes,object,parent,point,method,thunk,alloc,bank,h,w}=fixture(i);
+    const at=method+0x78,leaf=0x1b20+0x140*i,finish=leaf+0x50+6*i;
+    const seq=(p,...ops)=>ops.forEach((x,j)=>h(p+2*j,x));
+    const bl=(p,t)=>{const d=(t-p-4)>>1;seq(p,0xf000|((d>>11)&2047),0xf800|(d&2047));};
+    w(point+44,ROM+leaf+1);w(parent+44,0);
+    seq(method,0xb5f0,0x46de,0x4657,0x464e,0x4645,0xb5e0,0x2260,0xb08b,0x46c0,0x0006);
+    bl(at-16,thunk); seq(at-12,0xab04,0x469b,0x0037,0x6833,0x0031,0x4658,0x6adb);
+    bl(at+2,thunk); seq(at+6,0x6a74,0x3724,0x42bc,0xd006);
+    seq(leaf,0xb570,0x0005,0xb090,0x2008);bl(leaf+8,alloc);
+    seq(finish,0x60ac,0x6044,0x466c,0x3664,0x6006,0x900f,0x606d,0x602d,0x200c);
+    bl(finish+18,alloc);seq(finish+22,0xcc08,0x0029,0x6083);bl(finish+28,alloc);
+    seq(finish+32,0x68ab,0x3301,0x60ab,0xab10,0x429c,0xd1f1,0x0028,0xb010,0xbc70,0xbc02,0x4708);
+    const plan=()=>prepare(rom,[bank]).sites.get(ROM+at),route=plan();
+    assert.deepEqual([...route.targets],[ROM+leaf+1]);
+    const dispatch=new Function("R","g",route.code),sp=0x03006400;
+    const active=(receiver,subject,out,anchor,stack,vptr,actual)=>{
+        const R=[];R[3]=vptr;R[6]=receiver;R[1]=subject;R[0]=out;R[11]=anchor;R[13]=stack;
+        const reads=[];
+        dispatch(R,{rw:k=>{reads.push(k);return k===receiver?actual:77;}});
+        return {dest:R[3],reads};
+    };
+    const ok=[object,object,sp+16,sp+16,sp,ROM+point,ROM+point];
+    assert.deepEqual(active(...ok),{dest:ROM+leaf+1,reads:[object]});
+    for(const [slot,value] of [[1,object+4],[2,sp+12],[3,sp+20],[4,sp+1],[4,0x03007fe0],
+        [5,ROM+point+4],[6,ROM+point+4]]){
+        const bad=ok.slice();bad[slot]=value;
+        assert.equal(active(...bad).dest,77);
+    }
+    assert.deepEqual(active(sp+32,sp+32,sp+16,sp+16,sp,ROM+point,ROM+point),
+        {dest:77,reads:[ROM+point+44]});
+    const edge=0x02040000-bytes+4;
+    assert.equal(active(edge,edge,sp+16,sp+16,sp,ROM+point,ROM+point).dest,77);
+    for(const [p,value,width] of [
+        [parent+44,ROM+leaf+1,4],[point+44,ROM+leaf,4],[point+44,ROM+method+1,4],
+        [at-12,0xab05,2],[at-4,0x0039,2],[at,0x6a9b,2],[thunk,0x4708,2],
+        [leaf+2,0x000d,2],[finish+12,0x606c,2],[finish+32,0x68a3,2],[ctor+28,0x6063,2],
+    ]){
+        const old=width===2?rom.readUInt16LE(p):rom.readUInt32LE(p),put=width===2?h:w;
+        put(p,value);assert.equal(plan(),undefined);put(p,old);
+    }
+}
+console.log("PASS inherited +44 builder: 3 relocations and 60 refusals, with no builder replacement");

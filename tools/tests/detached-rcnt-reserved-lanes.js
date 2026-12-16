@@ -11,14 +11,22 @@ const base=0x08000000,sink=0x02000940,mark=0x345ecb91;
 // Bits 9–13 are always zero in the RCNT selector; bits 0–3 are
 // externally driven pins, excluded from the comparison. All four
 // high-mode pairs are exercised without any active serial driver.
-const pinWitness=process.env.RCNT_SERIAL_PIN_WITNESS==="1";
+const modeWitness=process.env.RCNT_MODE_PIN_WITNESS==="1";
+const pinWitness=modeWitness||process.env.RCNT_SERIAL_PIN_WITNESS==="1";
 const baseline=process.env.RCNT_EXPECT_ECHO_GAP==="1";
 if(pinWitness&&!oracle)throw Error("serial pin witness requires pinned stock mGBA");
-if(baseline&&!pinWitness)throw Error("echo-gap baseline requires the serial pin witness");
-// Eliminate mode-transition effects: the first write selects serial mode
-// without a pin value. Later byte/halfword/word writes stay in serial mode
-// (RCNT bit15 cleared), with all low-pin patterns attempted.
-const cases=pinWitness?[
+if(baseline&&(!pinWitness||modeWitness))throw Error("echo-gap baseline requires the serial-only pin witness");
+// Compare mode transitions and steady driverless states against
+// GBASIOWriteRCNT in pinned mGBA. Keep the older serial-only fixture
+// separate so its previous echo-gap reproduction stays meaningful.
+const cases=modeWitness?[
+    [1,0,0x813f], // reset-selected GPIO; do not echo pins
+    [0,0,0x45],[0,1,0xc1], // GPIO to JoyBus, preserving pin readback
+    [1,0,0xc07b],[2,0,0x1234c186], // JoyBus halfword/word writes
+    [1,0,0x41ad],[0,0,0xf8], // back to serial, then same mode
+    [2,0,0x4321801d],[0,1,0x01], // serial→GPIO→serial
+    [1,0,0xc1b3],[0,0,0x7e],[2,0,0x98760117], // serial→JoyBus→serial
+]:pinWitness?[
     [1,0,0],[0,0,0xaf],[0,0,0x45],[0,1,0x41],
     [1,0,0x013a],[1,0,0x40e4],[2,0,0xab75409c],
     [2,0,0x2460011a],[0,0,0xc0],[0,0,0x3f],
@@ -111,7 +119,11 @@ final class RcntReservedLanes {
         g.wh(0x04000134,0x413a);
         if(g.rh(0x04000134)!=0x4137)throw new AssertionError("guest replaced existing serial pins");
         g.wh(0x04000134,0x805a);
-        if(g.rh(0x04000134)!=0x805a)throw new AssertionError("out-of-scope GPIO write changed");
+        if(g.rh(0x04000134)!=0x8057)throw new AssertionError("GPIO transition replaced input pins");
+        g.wh(0x04000134,0xc17c);
+        if(g.rh(0x04000134)!=0xc177)throw new AssertionError("JoyBus transition replaced input pins");
+        g.wh(0x04000134,0x019e);
+        if(g.rh(0x04000134)!=0x0197)throw new AssertionError("serial transition replaced input pins");
         `:""}
     }
 }`;
@@ -167,7 +179,7 @@ try {
             assert.deepEqual(actual[i],expected,`${label} write #${i}: ${cases[i]}`);
         }
     }
-    console.log(pinWitness?(baseline?
+    console.log(modeWitness?"PASS 48 driverless RCNT selector and pin cases, 240 ARM/Thumb readbacks match stock":pinWitness?(baseline?
         "PASS baseline captures 40 serial RCNT cases: Java echoes guest pin writes; stock pins stay unchanged":
         "PASS 40 serial RCNT pin cases, 200 ARM/Thumb readbacks match stock; adjacent KEYCNT intact"):
         "PASS 60 RCNT mode selector cases, 300 observations, reserved bits and adjacent KEYCNT.");

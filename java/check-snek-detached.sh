@@ -1,9 +1,16 @@
 #!/usr/bin/env bash
 set -Eeuo pipefail
 root=$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")"/.. && pwd)
-record=false
-if [[ ${1-} == --record ]]; then record=true; shift; fi
-[[ $# -ge 1 && $# -le 2 ]] || { echo "Uso: $0 [--record] snek.gba [mgba_libretro.so]" >&2; exit 2; }
+record=false; pause=false
+case ${1-} in
+    --record) record=true; shift ;;
+    --pause) pause=true; shift ;;
+esac
+[[ $# -ge 1 && $# -le 2 ]] || { echo "Uso: $0 [--record|--pause] snek.gba [mgba_libretro.so]" >&2; exit 2; }
+if "$pause" && [[ $# != 2 ]]; then
+    echo "Pause holdout requires the pinned stock core" >&2
+    exit 2
+fi
 rom=$(realpath -e "$1")
 printf '953620b49cda0fd894922574128e930efc2c86234850d0e5ef0e714a186b6140  %s\n' "$rom" | sha256sum -c -
 tmp=$(mktemp -d); trap 'rm -rf "$tmp"' EXIT
@@ -61,6 +68,19 @@ run_java -cp "$tmp/classes:$tmp/pcm" Probe
 if [[ $# == 2 ]]; then
     python3 "$root/tools/tests/compare_mgba.py" "$2" "$rom" "$tmp/snek-120.ppm" --frames 120 --rgb5
     python3 "$root/tools/tests/compare_mgba.py" "$2" "$rom" "$tmp/snek-198.ppm" --frames 199 --rgb5 --keys '120:8,130:0'
+fi
+
+if "$pause"; then
+    p="$root/experiments/snek-pause-holdout"
+    for route in running held resume; do
+        run_java -cp "$tmp/classes:$tmp/pcm" "$p/PauseProbe.java" "$route" >"$tmp/java-$route"
+        inputs="120:8,130:0"
+        if [[ "$route" != running ]]; then inputs+=",248:8,254:0"; fi
+        if [[ "$route" == resume ]]; then inputs+=",284:8,290:0"; fi
+        python3 "$root/experiments/snek-simultaneous-directions/oracle.py" "$2" "$rom" \
+            --frames 320 --keys "$inputs" >"$tmp/stock-$route"
+    done
+    python3 "$p/compare.py" "$tmp"
 fi
 
 if "$record"; then

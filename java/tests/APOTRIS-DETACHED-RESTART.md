@@ -44,10 +44,10 @@ El lanzador elimina todos los archivos de prueba al terminar.
 Con `--stats-frontier`, el lanzador comprueba otra ruta con un arranque
 nuevo: menú principal → **Stats**. El mGBA de referencia muestra esa
 pantalla. Java sin ROM aún se detiene después del cuadro 265, al leer una
-entrada de la tabla virtual del constructor de la vista. La validación
-del objeto, su borrado y sus subobjetos permite traducir la llamada
-anterior al método que reemplaza la escena, sin sustituir el constructor.
-La llamada virtual posterior que construye la vista sigue sin traducir.
+entrada de la tabla virtual de un elemento de la vista. La validación
+del objeto permite traducir el reemplazo de la escena y su constructor
+heredado de la vista, con salida separada en la pila, sin sustituir sus
+rutinas. La llamada virtual posterior del elemento sigue sin traducir.
 Pasar este diagnóstico **no** equivale a abrir Stats; si desaparece el
 error, hay que comprobar la pantalla en Java.
 El detector no incluye bytes del cartucho ni cambia la traducción.

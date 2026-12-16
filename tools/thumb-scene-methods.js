@@ -237,6 +237,7 @@ function prepare(rom,crtBanks=[]){
                 ambiguous.add(point);
             }else constructors.set(point,{
                 replace:proof.replace,irq:null,update:null,release:null,ownedBytes:bytes,
+                parentPoint,allocator:alloc,
             });
             break;
         }
@@ -463,6 +464,42 @@ function prepare(rom,crtBanks=[]){
             !eq(at+6,0x6a74,0x3724,0x42bc,0xd006)||!eq(bl(at+2),0x4718)||bl(at-16)!==bl(at+2)||
             !eq(leaf,0xb5f0,0x464e,0x46de,0x4657,0x4645,0xb5e0,0x4680,0xb0b9,0x2030))continue;
         const check=`R[3]==${hex(base)}&&R[1]==R[6]&&R[11]==R[13]+16&&R[0]==R[11]&&${ram(13,32)}&&${ram(6,4)}&&g.rw(R[6])==R[3]`;
+        const prior=sites.get(ROM+at),options=prior?.inheritedOptions??[];
+        if(prior&&!prior.inheritedOptions)continue;
+        options.push({base,check,target});
+        sites.set(ROM+at,{code:`R[3]=${options.map(({check:t,target:v})=>`(${t})?${hex(v)}:`).join("")}g.rw(R[3]+44);`,
+            targets:new Set(options.map(x=>x.target)),inheritedOptions:options});
+    }
+    // Another compiler layout inherits the replacement itself from its
+    // abstract base, and returns a three-word vector through that base's
+    // stack variable. Only translate the table load; the builder still
+    // executes its original allocations, stores, calls, and return.
+    for(const [base,proof] of constructors){
+        const parentPoint=proof.parentPoint,parent=proof.replace-ROM-1,
+            at=parent+0x78;
+        if(!fit(base-ROM,48)||!fit(parentPoint-ROM,48)||
+            w(parentPoint-ROM+12)!==proof.replace||w(parentPoint-ROM+44)!==0)continue;
+        const target=w(base-ROM+44),leaf=target-ROM-1;
+        if(target===proof.replace||!first(target,true)||
+            leaf>=base-ROM-8&&leaf<base-ROM+48||
+            leaf>=parentPoint-ROM-8&&leaf<parentPoint-ROM+48||
+            !eq(parent,0xb5f0,0x46de,0x4657,0x464e,0x4645,0xb5e0,0x2260,0xb08b)||
+            !eq(parent+18,0x0006)||
+            !eq(at-12,0xab04,0x469b,0x0037,0x6833,0x0031,0x4658,0x6adb)||
+            !eq(at+6,0x6a74,0x3724,0x42bc,0xd006)||
+            !eq(bl(at+2),0x4718)||bl(at-16)!==bl(at+2)||
+            !eq(leaf,0xb570,0x0005,0xb090,0x2008)||bl(leaf+8)!==proof.allocator)continue;
+        let finalizers=0;
+        for(let q=leaf+12;q+54<=Math.min(rom.length,leaf+0x200);q+=2){
+            if(!eq(q,0x60ac,0x6044,0x466c,0x3664,0x6006,0x900f,0x606d,0x602d,0x200c)||
+                bl(q+18)!==proof.allocator||
+                !eq(q+22,0xcc08,0x0029,0x6083)||!fit(bl(q+28),2)||
+                !eq(q+32,0x68ab,0x3301,0x60ab,0xab10,0x429c,0xd1f1,0x0028,0xb010,0xbc70,0xbc02,0x4708))continue;
+            finalizers++;
+        }
+        if(finalizers!==1)continue;
+        const check=`R[3]==${hex(base)}&&R[1]==R[6]&&R[11]==R[13]+16&&R[0]==R[11]&&${ram(13,44)}&&${ram(6,proof.ownedBytes)}&&`+
+            `(R[6]+${proof.ownedBytes}<=R[13]||R[13]+44<=R[6])&&g.rw(R[6])==R[3]`;
         const prior=sites.get(ROM+at),options=prior?.inheritedOptions??[];
         if(prior&&!prior.inheritedOptions)continue;
         options.push({base,check,target});

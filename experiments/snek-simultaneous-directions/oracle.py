@@ -10,7 +10,7 @@ parser.add_argument("rom_path", type=Path)
 parser.add_argument("--frames", type=int, default=12)
 parser.add_argument("--keys", default="", help="replay índice de cuadro cero-based:máscara GBA hex")
 args = parser.parse_args()
-if not 1 <= args.frames <= 268:
+if not 1 <= args.frames <= 320:
     parser.error("límites de cuadros incorrectos")
 keys, keymask = {}, 0
 if args.keys:
