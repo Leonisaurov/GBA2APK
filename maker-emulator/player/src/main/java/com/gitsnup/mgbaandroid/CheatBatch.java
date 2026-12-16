@@ -34,8 +34,10 @@ final class CheatBatch {
     private static String plain(String s){
         // Fold Latin accents and character width, but preserve other scripts
         // and their marks (e.g. Japanese voicing) as searchable text.
-        return Normalizer.normalize(s,Normalizer.Form.NFKD).replaceAll("(?<=[A-Za-z])\\p{M}+","")
-            .toLowerCase(Locale.ROOT).replaceAll("[^\\p{L}\\p{M}\\p{N}]+"," ").trim();
+        String folded=Normalizer.normalize(s,Normalizer.Form.NFKD).replaceAll("(?<=[A-Za-z])\\p{M}+","")
+            .toLowerCase(Locale.ROOT);
+        // Compose marks before substring matching: ホ must not match ポ.
+        return Normalizer.normalize(folded,Normalizer.Form.NFC).replaceAll("[^\\p{L}\\p{M}\\p{N}]+"," ").trim();
     }
 
     static final class Selection {

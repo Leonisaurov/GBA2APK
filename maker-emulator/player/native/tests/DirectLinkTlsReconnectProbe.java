@@ -601,6 +601,79 @@ public final class DirectLinkTlsReconnectProbe {
             }
         }
     }
+    /** Distinguish an authenticated answer already queued at the deadline from a silent cable. */
+    private static void queuedAnswerAtDeadline(KeyManagerFactory keys,X509Certificate cert,
+                                                ExecutorService workers,AtomicInteger approvals,
+                                                String left,String right)throws Exception{
+        int initial=approvals.get();
+        long[] cores={open(left),open(right)};
+        DirectLinkOwner[] owners={new DirectLinkOwner(),new DirectLinkOwner()};
+        int[][] pixels={new int[LEN],new int[LEN]};
+        final long offeredAt=10000;
+        Field incoming=DirectLanWire.class.getDeclaredField("incoming");
+        incoming.setAccessible(true);
+        try{
+            check(cores[0]!=0&&cores[1]!=0,"open queued-answer fixtures");
+            int[] solo={frameSolo(cores[0],0,pixels[0]),frameSolo(cores[1],0,pixels[1])};
+            DirectLanWire[] first=pair(keys,cert,workers,approvals);
+            try(DirectLanWire host=first[0];DirectLanWire guest=first[1]){
+                start(owners,cores,first);
+                readyFrames(owners,cores,pixels,solo);
+                BlockingQueue<?> pending=(BlockingQueue<?>)incoming.get(host);
+                check(pending.isEmpty(),"host starts with no unprocessed ready notification");
+                long end=System.nanoTime()+TimeUnit.SECONDS.toNanos(3);
+                while((read(cores[0],SIOCNT,2)&0x80)==0&&System.nanoTime()<end){
+                    check(owners[0].render(cores[0],1,pixels[0],offeredAt)!=DirectLinkOwner.SOLO,
+                            "host opens pending clock");
+                    Thread.sleep(1);
+                }
+                check((read(cores[0],SIOCNT,2)&0x80)!=0&&(read(cores[0],IF,2)&IRQ)==0,
+                        "host reached pending clock before the answer");
+                long frozen=cycles(cores[0]);
+                check(owners[0].render(cores[0],1,pixels[0],offeredAt+1499)==DirectLinkOwner.PENDING
+                        &&cycles(cores[0])==frozen,"host is parked just before deadline");
+                // Fill the first 15 slots of the actual authenticated transport
+                // with harmless current-epoch ready notices, then let the guest
+                // native core produce the final slot's real serial response.
+                for(int n=0;n<15;n++){
+                    check(guest.send(new DirectLanWire.Event(DirectLinkOwner.MODE,1,0,1,0)),
+                            "queue ready notification "+n);
+                    while(pending.size()<n+1&&System.nanoTime()<end)Thread.sleep(1);
+                    check(pending.size()==n+1,"ordered ready notification reached host");
+                }
+                while(pending.size()<16&&System.nanoTime()<end){
+                    check(owners[1].render(cores[1],0,pixels[1],now())!=DirectLinkOwner.SOLO,
+                            "guest still running at answer");
+                    Thread.sleep(1);
+                }
+                Object[] batch=pending.toArray();
+                check(batch.length==16,"exactly one full inbound batch");
+                for(int n=0;n<15;n++)check(((DirectLanWire.Event)batch[n]).kind==DirectLinkOwner.MODE,
+                        "FIFO preserved mode before answer");
+                DirectLanWire.Event answer=(DirectLanWire.Event)batch[15];
+                check(answer.kind==DirectLinkOwner.ANSWER&&answer.epoch==1&&answer.round==1
+                        &&answer.word==0x2468&&answer.baud==0,"last item is the exact native response");
+                check(owners[0].render(cores[0],1,pixels[0],offeredAt+1500)!=DirectLinkOwner.SOLO,
+                        "a queued answer must be considered before timeout");
+                end=System.nanoTime()+TimeUnit.SECONDS.toNanos(3);
+                while((!finished(cores[0],SIOMULTI1,0x2468)||!finished(cores[1],SIOMULTI0,0x1357))
+                        &&System.nanoTime()<end){
+                    check(owners[0].render(cores[0],0,pixels[0],offeredAt+1500)!=DirectLinkOwner.SOLO,
+                            "host still running after deadline");
+                    check(owners[1].render(cores[1],0,pixels[1],now())!=DirectLinkOwner.SOLO,
+                            "guest still running after deadline");
+                }
+                check(finished(cores[0],SIOMULTI1,0x2468)&&finished(cores[1],SIOMULTI0,0x1357)
+                        &&approvals.get()==initial+1&&!host.isClosed()&&!guest.isClosed()
+                        &&stateSave(cores[0])==5,"actual words and IRQs complete on the existing approved wire");
+            }
+            System.out.println("PASS TLS+JNI deadline with full RX batch: slot 16 answer completes actual clock instead of timing out");
+        }finally{
+            for(int side=0;side<2;side++){
+                owners[side].stop();if(cores[side]!=0)close(cores[side]);
+            }
+        }
+    }
     private static void checkStateEnvelope(byte[] image){
         check(image.length>36&&Arrays.equals(Arrays.copyOf(image,8),
                 new byte[]{'G','B','A','M','K','S','T',1}),"native metadata marks the exact state format");
@@ -722,6 +795,7 @@ public final class DirectLinkTlsReconnectProbe {
             classicCutThenFreshLan(keys,cert,workers,approvals,args[16],args[17]);
             slotFilesSurviveLiveLink(keys,cert,workers,approvals,args[14],args[15]);
             silentPeerDeadline(keys,cert,workers,approvals,args[18],args[19]);
+            queuedAnswerAtDeadline(keys,cert,workers,approvals,args[20],args[21]);
         }finally{
             for(int side=0;side<2;side++){
                 owners[side].stop();if(cores[side]!=0)close(cores[side]);

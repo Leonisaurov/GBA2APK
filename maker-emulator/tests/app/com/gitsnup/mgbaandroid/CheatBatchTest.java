@@ -14,6 +14,9 @@ public final class CheatBatchTest {
         ok(CheatBatch.matches(japanese,"ポケモン hp 日本版",0));
         ok(!CheatBatch.matches(first,"ポケモン",-1));
         ok(!CheatBatch.matches(japanese,"ホケモン",-1));
+        ok(!CheatBatch.matches(japanese,"ホ",-1));
+        ok(CheatBatch.matches(japanese,"ホ\u309a",-1));
+        ok(CheatBatch.matches(japanese,"ﾎﾟ",-1));
         ok(!CheatBatch.matchesText("En pausa","戦闘"));
         ok(CheatBatch.matchesText("Покемон","ПОКЕМОН"));
         CheatBatch.Selection s=new CheatBatch.Selection();

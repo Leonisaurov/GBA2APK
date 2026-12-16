@@ -18,3 +18,10 @@ At 1500 ms it reports a cable timeout, does not fabricate an IRQ, word, or
 CPU cycles, and releases the save lock. The other owner observes actual
 transport closure. A fresh, separately authorized TLS wire then completes
 a transfer on the same cores. These are host tests, not radio tests.
+
+The full receive batch at the deadline is tested separately: 15 ordered
+current-epoch MODE events precede an actual native ANSWER in slot 16 on the
+live authorized TLS wire. The host renders at exactly 1500 ms and accepts
+that last item before expiry; both cores latch their exact words and IRQs
+on the same once-approved session. This is a queue/timing test on desktop,
+not Bluetooth or Wi-Fi radio validation.
