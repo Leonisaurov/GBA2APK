@@ -152,17 +152,19 @@ unchanged; only the probe opts its Game instance in. The two prepaid target
 slots use the existing nonsequential/sequential Game Pak costs. At an
 aligned landing the ensuing generic fetch still charges the first-halfword
 premium, so subtract that premium from the prepaid refill to avoid counting
-it twice. A refill whose two target slots straddle a window remains fenced,
-as do the existing wait, DMA, IRQ, ISA, and read-hook restrictions. This
-fixture is not an assertion of global or hardware Timer0 parity.
+it twice. The existing wait, DMA, IRQ, ISA, and read-hook restrictions
+are unchanged. This fixture does not demonstrate global or hardware
+Timer0 parity.
 
 The separate `FETCH_BOUNDARY_CONTROL=straddle` places a conditional branch's
 first destination instruction in the last ARM or Thumb slot of the old
 128 KiB window, so its second prepaid slot is in the next window. The
 unconditional rejoin starts and lands inside that new window. Run this case
-with and without `PROBE_BOUNDARY_REFILL=1`. In each case all 192 paths are
-correct and 96 untaken intervals are exact. The 96 taken intervals retain
-the same measured gap: `refill - 2 * (first - next)`. This identifies a
-fence that remains in the boundary probe, not a correction for straddling
-targets. Stock branch-step accounting and paired taken overhead are checked
-independently, and neither Java read collapses.
+with and without `PROBE_BOUNDARY_REFILL=1`. The opt-in now matches all
+192 stock intervals: stock prices both prepaid slots as one refill in the
+first target's region, then the probe credits the page-entry premium that
+generic accounting still adds at the second slot. The default stays
+fenced: 96 untaken intervals are exact and 96 taken paths exhibit the
+previous gap `refill - 2 * (first - next)`. Stock branch-step accounting
+and paired taken overhead are checked separately, and no reads collapse.
+This does not enable the probe for normal Android or JVM execution.

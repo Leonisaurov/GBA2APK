@@ -44,6 +44,31 @@ for (const base of [0x100, 0x102, 0x1d0, 0x1d2, 0xafe, 0x1500]) {
         assert.equal(run({...opts, ...o}), null);
         rejected++;
     }
+    // Different compiler shapes: word register-offset uses exact byte offsets.
+    const indexed = [0x2300, 0x58c1, 0x230c, 0x58ca, 0x4694, 0x4760];
+    const setIndexed = values => values.forEach((op,i) => rom.writeUInt16LE(op,consumer+i*2));
+    const runIndexed = () => proveOwnedTailDispatch(rom,consumer,consumer+12,opts);
+    setIndexed(indexed);
+    assert.deepEqual(runIndexed(), { addressPoint: point, slot: 12, target, receiverLoad: consumer + 2,
+        slotLoad: consumer + 6, dispatch: consumer + 10 });
+    accepted++;
+    for (const [i, replacement] of [
+        [0, 0x2304], // receiver must dereference offset zero
+        [1, 0x5881], // dynamic offset in unknown r2
+        [1, 0x5cc1], // LDRB, not a word
+        [2, 0x2303], // index is a byte offset, not word-scaled
+        [2, 0x230d], // does not round to an aligned slot
+        [2, 0x0003], // receiver-derived offset
+        [2, 0x200c], // clobbers r0 and leaves r3 at zero
+        [3, 0x58c2], // wrong base, uses receiver
+        [3, 0x588a], // unknown offset
+        [3, 0x508a], // memory write
+    ]) {
+        setIndexed(indexed);
+        rom.writeUInt16LE(replacement, consumer + i * 2);
+        assert.equal(runIndexed(), null);
+        rejected++;
+    }
     for (const badTarget of [target - 1, ROM + consumer + 1, ROM + rom.length + 1]) {
         rom.writeUInt32LE(badTarget, point - ROM + 12);
         assert.equal(run({...opts, allowTarget: () => true}), null);

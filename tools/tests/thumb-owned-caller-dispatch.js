@@ -57,6 +57,17 @@ for (const base of [0x100, 0x102, 0x1d0, 0x1d2, 0xafe, 0x1510]) {
             assert.equal(run({...opts, ...o}),null);
             rejections++;
         }
+        // Same exact factory and corridor, but a distinct compiler lowering:
+        // MOVS offsets enter the register-indexed word loads in the consumer.
+        const indexed = [0x2300, 0x58c1, 0x230c, 0x58ca, 0x4694, 0x4760];
+        put(consumer,indexed);
+        const indexedOpts = {...opts, consumerEnd: consumer + 2 * indexed.length};
+        assert.deepEqual(run(indexedOpts), { factory, continuation: call + 4, consumer, addressPoint: point,
+            slot: 12, target, receiverLoad: consumer + 2, slotLoad: consumer + 6, dispatch: consumer + 10 });
+        positives++;
+        rom.writeUInt16LE(0x2308, consumer + 4);
+        assert.equal(run(indexedOpts),null);
+        rejections++;
     }
 }
 console.log(`OWNED_CALLER_DISPATCH_OK relocated=${positives} refused=${rejections}`);

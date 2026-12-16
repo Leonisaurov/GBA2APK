@@ -688,16 +688,18 @@ public final class Game {
     void observedArmBranch(int source,int target){observedBranch(source,target,4);}
     boolean probeBranchFetchBoundary; // Headless Timer0 experiment only.
     private void observedBranch(int source,int target,int width){
+        boolean straddles=((target^(target+width))&~0x1ffff)!=0;
         if(((CPSR&CPSR_T)!=0)!=(width==2)||fetchWidth!=width||fetchNext!=source+width||
-            (target&(width-1))!=0||target<0x08000000||target>=0x0a000000||
-            (!probeBranchFetchBoundary&&((target&0x1ffff)==0||((source^target)&~0x1ffff)!=0))||((target^(target+width))&~0x1ffff)!=0||
+            (target&(width-1))!=0||target<0x08000000||target+width>=0x0a000000||
+            (!probeBranchFetchBoundary&&((target&0x1ffff)==0||((source^target)&~0x1ffff)!=0||straddles))||
             !observedHalfwordBus(target))return;
         int wait=raw16(io,0x204);
         int first=unbufferedCartCycles(target,width,false,wait),
-            next=unbufferedCartCycles(target+width,width,true,wait);
+            next=unbufferedCartCycles(straddles?target:target+width,width,true,wait);
         fetchCycles+=first+next;
-        // An aligned landing still pays the nonsequential premium in its first generic fetch.
-        if(probeBranchFetchBoundary&&(target&0x1ffff)==0)fetchCycles-=first-next;
+        // Stock groups the refill with the first slot. Generic fetch still charges
+        // a premium when either of the observed landing slots enters a new page.
+        if(probeBranchFetchBoundary&&((target&0x1ffff)==0||straddles))fetchCycles-=first-next;
         fetchNext=target;
     }
     boolean endBlock(){return true;}

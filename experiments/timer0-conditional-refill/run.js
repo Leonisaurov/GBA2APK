@@ -206,13 +206,13 @@ for(const {wait,bank,args,stock} of runs){
             // landing's nonsequential fee (first - next), not the fee for
             // fetching that upcoming read. At an aligned landing only the
             // conditional charge is fenced; crossing fences both charges.
-            // A straddling conditional's second slot is on the next page.
-            // Stock still aggregates from the first target region. The fenced
-            // Java execution credits the page-entry accounting at the rejoin;
-            // keep this as a differential, not an admitted timing rule.
+            // Without the probe, straddling credits generic page entry twice
+            // rather than accounting for the conditional refill. With the
+            // probe, both prepaid slots use the first target's region and
+            // the upcoming generic page entry is credited once.
             const missing=straddle?refill-2*(first-next):fetchBoundary==="aligned"?refill-(first-next):
                 fetchBoundary==="crossing"?2*refill-(first-next):0;
-            assert.equal(diff,v.taken&&(straddle||!probeBoundary)?missing:0,"exact boundary charge "+JSON.stringify({...v,wait,bank}));
+            assert.equal(diff,v.taken&&!probeBoundary?missing:0,"exact boundary charge "+JSON.stringify({...v,wait,bank}));
             assert(y>x,"the boundary fence does not collapse observations");
         }
         const k=[v.thumb?"Thumb":"ARM",v.taken?"taken":"not-taken"].join("/");
@@ -222,7 +222,7 @@ for(const {wait,bank,args,stock} of runs){
     }
 }
 if(fetchBoundary){
-    assert.equal(mismatch,fetchBoundary==="interior"||probeBoundary&&!straddle?0:backwardPairs);
+    assert.equal(mismatch,fetchBoundary==="interior"||probeBoundary?0:backwardPairs);
     console.log("GBA_TIMER_FETCH_BOUNDARY_CONTROL_OK",fetchBoundary,vectors.length*runs.length,
         "guarded taken intervals:",mismatch);
 }

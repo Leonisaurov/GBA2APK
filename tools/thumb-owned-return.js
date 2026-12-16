@@ -147,8 +147,12 @@ function proveOwnedTailDispatch(rom, start, end, {
             const d = dst | ((op >> 4) & 8), a = (op >> 3) & 15;
             if (d >= 13 || a >= 13) return null;
             r[d] = r[a];
-        } else if ((op & 0xf800) === 0x6800) {
-            const offset = ((op >> 6) & 31) * 4;
+        } else if ((op & 0xf800) === 0x2000) {
+            r[(op >> 8) & 7] = op & 255;
+        } else if ((op & 0xf800) === 0x6800 || (op & 0xfe00) === 0x5800) {
+            const indexed = (op & 0xf800) !== 0x6800;
+            const offset = indexed ? r[(op >> 6) & 7] : ((op >> 6) & 31) * 4;
+            if (!Number.isInteger(offset)) return null;
             if (r[src] === owner && offset === 0 && receiverLoad === undefined) {
                 receiverLoad = p;
                 r[dst] = table;
