@@ -28,14 +28,20 @@ int main(int argc,char **argv){
         unsigned post=c->frameCounter(c);
         bool postMulti=direct_link_is_multi(d);
         assert(post==pre||post==pre+1);
-        if(r==DIRECT_LINK_END){
+        if(r==DIRECT_LINK_END || r==DIRECT_LINK_FRAME_END){
             assert(preMulti&&!postMulti&&linked&&g->sio.driver==NULL);
             linked=false;
-            if(post==pre)++endOnly;
+            if(post==pre){ assert(r==DIRECT_LINK_END); ++endOnly; }
+            else assert(r==DIRECT_LINK_FRAME_END);
+            // Reading the detached result next cannot emit a second terminal
+            // notice or step the guest; only the owner may start solo.
+            int cycles=((struct ARMCore*)c->cpu)->cycles;
+            assert(direct_link_slice(d,0,1)==DIRECT_LINK_LOCAL);
+            assert(c->frameCounter(c)==post && ((struct ARMCore*)c->cpu)->cycles==cycles);
         }
         if(r==DIRECT_LINK_FRAME){assert(post==pre+1); if(postMulti)++normal;}
         if(preMulti&&!postMulti&&post==pre+1){
-            ++actual; losses+=r!=DIRECT_LINK_FRAME;
+            ++actual; losses+=r!=DIRECT_LINK_FRAME_END;
             assert(op==0xe1c010bc);
             printf("COLLISION step=%u frame=%u->%u enum=%d vcount=%u normal=%u end_only=%u\n",i,pre,post,r,g->video.vcount,normal,endOnly);
         }
@@ -43,5 +49,5 @@ int main(int argc,char **argv){
     printf("RESULT actual=%u missing_frame_result=%u legal_end_only=%u normal_link_frames=%u\n",actual,losses,endOnly,normal);
     direct_link_destroy(d);
     c->unloadROM(c);mCoreConfigDeinit(&c->config);c->deinit(c);
-    return !(actual == 4 && endOnly && normal && losses == actual);
+    return !(actual == 4 && endOnly && normal && losses == 0);
 }

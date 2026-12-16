@@ -436,8 +436,8 @@ enum DirectLinkSlice direct_link_game_work(struct Direct *d,uint32_t keys,unsign
     if (!d || !frame) return DIRECT_LINK_INVALID;
     if (!d->link_lock) return DIRECT_LINK_LOCAL;
     enum DirectLinkSlice slice=direct_link_slice(d->link,keys,steps);
-    if (slice==DIRECT_LINK_FRAME) *frame=d->core->frameCounter(d->core);
-    if (slice==DIRECT_LINK_END || slice==DIRECT_LINK_LOCAL) d->link_lock=false;
+    if (slice==DIRECT_LINK_FRAME || slice==DIRECT_LINK_FRAME_END) *frame=d->core->frameCounter(d->core);
+    if (slice==DIRECT_LINK_END || slice==DIRECT_LINK_FRAME_END || slice==DIRECT_LINK_LOCAL) d->link_lock=false;
     return slice;
 }
 void direct_link_game_pixels(const struct Direct *d,uint32_t *argb) { copy_frame(d,argb); }

@@ -48,7 +48,7 @@ JNIEXPORT jboolean JNICALL CLS(accept)(JNIEnv *e,jclass c,jlong core,jlong gener
     };
     return direct_link_game_accept(PLAYER(core),&event)==DIRECT_LINK_APPLIED;
 }
-JNIEXPORT jint JNICALL CLS(work)(JNIEnv *e,jclass c,jlong core,jint keys,jint budget,jintArray pixels) {
+JNIEXPORT jlong JNICALL CLS(work)(JNIEnv *e,jclass c,jlong core,jint keys,jint budget,jintArray pixels) {
     (void)c;
     enum { WORK_LOCAL=-1, WORK_WAIT=-2, WORK_YIELD=-3, WORK_END=-4, WORK_ERROR=-5 };
     if(!core || budget<=0 || !pixels || (*e)->GetArrayLength(e,pixels)!=DIRECT_PIXELS)return WORK_ERROR;
@@ -59,13 +59,16 @@ JNIEXPORT jint JNICALL CLS(work)(JNIEnv *e,jclass c,jlong core,jint keys,jint bu
     case DIRECT_LINK_WAIT:return WORK_WAIT;
     case DIRECT_LINK_YIELD:return WORK_YIELD;
     case DIRECT_LINK_END:return WORK_END;
+    case DIRECT_LINK_FRAME_END:
     case DIRECT_LINK_FRAME:{
         // No Java bitmap-array acquisition in the WAIT/YIELD hot paths.
         jint *out=(*e)->GetIntArrayElements(e,pixels,NULL);
         if(!out)return WORK_ERROR;
         direct_link_game_pixels(PLAYER(core),(uint32_t*)out);
         (*e)->ReleaseIntArrayElements(e,pixels,out,0);
-        return (jint)(frame&INT_MAX);
+        // Upper word tags a frame that must share the terminal END handling.
+        const jlong frameEndTag=INT64_C(0x100000000);
+        return (frame&INT_MAX) | (slice==DIRECT_LINK_FRAME_END?frameEndTag:0);
     }
     default:return WORK_ERROR;
     }

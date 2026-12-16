@@ -13,7 +13,8 @@ for source in include/mgba/gba/interface.h include/mgba/internal/gba/{gba,sio}.h
 done
 work="$(mktemp -d)"
 trap 'rm -rf -- "$work"' EXIT
-python3 - "$work/control.gba" <<'PY'
+python3 - "$work" <<'PY'
+from pathlib import Path
 import struct
 import sys
 
@@ -29,10 +30,24 @@ rom[0xbd] = (-0x19 - sum(rom[0xa0:0xbd])) & 255
 code = (0xe59f0018, 0xe3a01a02, 0xe1c010b0, 0xe3a01000, 0xe1c010bc,
         0xe2211902, 0xe1a00000, 0xeafffffb, 0x04000128)
 struct.pack_into("<9I", rom, 0xc0, *code)
-with open(sys.argv[1], "wb") as fixture:
-    fixture.write(rom)
+(Path(sys.argv[1]) / "control.gba").write_bytes(rom)
 PY
 "${CC:-cc}" -std=c11 -D_GNU_SOURCE -DENABLE_VFS -DENABLE_DIRECTORIES -DM_CORE_GBA \
     -Wall -Wextra -Werror -O2 -I"$MGBA_SOURCE/include" -I"$MGBA_HOST/include" -I.. \
     ../direct_link.c direct_link_exact_frame_end.c "$MGBA_HOST/libmgba.a" -lm -o "$work/probe"
 timeout 20 "$work/probe" "$work/control.gba" | grep -E '^(COLLISION|RESULT)'
+# Optional exact JNI/JVM validation, for callers with JDK JNI headers.
+if [[ -n ${JNI_HEADERS:-} ]]; then
+    extra=()
+    if [[ -d $JNI_HEADERS/linux ]]; then extra=(-I"$JNI_HEADERS/linux"); fi
+    "${CC:-cc}" -std=c11 -D_GNU_SOURCE -DMAKER_LINK -DENABLE_VFS -DENABLE_DIRECTORIES \
+        -DM_CORE_GBA -Wall -Wextra -Werror -O2 -fPIC -shared \
+        -I"$MGBA_SOURCE/include" -I"$MGBA_HOST/include" -I"$JNI_HEADERS" "${extra[@]}" \
+        ../direct_link.c ../direct_link_jni.c direct_link_frame_end_jni.c \
+        "$MGBA_HOST/libmgba.a" -pthread -lm -o "$work/frame-end.so"
+    src=../../src/main/java/com/gitsnup/mgbaandroid
+    "${JAVA:-java}" -m jdk.compiler/com.sun.tools.javac.Main -source 8 -target 8 -d "$work" \
+        "$src"/DirectLink{Owner,Native}.java DirectLinkExactFrameEndTest.java
+    timeout 20 "${JAVA:-java}" -ea -cp "$work" com.gitsnup.mgbaandroid.DirectLinkExactFrameEndTest \
+        "$work/frame-end.so" "$work/control.gba" | grep -o 'PASS exact JNI.*'
+fi

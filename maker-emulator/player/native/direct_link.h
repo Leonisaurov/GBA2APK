@@ -28,7 +28,8 @@ enum DirectLinkSlice {
     DIRECT_LINK_YIELD=2,   /* Bounded CPU work done; no new frame to publish */
     DIRECT_LINK_WAIT=3,    /* Waiting on wire; did not advance beyond barrier */
     DIRECT_LINK_END=4,     /* Detached, no pending completion; inform UI */
-    DIRECT_LINK_INVALID=5  /* Wrong arguments/borrowed core; no changes made */
+    DIRECT_LINK_INVALID=5, /* Wrong arguments/borrowed core; no changes made */
+    DIRECT_LINK_FRAME_END=6 /* Completed a frame and detached in one step */
 };
 enum DirectLinkReceived {
     DIRECT_LINK_APPLIED=1,

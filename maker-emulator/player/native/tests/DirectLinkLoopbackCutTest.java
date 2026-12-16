@@ -102,7 +102,7 @@ public final class DirectLinkLoopbackCutTest {
             return true;
         }
         public boolean accept(long h,long g,DirectLinkOwner.Packet e){accepts++;return true;}
-        public int work(long h,int k,int b,int[] p){work++;return DirectLinkOwner.NATIVE_WAIT;}
+        public long work(long h,int k,int b,int[] p){work++;return DirectLinkOwner.NATIVE_WAIT;}
         public void cancel(long h){held=false;cancels++;}
     }
     static void ready(DirectLinkOwner link,Pair p,long now)throws Exception{
@@ -204,7 +204,7 @@ public final class DirectLinkLoopbackCutTest {
                 return false;
             phase=2;queued=true;accepts++;return true;
         }
-        public int work(long c,int k,int b,int[] p){
+        public long work(long c,int k,int b,int[] p){
             if(queued)return DirectLinkOwner.NATIVE_YIELD;
             if(phase==2){phase=0;p[0]=0x1234;}
             return ++frames;
@@ -256,7 +256,7 @@ public final class DirectLinkLoopbackCutTest {
             if(!held||g!=generation||phase!=1||p.round!=round||p.kind!=DirectLinkOwner.ANSWER||p.baud!=0)return false;
             lastWord=p.word;phase=2;accepts++;return true;
         }
-        public int work(long c,int k,int b,int[] p){
+        public long work(long c,int k,int b,int[] p){
             if(phase==2){completions++;++round;emit=true;phase=1;}
             return DirectLinkOwner.NATIVE_WAIT;
         }
@@ -370,7 +370,7 @@ public final class DirectLinkLoopbackCutTest {
             if(peer!=null&&beforeWork)cut();
             return true;
         }
-        public int work(long c,int k,int b,int[] p){
+        public long work(long c,int k,int b,int[] p){
             if(peer!=null){
                 pieces++;
                 // If the slice has a frame, the native path has already
@@ -417,7 +417,7 @@ public final class DirectLinkLoopbackCutTest {
             if(phase!=1||p.round!=1||p.kind!=DirectLinkOwner.ANSWER||p.word!=0x6789)return false;
             phase=2;accepts++;return true;
         }
-        public int work(long c,int k,int b,int[] p){
+        public long work(long c,int k,int b,int[] p){
             work++;
             if(phase==1)return DirectLinkOwner.NATIVE_WAIT;
             if(phase==2){phase=0;p[0]=0x6789;return ++frames;}
@@ -916,7 +916,7 @@ public final class DirectLinkLoopbackCutTest {
     static void finDuringEmptyOutputSampleRetiresCopiedFrameOnce()throws Exception {
         class CoreWithEmptyOutput extends Core {
             Pair cut;
-            @Override public int work(long h,int k,int b,int[] pixels){
+            @Override public long work(long h,int k,int b,int[] pixels){
                 pixels[0]=0x3100+work;
                 return ++work;
             }
@@ -956,7 +956,7 @@ public final class DirectLinkLoopbackCutTest {
         Pair cut;
         boolean produceFrame=true;
         int pulled,frames;
-        @Override public int work(long c,int keys,int budget,int[] p){
+        @Override public long work(long c,int keys,int budget,int[] p){
             work++;
             if(!produceFrame)return DirectLinkOwner.NATIVE_WAIT;
             offer=true;
@@ -1212,7 +1212,7 @@ public final class DirectLinkLoopbackCutTest {
         class EndCore extends Core {
             boolean endNext, sampledEnd;
             Pair cut;
-            @Override public int work(long h,int k,int b,int[] pixels){
+            @Override public long work(long h,int k,int b,int[] pixels){
                 if(!endNext)return super.work(h,k,b,pixels);
                 endNext=false;sampledEnd=true;work++;
                 return DirectLinkOwner.NATIVE_END;
@@ -1300,7 +1300,7 @@ public final class DirectLinkLoopbackCutTest {
                 }
                 return super.transfer(c);
             }
-            @Override public int work(long c,int k,int b,int[] p){
+            @Override public long work(long c,int k,int b,int[] p){
                 if(old==null)return super.work(c,k,b,p);
                 if(phase!=2||queued)throw new AssertionError("native clock/answer setup");
                 p[0]=0x1357;

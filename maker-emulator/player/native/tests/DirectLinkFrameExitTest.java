@@ -22,7 +22,8 @@ final class DirectLinkFrameExitTest {
     static final class Core implements DirectLinkOwner.Core {
         long generation;
         int pending,frames,accepts,cancels,peers,word;
-        boolean emit, postFrameOffer, end, leftMode;
+        boolean emit, postFrameOffer, end, leftMode, frameEnd;
+        Runnable duringEnd=()->{};
         boolean inMulti=true;
         public int begin(long c,long g,int role){
             check(g>generation,"native generation must grow");generation=g;return 1;
@@ -40,10 +41,12 @@ final class DirectLinkFrameExitTest {
             check(generation==g && p.kind==ANSWER && pending==1,"unsolicited answer reached native");
             pending=2;word=p.word;++accepts;return true;
         }
-        public int work(long c,int k,int n,int[] p){
+        public long work(long c,int k,int n,int[] p){
             if(end){
                 end=false;
                 if(leftMode)inMulti=false;
+                duringEnd.run();
+                if(frameEnd){ p[0]=0x7a5c; return DirectLinkOwner.NATIVE_FRAME_END_TAG | ++frames; }
                 return DirectLinkOwner.NATIVE_END;
             }
             if(pending==1)return DirectLinkOwner.NATIVE_WAIT;
@@ -105,7 +108,39 @@ final class DirectLinkFrameExitTest {
             packet(ch,MODE,1,0);packet(ch,MODE,2,0);
         }
     }
+    static void frameAndEnd(boolean leaves, boolean refuse, boolean fin){
+        Channel ch=new Channel();Core core=new Core();DirectLinkOwner owner=new DirectLinkOwner(core);
+        int[] pixels=new int[1];
+        check(owner.start(1,0,ch),"start combined frame/end");
+        ch.mode(1,true);
+        check(owner.render(1,0,pixels,0)==1 && core.peers==1,"initial linked frame");
+        packet(ch,MODE,1,1);
+        core.end=true;core.leftMode=leaves;core.frameEnd=true;ch.refuseModeExit=refuse;
+        if(fin)core.duringEnd=()->ch.closed=true;
+        check(owner.render(1,0,pixels,1)==2 && pixels[0]==0x7a5c && core.frames==2,
+            "publish the exact completed frame without stepping a second one");
+        if(leaves&&!refuse&&!fin){
+            packet(ch,MODE,1,0);packet(ch,MODE,2,0);
+            check(ch.out.isEmpty() && owner.running() && core.generation==2 &&
+                core.cancels==1 && ch.closes==0,"one old-epoch END and one reentry");
+            core.inMulti=true;ch.mode(2,true);
+            check(owner.render(1,0,pixels,2)==3 && core.peers==2 &&
+                core.generation==2 && core.cancels==1,"same wire reenters without replay");
+            packet(ch,MODE,2,1);
+            check(ch.out.isEmpty(),"no stale END notification on the new generation");
+            return;
+        }
+        String expected=fin?"Se perdió la conexión de Link. Tu partida local continúa.":
+            refuse?"Se cortó el envío del enlace":"El cable se interrumpió; la partida local continúa";
+        check(!owner.running() && core.generation==1 && core.cancels==1 && ch.closes==1 &&
+            ch.out.isEmpty() && expected.equals(owner.status()),"combined frame preserves terminal cause");
+        check(owner.render(1,0,pixels,2)==DirectLinkOwner.SOLO && core.frames==2 &&
+            core.cancels==1 && ch.closes==1,"terminal frame is not published twice");
+    }
     public static void main(String[] args){
+        frameAndEnd(true,false,false);frameAndEnd(true,true,false);
+        frameAndEnd(false,false,false);frameAndEnd(true,false,true);
+        System.out.println("PASS combined FRAME_END publishes once under live reentry, send refusal, unexpected END and channel-close fence");
         nativeEnd(true,true,"Se cortó el envío del enlace");
         nativeEnd(true,false,null);
         nativeEnd(false,false,"El cable se interrumpió; la partida local continúa");

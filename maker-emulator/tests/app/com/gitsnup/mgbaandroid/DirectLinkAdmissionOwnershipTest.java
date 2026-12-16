@@ -26,7 +26,7 @@ public final class DirectLinkAdmissionOwnershipTest {
         public int transfer(long core){return 0;}
         public boolean take(long core,long[] event){return false;}
         public boolean accept(long core,long generation,DirectLinkOwner.Packet event){return locked;}
-        public int work(long core,int keys,int budget,int[] pixels){return locked?++work:-1;}
+        public long work(long core,int keys,int budget,int[] pixels){return locked?++work:-1;}
         public void cancel(long core){canceled++;locked=false;}
     }
     public static void main(String[] args){

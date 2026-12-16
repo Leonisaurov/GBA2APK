@@ -9,7 +9,7 @@ final class DirectLinkNative {
     static native int transfer(long core);
     static native boolean take(long core,long[] event);
     static native boolean accept(long core,long generation,long round,int word,int kind,int baud);
-    static native int work(long core,int keys,int budget,int[] pixels);
+    static native long work(long core,int keys,int budget,int[] pixels);
     static native void cancel(long core);
 
     static final DirectLinkOwner.Core API=new DirectLinkOwner.Core() {
@@ -21,7 +21,7 @@ final class DirectLinkNative {
         public boolean accept(long c,long g,DirectLinkOwner.Packet p){
             return DirectLinkNative.accept(c,g,p.round,p.word,p.kind,p.baud);
         }
-        public int work(long c,int k,int n,int[] p){return DirectLinkNative.work(c,k,n,p);}
+        public long work(long c,int k,int n,int[] p){return DirectLinkNative.work(c,k,n,p);}
         public void cancel(long c){DirectLinkNative.cancel(c);}
     };
 }

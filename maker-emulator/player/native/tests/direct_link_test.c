@@ -118,7 +118,7 @@ static void linkGuests(const char *a,const char *b) {
         uint32_t oldFrame=c[earlier]->frameCounter(c[earlier]);
         enum DirectLinkSlice r=direct_link_slice(link[earlier],0,1);
         if (r==DIRECT_LINK_LOCAL) c[earlier]->step(c[earlier]); // solo, keep cycle comparison exact
-        else if (r==DIRECT_LINK_FRAME) {
+        else if (r==DIRECT_LINK_FRAME || r==DIRECT_LINK_FRAME_END) {
             assert(c[earlier]->frameCounter(c[earlier])==oldFrame+1);
             ++frameCount[earlier];
         } else if (r==DIRECT_LINK_YIELD) assert(c[earlier]->frameCounter(c[earlier])==oldFrame);

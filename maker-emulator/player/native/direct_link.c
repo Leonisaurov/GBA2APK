@@ -262,8 +262,12 @@ enum DirectLinkSlice direct_link_slice(struct DirectLink *d,uint32_t keys,unsign
     for (unsigned i=0;i<steps;++i) {
         d->core->step(d->core);
         offerAfterGuestStep(d);
-        if (d->ended) { restore(d); d->ended=false; return DIRECT_LINK_END; }
-        if (d->core->frameCounter(d->core)!=d->frame) {
+        bool frameDone=d->core->frameCounter(d->core)!=d->frame;
+        if (d->ended) {
+            restore(d); d->ended=false;
+            return frameDone?DIRECT_LINK_FRAME_END:DIRECT_LINK_END;
+        }
+        if (frameDone) {
             d->frameBegun=false;
             return DIRECT_LINK_FRAME;
         }

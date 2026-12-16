@@ -7,6 +7,7 @@ final class DirectLinkOwner {
     static final int MODE=0,OFFER=1,ANSWER=2;
     static final int SOLO=-1,PENDING=-2;
     static final int NATIVE_LOCAL=-1,NATIVE_WAIT=-2,NATIVE_YIELD=-3,NATIVE_END=-4,NATIVE_BAD=-5;
+    static final long NATIVE_FRAME_END_TAG=1L<<32;
     // Both wire adapters buffer at most 16 inbound events. A reply already in
     // that batch needs a chance before a waiting clock can expire.
     private static final int RX_BATCH=16,MAX_IO=8,MAX_BAD=16,MAX_SLICES=20,STEPS=4096;
@@ -39,7 +40,7 @@ final class DirectLinkOwner {
         int transfer(long core);
         boolean take(long core,long[] event);
         boolean accept(long core,long generation,Packet packet);
-        int work(long core,int keys,int budget,int[] pixels);
+        long work(long core,int keys,int budget,int[] pixels);
         void cancel(long core);
     }
 
@@ -271,16 +272,22 @@ final class DirectLinkOwner {
             // code is in a slice. Retire at the first observed boundary, not
             // after the slice budget or another display tick.
             if(channel.isClosed())return transportLost(SOLO);
-            int r=api.work(core,keys,STEPS,argb);
-            if(channel.isClosed())return transportLost(r);
-            if(r==NATIVE_END) {
+            long work=api.work(core,keys,STEPS,argb);
+            boolean frameEnd=work>=NATIVE_FRAME_END_TAG&&work<=NATIVE_FRAME_END_TAG+Integer.MAX_VALUE;
+            int r=work>=Integer.MIN_VALUE&&work<=Integer.MAX_VALUE?(int)work:NATIVE_BAD;
+            int endFrame=frameEnd?(int)work:SOLO;
+            if(channel.isClosed())return transportLost(frameEnd?endFrame:r);
+            if(r==NATIVE_END || frameEnd) {
                 boolean leftMode=linked && !api.multi(core);
                 // A mode sample after END can race the receive worker.
                 // Do not classify an observed transport loss as a game exit.
-                if(channel.isClosed())return transportLost(r);
-                if(leftMode)return leaveLocalMode()?PENDING:SOLO;
+                if(channel.isClosed())return transportLost(endFrame);
+                if(leftMode){
+                    boolean renewed=leaveLocalMode();
+                    return frameEnd?endFrame:renewed?PENDING:SOLO;
+                }
                 fail("El cable se interrumpió; la partida local continúa");
-                return SOLO;
+                return endFrame;
             }
             if(r==NATIVE_BAD || r==NATIVE_LOCAL || r<NATIVE_BAD) {
                 fail("El juego soltó el cable GBA");
