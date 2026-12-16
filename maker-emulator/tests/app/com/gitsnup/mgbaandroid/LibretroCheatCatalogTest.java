@@ -61,6 +61,8 @@ public final class LibretroCheatCatalogTest {
         check(CheatDiagnostics.catalogEmpty("Libretro",en.edition,en.artifact,en.report,1)==null);
         LibretroCheatCatalog.Match bad=LibretroCheatCatalog.fromArtifact(name,revision,en.artifact,raw(
             "cheats = 1\ncheat0_desc=\"Sintético\"\ncheat0_code=\"NOPE\"\n"));
+        LibretroCheatCatalog.Match explicitlyEmpty=LibretroCheatCatalog.fromArtifact(name,revision,en.artifact,raw("cheats = 0\n"));
+        check(explicitlyEmpty.rows.isEmpty()&&explicitlyEmpty.report.declared==0&&explicitlyEmpty.report.total==0);
         String unsupported=CheatDiagnostics.catalogEmpty("Libretro",bad.edition,bad.artifact,bad.report,0);
         check(unsupported.contains("formato")&&!unsupported.equals(noMatch)&&!unsupported.equals(noCatalog));
         for(String empty:new String[]{noCatalog,noMatch,unsupported}){

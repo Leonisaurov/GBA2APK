@@ -76,9 +76,10 @@ public final class LibretroCatalogCacheTest {
             check(after.read(BPEE).match.revision.equals(NEW)&&net.indexes==3);
             net.revision=THIRD;net.etag="\"third\"";
             for(String bad:Arrays.asList("bad",CHT.replace("cheats = 2","cheats = broken"),
-                    CHT+"cheats = 3\n",CHT+"cheats = invalid duplicate\n")){
+                    CHT+"cheats = 3\n",CHT+"cheats = invalid duplicate\n",
+                    "cheats = 2\n", CHT.substring(0,CHT.indexOf("cheat1_desc")))){
                 net.brokenCollection=bad;
-                try{after.refresh(BPEE);throw new AssertionError("Malformed provider header replaced the snapshot");}
+                try{after.refresh(BPEE);throw new AssertionError("Malformed or incomplete provider collection replaced the snapshot");}
                 catch(IOException expected){}
                 LibretroCatalogCache.Snapshot preserved=after.read(BPEE);
                 check(preserved.match.revision.equals(NEW)&&preserved.match.rows.size()==1

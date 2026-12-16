@@ -227,8 +227,11 @@ final class DirectLanTls {
 
         synchronized void release() { socket=null; }
 
-        synchronized void release(Socket expected) {
-            if(socket==expected)socket=null;
+        // Retire only this exact lease; false means it was stopped or never owned.
+        synchronized boolean release(Socket expected) {
+            if(socket!=expected)return false;
+            socket=null;
+            return true;
         }
 
         void stop() {

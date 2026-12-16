@@ -874,7 +874,60 @@ public final class DirectLanTest {
         System.out.println("PASS discovery reply cannot complete an expired search; fresh acceptance still works");
     }
 
+    private static void cancelledDiscoveryCannotPublishBufferedDecision(InetAddress loop)throws Exception {
+        String id="0123456789abcdef0123456789abcdef";
+        DirectLanTls.AttemptSocket cancellation=new DirectLanTls.AttemptSocket();
+        CountDownLatch received=new CountDownLatch(1),resumeRead=new CountDownLatch(1);
+        SocketFactory delayedRead=new SocketFactory(){
+            @Override public Socket createSocket(){
+                return new Socket(){
+                    @Override public InputStream getInputStream()throws IOException{
+                        return new FilterInputStream(super.getInputStream()){
+                            private int bytes;
+                            @Override public int read(byte[] b,int off,int length)throws IOException{
+                                int read=in.read(b,off,length);
+                                if(read>0 && (bytes+=read)==21){
+                                    received.countDown(); // real TCP delivered version, nonce and choice
+                                    try{if(!resumeRead.await(3,TimeUnit.SECONDS))throw new SocketTimeoutException();}
+                                    catch(InterruptedException ex){
+                                        Thread.currentThread().interrupt();throw new InterruptedIOException();
+                                    }
+                                }
+                                return read;
+                            }
+                        };
+                    }
+                };
+            }
+            @Override public Socket createSocket(String h,int p){throw new AssertionError();}
+            @Override public Socket createSocket(String h,int p,InetAddress f,int q){throw new AssertionError();}
+            @Override public Socket createSocket(InetAddress h,int p){throw new AssertionError();}
+            @Override public Socket createSocket(InetAddress h,int p,InetAddress f,int q){throw new AssertionError();}
+        };
+        ExecutorService worker=Executors.newSingleThreadExecutor();
+        try(DirectLanRequest.Host host=new DirectLanRequest.Host(loop,id,loop::equals,pending->true,allow->{})){
+            Future<Integer> old=worker.submit(()->DirectLanRequest.send(loop,host.port(),id,delayedRead,
+                    loop::equals,cancellation,()->true)); // independently of search freshness
+            ok(received.await(3,TimeUnit.SECONDS)&&!old.isDone());
+            cancellation.stop();
+            resumeRead.countDown();
+            try{
+                old.get(3,TimeUnit.SECONDS);
+                throw new AssertionError("cancelled discovery published a buffered peer decision");
+            }catch(ExecutionException actual){
+                if(!(actual.getCause() instanceof IOException))throw actual;
+                ok("Invitación cerrada".equals(actual.getCause().getMessage()));
+            }
+        }finally{resumeRead.countDown();cancellation.stop();worker.shutdownNow();}
+        try(DirectLanRequest.Host fresh=new DirectLanRequest.Host(loop,id,loop::equals,pending->true,allow->{})){
+            ok(DirectLanRequest.send(loop,fresh.port(),id,SocketFactory.getDefault(),loop::equals,
+                    new DirectLanTls.AttemptSocket())==DirectLanRequest.ACCEPT);
+        }
+        System.out.println("PASS cancellation wins over a buffered localhost discovery result; new search still accepts");
+    }
+
     public static void main(String[] args) throws Exception {
+        cancelledDiscoveryCannotPublishBufferedDecision(InetAddress.getByAddress(new byte[]{127,0,0,1}));
         KeyStore store=KeyStore.getInstance("PKCS12");char[] pass="lab-only-password".toCharArray();
         try(InputStream in=Files.newInputStream(Paths.get(args[0]))){store.load(in,pass);}
         KeyManagerFactory km=KeyManagerFactory.getInstance(KeyManagerFactory.getDefaultAlgorithm());km.init(store,pass);

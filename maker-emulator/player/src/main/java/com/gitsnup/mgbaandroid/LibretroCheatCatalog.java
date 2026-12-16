@@ -51,6 +51,10 @@ final class LibretroCheatCatalog {
         if(file==null)return new Match(edition,revision,null,Collections.emptyList(),CheatCatalog.ParseReport.empty());
         List<CheatCatalog.Entry> entries=new ArrayList<>();
         CheatCatalog.ParseReport report=CheatCatalog.parseLibretro(new ByteArrayInputStream(file),0);
+        // Count all observed row indices, even unsupported or invalid ones.
+        // A valid header with missing rows can be a partial response; it
+        // cannot authoritatively replace an already verified snapshot.
+        if(report.total<report.declared)throw new IOException("Colección Libretro incompleta");
         for(CheatCatalog.Entry row:report.rows)
             entries.add(new CheatCatalog.Entry(row.name,row.format,row.codes,"Libretro · "+edition));
         return new Match(edition,revision,artifact,entries,report);
@@ -132,6 +136,7 @@ final class LibretroCheatCatalog {
                         throw new IOException("Descarga demasiado lenta o grande");
                     out.write(b,0,n);
                 }
+                if(size>=0&&size!=out.size())throw new IOException("Descarga incompleta");
                 return new HttpResult(200,returnedTag,out.toByteArray());
             }
         }finally{c.disconnect();}

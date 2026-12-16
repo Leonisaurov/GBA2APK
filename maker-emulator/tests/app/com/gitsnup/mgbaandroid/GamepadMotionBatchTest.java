@@ -17,6 +17,7 @@ public final class GamepadMotionBatchTest {
         quantizedTriggerRelease();
         overlappingAnalogButton();
         remappedShoulders();
+        heldTriggerMapping();
         sparseReports();
         crossSourceHistory();
         malformedHistory();
@@ -307,6 +308,23 @@ public final class GamepadMotionBatchTest {
         check(s.frame()==0,"mapped analog direction participates in contradiction policy");
         s.disconnect(7);
         check(s.frame()==LEFT,"disconnect drops remapped analog motion only from its own controller");
+    }
+    private static void heldTriggerMapping(){
+        InputState s=new InputState();
+        s.motionBatch(7,1,i->100,(sample,channel)->1,1<<4,B,R);
+        check(s.frame()==B,"left trigger starts on the accepted mapping");
+        s.motionBatch(7,1,i->101,(sample,channel)->1,1<<5,UP,A);
+        check(s.frame()==(B|A),"right-only report does not remap already held left trigger");
+        s.motionBatch(7,1,i->102,(sample,channel)->1,1<<4,UP,A);
+        check(s.frame()==(B|A),"later left sample does not rebind ongoing gesture");
+        s.motionBatch(7,1,i->103,(sample,channel)->0,1<<4,UP,A);
+        check(s.frame()==A,"left release preserves right trigger");
+        s.motionBatch(7,1,i->104,(sample,channel)->1,1<<4,UP,A);
+        check(s.frame()==(UP|A),"new left press takes current mapping");
+        s.disconnect(7,110);
+        check(s.frame()==0,"disconnect clears both per-trigger assignments");
+        s.motionBatch(7,1,i->111,(sample,channel)->1,1<<4,START,R);
+        check(s.frame()==START,"recycled controller id does not inherit trigger assignment");
     }
     private static void sparseReports(){
         InputState s=new InputState();

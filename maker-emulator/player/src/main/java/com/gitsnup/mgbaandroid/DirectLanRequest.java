@@ -186,6 +186,9 @@ final class DirectLanRequest {
             // The peer's answer timeout is independent of the local search.
             // A valid response cannot revive a search that ended while waiting.
             requireFresh(stillFresh);
+            // Closing the socket cannot revoke bytes already buffered by a
+            // read. Resolve the result against the exact cancellation lease.
+            if(!cancel.release(socket))throw new IOException("Invitación cerrada");
             return choice;
         }finally{cancel.release(owned);}
     }

@@ -16,6 +16,7 @@ public final class InputState {
     private final Map<Integer,Long> retiredHidBefore=new LinkedHashMap<>();
     private final Map<Integer,Integer> axis=new HashMap<>(),hat=new HashMap<>();
     private final Map<Integer,Integer> physicalTriggers=new HashMap<>(), mappedTriggers=new HashMap<>();
+    private final Map<Integer,Integer> heldLeftMapping=new HashMap<>(),heldRightMapping=new HashMap<>();
     // A latched edge survives a short release, but only its source should
     // be retired by a controller disconnect or an Android touch cancel.
     private final Map<Integer,Integer> pendingDevices=new HashMap<>(), pendingMotion=new HashMap<>();
@@ -277,7 +278,13 @@ public final class InputState {
         int newlyMapped=((newlyPressed&L)!=0?leftTarget:0)|((newlyPressed&R)!=0?rightTarget:0);
         latch(pendingMotion,device,newlyMapped&held&~(H|V));
         set(physicalTriggers,device,triggers);
-        set(mappedTriggers,device,((triggers&L)!=0?leftTarget:0)|((triggers&R)!=0?rightTarget:0));
+        // Keep each gesture's admitted button until that physical trigger
+        // releases. An unrelated sparse report may carry a different mapping.
+        if((triggers&L)==0)heldLeftMapping.remove(device);
+        else if((newlyPressed&L)!=0)set(heldLeftMapping,device,leftTarget);
+        if((triggers&R)==0)heldRightMapping.remove(device);
+        else if((newlyPressed&R)!=0)set(heldRightMapping,device,rightTarget);
+        set(mappedTriggers,device,heldLeftMapping.getOrDefault(device,0)|heldRightMapping.getOrDefault(device,0));
         int nextHat=axisBits(oldHat,hx,hy,channels>>2);
         set(hat,device,nextHat);
         // Two separate same-pad taps (with neutral in between) are not
@@ -375,7 +382,7 @@ public final class InputState {
     }
     private void clearMotion(int device) {
         axis.remove(device);hat.remove(device);physicalTriggers.remove(device);mappedTriggers.remove(device);
-        pendingMotion.remove(device);
+        heldLeftMapping.remove(device);heldRightMapping.remove(device);pendingMotion.remove(device);
     }
     synchronized void disconnect(int device,long uptimeMillis){
         Long prior=retiredHidBefore.remove(device);
@@ -401,7 +408,7 @@ public final class InputState {
         clear();
     }
     public synchronized void clear(){
-        touch.clear();key.clear();heldHidGesture.clear();heldFallbackGesture.clear();canceledMotionAt.clear();lastMotionTimes.clear();axis.clear();hat.clear();physicalTriggers.clear();mappedTriggers.clear();pendingDevices.clear();pendingMotion.clear();pendingKeyActive.clear();pendingKeyReleased.clear();pendingHidReleased.clear();held=pendingTouch=0;
+        touch.clear();key.clear();heldHidGesture.clear();heldFallbackGesture.clear();canceledMotionAt.clear();lastMotionTimes.clear();axis.clear();hat.clear();physicalTriggers.clear();mappedTriggers.clear();heldLeftMapping.clear();heldRightMapping.clear();pendingDevices.clear();pendingMotion.clear();pendingKeyActive.clear();pendingKeyReleased.clear();pendingHidReleased.clear();held=pendingTouch=0;
     }
     public synchronized int frame(){
         // Presses shorter than a render clock tick still affect one guest frame.
