@@ -1,0 +1,29 @@
+# Fresh Apotris v4.2.0 cold-build and restart check
+
+Supply the exact `Apotris.gba` member of the [author's GBA release ZIP](https://apotrisstorage.blob.core.windows.net/binaries/Apotris-v4.2.0GBA.zip),
+listed on the [official Apotris downloads page](https://akouzoukos.com/apotris/downloads),
+and a local stock mGBA libretro build from 26b7884bc25a5933960f3cdcd98bac1ae14d42e2:
+
+```sh
+bash java/check-apotris-detached-restart.sh /path/to/Apotris.gba /path/to/mgba_libretro.so
+```
+
+The launcher uses a fresh empty-profile, typed CRT/IRQ build and an audit.
+It removes the compilation copy of the ROM and passes only compiled classes
+and an empty cartridge file to both new JVMs. The original file is read
+separately by the stock reference. No checkpoint, seed override or running
+APK is involved. All intermediate outputs are deleted on exit.
+
+The replay checks Game Over, Done, Play Again, READY, cleared board, zero
+score and a new piece. On both backends, adding Left moves that piece by
+exactly eight pixels and the displacement persists after release. The
+matched path without Left does not move the piece that way. Two game-over
+landmark frames match in RGB5 at the compared phases; other crops and
+movement are judged by the existing replay verifier. No global timing,
+palette, whole-game, Android or release claim is made.
+
+This exact build used a budget of 24,000. A separate build at 12,000 with the
+same options refused a direct Thumb initializer target before frame 1;
+the larger budget reached it. This is an acceptance witness at the given
+budget, not a fix to worklist scheduling or proof that all static routes
+are resolved.

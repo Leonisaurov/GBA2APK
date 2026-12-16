@@ -26,7 +26,7 @@ function describe(rom){
         w(arm+20)!==0xe3a0001f||w(arm+24)!==0xe129f000||(w(arm+28)>>>12)!==0xe59fd||
         w(arm+32)!==0xe28f0001||w(arm+36)!==0xe12fff10)return plans;
     if(![0x92,0x94].includes(variant)||clear!==loop-20)return plans;
-    let initializer=null;
+    let initializer=null,mainEntry=null;
     if(variant===0x94){
         // The extra halfword is real code, not padding: require the
         // linked heap publication, common BX veneer, and reset footer.
@@ -42,6 +42,7 @@ function describe(rom){
            !seq(tail+12,[0x2000,0x2100])||
            bl(tail+18)!==stub||!seq(tail+22,[0xdf00]))return plans;
         initializer=constructors.value;
+        mainEntry=main.value;
     }
     if(!lit(t,0)||!lit(t+0x10,3)||!lit(t+0x28,0)||!lit(t+0x2a,1)||!lit(t+0x32,0)||!lit(t+0x34,1)||
         !seq(t+2,[0x0140,0xd20b,0x4678,0x0140,0xd30d,0x2202,0x0612])||
@@ -70,7 +71,7 @@ function describe(rom){
                 return [];
         }
         plans.push({site:ROM+loop+10,link:ROM+p+11,src,dst,end,bytes:n,section,
-            initializer,layout:variant===0x92?"legacy":"devkitarm-heap-and-constructors"});
+            initializer,mainEntry,layout:variant===0x92?"legacy":"devkitarm-heap-and-constructors"});
     }
     return plans;
 }
@@ -375,6 +376,35 @@ function paletteSentinelWord(rom,data){
     return {site:data.site,link:data.link,src,dst:slot,end:slot+4,
         copyEnd:data.end,kind:"paletteTitleSentinel"};
 }
+// A closed .data record with a single typed RAM reference. The exact
+// main-entry consumer must load that cell, then immediately dereference
+// it. The pointee and all other cells must be independently zero; retain
+// the index relationship, not the input cartridge words.
+function zeroRecordWithRamReference(rom,data,rows){
+    if(data.bytes<8||data.bytes>MAX_BYTES||!(data.mainEntry&1))return null;
+    const pc=data.mainEntry-ROM-1;
+    const sourceLimit=Math.min(...rows.filter(r=>r.bytes).map(r=>r.src-ROM));
+    if(pc<0xc0||pc+6>sourceLimit)return null;
+    const load=rom.readUInt16LE(pc);
+    if((load&0xf800)!==0x4800)return null; // LDR low base, [PC,#imm]
+    const base=(load>>>8)&7,literal=((pc+4)&~3)+4*(load&255);
+    if(literal<pc+8||literal+4>sourceLimit)return null;
+    const array=rom.readUInt32LE(literal);
+    if((array&3)||array<data.dst||array>=data.end)return null;
+    const read=rom.readUInt16LE(pc+2),deref=rom.readUInt16LE(pc+4);
+    if((read&0xf800)!==0x6800||((read>>>3)&7)!==base)return null;
+    const ref=read&7;
+    if(ref===base||(deref&0xffc0)!==0x6800||((deref>>>3)&7)!==ref||
+       (deref&7)===ref||(deref&7)===base)return null;
+    const cell=array+4*((read>>>6)&31)-data.dst;
+    if(cell<0||cell>=data.bytes)return null;
+    const start=data.src-ROM,value=rom.readUInt32LE(start+cell),target=value-data.dst;
+    if((target&3)||target<0||target>=data.bytes||target===cell)return null;
+    for(let i=0;i<data.bytes;i+=4)
+        if(i!==cell&&rom.readUInt32LE(start+i)!==0)return null;
+    return {site:data.site,link:data.link,src:data.src,dst:data.dst,end:data.end,
+        copyEnd:data.end,kind:"zeroRecordRamReference",cellWord:cell/4,targetDelta:target};
+}
 function collect(rom,{experimentalScalarGain=false,experimentalPaletteSentinel=false,
     experimentalOversizeLegacy=false,experimentalToncPacked=false,
     experimentalNewlibHeader=false,experimentalNewlibBins=false}={}){
@@ -405,6 +435,8 @@ function collect(rom,{experimentalScalarGain=false,experimentalPaletteSentinel=f
             }
             if(zero)return [{site:data.site,link:data.link,src:data.src,dst:data.dst,
                 end:data.end,copyEnd:data.end,kind:"zeroDataFill"}];
+            const reference=zeroRecordWithRamReference(rom,data,rows);
+            if(reference)return [reference];
         }
         const plans=newlibBins(rom,data);
         if(experimentalNewlibHeader||experimentalNewlibBins)
@@ -442,6 +474,10 @@ function emitJava(dir,plans){
         ?`static int word${i}(int index){
 if(index<0||index>=${(p.end-p.dst)/4})throw new IllegalStateException("Inicializador cero GNU CRT fuera de rango");
 return 0;}`
+        :p.kind==="zeroRecordRamReference"
+        ?`static int word${i}(int index){
+if(index<0||index>=${(p.end-p.dst)/4})throw new IllegalStateException("Referencia GNU CRT fuera de rango");
+return index==${p.cellWord}?${p.dst}+${p.targetDelta}:0;}`
         :p.kind==="newlibMallocBins"
         ?`static int word${i}(int index){
 if(index<0||index>=258)throw new IllegalStateException("Newlib malloc bin fuera de rango");

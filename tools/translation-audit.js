@@ -4,9 +4,9 @@
 // a proven static lowering may handle a particular site independently.
 const BIOS_FALLBACK=new Map(Object.entries({
     0:"SoftReset",1:"RegisterRamReset",2:"Halt",3:"Stop (keypad wake)",4:"IntrWait",5:"VBlankIntrWait",
-    6:"Div",7:"DivArm",8:"Sqrt",9:"ArcTan",10:"ArcTan2",11:"CpuSet",12:"CpuFastSet",
+    6:"Div",7:"DivArm",8:"Sqrt",9:"ArcTan",10:"ArcTan2",11:"CpuSet",12:"CpuFastSet",13:"BiosChecksum (stock HLE identity)",
     14:"BgAffineSet",15:"ObjAffineSet",16:"BitUnPack",17:"LZ77Wram",18:"LZ77Vram",19:"Huffman",
-    20:"RleWram",21:"RleVram",22:"Diff8Wram",23:"Diff8Vram",24:"Diff16",25:"SoundBias (register endpoint)"
+    20:"RleWram",21:"RleVram",22:"Diff8Wram",23:"Diff8Vram",24:"Diff16",25:"SoundBias (register endpoint)",31:"MidiKey2Freq (bounded template)"
 }).map(([n,label])=>[Number(n),label]));
 
 // Select bounded candidate anchors only from the already visited entry

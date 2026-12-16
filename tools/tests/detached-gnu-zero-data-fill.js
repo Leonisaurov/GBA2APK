@@ -6,8 +6,16 @@ const {describe,collect,guard}=require("../thumb-gnu-startup-copy");
 assert.equal(process.argv.length,3,"usage: node detached-gnu-zero-data-fill.js TRUSTED_MGBA_LIBRETRO");
 const oracle=fs.realpathSync(process.argv[2]),repo=path.resolve(__dirname,"../..");
 const dir=fs.mkdtempSync(path.join(os.tmpdir(),"gba-gnu-zero-"));
-const ROM=0x08000000,MARK=0x6cef3182,SINK=0x02009000,DIRTY=0x7324ab75;
-function cart(shift,dst,bytes,wrong){
+const ROM=0x08000000,MARK=0x6cef3182,SINK=0x02009000,DIRTY=0x7324ab75,UNKNOWN=0x83df1301;
+function scenario(shift,dst,bytes,mode){
+  const pointer=mode.startsWith("pointer"),wrong=!["zero","pointer"].includes(mode);
+  const cell=shift?8:0,target=pointer?dst+bytes-4:0;
+  const observed=pointer?[target,mode==="pointer-wrong-consumer"&&cell===0?target:0]:
+    [0,wrong?UNKNOWN:0];
+  return {pointer,wrong,cell,target,observed};
+}
+function cart(shift,dst,bytes,mode){
+  const {pointer,wrong,cell,target}=scenario(shift,dst,bytes,mode);
   // Above 256 KiB so the stock reference uses cartridge boot, not multiboot.
   const b=Buffer.alloc(0x40100),w=(p,v)=>b.writeUInt32LE(v>>>0,p+shift);
   const h=(p,v)=>b.writeUInt16LE(v,p+shift);
@@ -39,10 +47,13 @@ function cart(shift,dst,bytes,wrong){
     src+bytes,src+bytes,0x03000000,src+bytes,0x02000000,0x02000000]
     .forEach((v,i)=>w(0x1d0+4*i,v));
   b.fill(0,src-ROM,src-ROM+bytes);
-  if(wrong)b.writeUInt32LE(0x83df1301,src-ROM+bytes-4);
+  if(pointer)b.writeUInt32LE(target,src-ROM+cell);
+  if(mode==="opaque")b.writeUInt32LE(UNKNOWN,src-ROM+bytes-4);
+  if(mode==="pointer-with-opaque")b.writeUInt32LE(UNKNOWN,src-ROM+4);
   h(0x300,0x4770); // empty constructors, separately guarded link
   // THUMB main: read first/last word and copy both to an EWRAM receipt.
-  [0x4805,0x6802,0x4805,0x6803,0x4905,0x600a,0x604b,0x4805,0x6088,0xe7fe]
+  [0x4805,pointer?(0x6802|((cell/4)<<6)):0x6802,pointer?(mode==="pointer-wrong-consumer"?0x6803:0x6813):0x4805,
+    pointer?0x46c0:0x6803,0x4905,0x600a,0x604b,0x4805,0x6088,0xe7fe]
     .forEach((v,i)=>h(0x340+2*i,v));
   w(0x358,dst);w(0x35c,dst+bytes-4);w(0x360,SINK);w(0x364,MARK);
   const rows=describe(b);
@@ -52,7 +63,23 @@ function cart(shift,dst,bytes,wrong){
   const plans=collect(b);
   if(wrong){assert.deepEqual(plans,[]);return b;}
   assert.equal(plans.length,1);
-  assert.equal(plans[0].kind,"zeroDataFill");
+  assert.equal(plans[0].kind,pointer?"zeroRecordRamReference":"zeroDataFill");
+  if(pointer){
+    assert.deepEqual([plans[0].cellWord,plans[0].targetDelta],[cell/4,bytes-4]);
+    for(const invalid of [dst+bytes,dst+cell,target+1]){
+      const changed=Buffer.from(b);
+      changed.writeUInt32LE(invalid,src-ROM+cell);
+      assert.deepEqual(collect(changed),[]);
+    }
+    const overlap=Buffer.from(b);
+    overlap.writeUInt32LE(src,0x1dc+shift); // re-use .data source in a live .iwram row
+    overlap.writeUInt32LE(0x03000004,0x1e4+shift);
+    assert.deepEqual(describe(overlap),[]);
+    assert.deepEqual(collect(overlap),[]);
+    const overlappingLiteral=Buffer.from(b);
+    overlappingLiteral.writeUInt16LE(0x4800,0x340+shift); // inside the consuming instructions
+    assert.deepEqual(collect(overlappingLiteral),[]);
+  }
   assert(!Object.hasOwn(plans[0],"words"));
   const cond=guard(plans).slice(3).split("){")[0];
   const matches=new Function("R", "return "+cond);
@@ -87,13 +114,14 @@ print(*struct.unpack_from("<2I",state,pos-8))
 `;
 const sources=d=>fs.readdirSync(d).filter(n=>n.endsWith(".java")).map(n=>path.join(d,n));
 const j=process.env.JAVA_HOME?path.join(process.env.JAVA_HOME,"bin","java"):"java";
-function trial(shift,dst,bytes,wrong){
+function trial(shift,dst,bytes,mode){
+  const {pointer,wrong,cell,target,observed}=scenario(shift,dst,bytes,mode);
   const cwd=fs.mkdtempSync(path.join(dir,"trial-")),file=path.join(cwd,"fixture.gba");
   const gen=path.join(cwd,"gen"),classes=path.join(cwd,"classes"),probe=path.join(cwd,"Probe.java");
   const run=(bin,args)=>execFileSync(bin,args,{cwd,encoding:"utf8",timeout:120000});
-  fs.writeFileSync(file,cart(shift,dst,bytes,wrong));
+  fs.writeFileSync(file,cart(shift,dst,bytes,mode));
   const stock=run("python3",["-c",native,path.join(repo,"tools/tests/dma-writeonly-openbus-oracle.py"),oracle,file,MARK]).trim();
-  assert.equal(stock,wrong?"0 "+0x83df1301:"0 0");
+  assert.equal(stock,observed.join(" "));
   run(process.execPath,[path.join(repo,"tools/recompiler.js"),file,"512","--java-dir",gen,
     "--typed-crt","--no-cartridge","--audit",path.join(cwd,"audit.json"),"--profile",path.join(repo,"tools/profile-empty.json")]);
   fs.unlinkSync(file);
@@ -102,7 +130,7 @@ function trial(shift,dst,bytes,wrong){
   assert.equal(data.representedBytes,wrong?0:bytes);
   if(!wrong){
     const java=fs.readFileSync(path.join(gen,"NativeGnuCrtWords.java"),"utf8");
-    assert(!java.includes("case ")&&java.includes("return 0;"));
+    assert(!java.includes("case ")&&java.includes(pointer?"?"+dst+"+"+(bytes-4)+":0;":"return 0;"));
   }
   fs.writeFileSync(probe,`
 package com.gba2apk.game;
@@ -114,12 +142,13 @@ final class Probe {
     try{g.stepFrame(600000);}
     catch(IllegalStateException e){
       if(!${wrong}||!e.getMessage().contains("cartucho"))throw e;
-      if(g.rw(${dst})!=${DIRTY})throw new AssertionError("unknown row wrote data");
+      for(int p=${dst-4};p<=${dst+bytes};p+=4)
+        if(g.rw(p)!=${DIRTY})throw new AssertionError("unknown row wrote data");
       System.out.println("untyped");return;
     }
     if(${wrong}||g.rw(${SINK+8})!=${MARK})throw new AssertionError("missing completion");
     for(int p=${dst};p<${dst+bytes};p+=4)
-      if(g.rw(p)!=0)throw new AssertionError("uncleared word");
+      if(g.rw(p)!=(p==${dst+cell}?${target}:0))throw new AssertionError("incorrect data word");
     if(g.rw(${dst-4})!=${DIRTY}||g.rw(${dst+bytes})!=${DIRTY})
       throw new AssertionError("neighbor changed");
     System.out.println(g.rw(${SINK})+" "+g.rw(${SINK+4}));
@@ -133,6 +162,6 @@ final class Probe {
 }
 try{
   for(const [shift,dst,bytes] of [[0,0x03004030,16],[0x60,0x030062a0,36]])
-    for(const wrong of [false,true])trial(shift,dst,bytes,wrong);
-  console.log("PASS two relocated GNU .data zero fills; stock and detached results, neighbor guards, whole mixed-row rejection");
+    for(const mode of ["zero","opaque","pointer","pointer-with-opaque","pointer-wrong-consumer"])trial(shift,dst,bytes,mode);
+  console.log("PASS two relocated GNU .data zero fills and proved RAM references; stock and detached results, opaque/overlap/consumer rejection, neighbor guards");
 }finally{fs.rmSync(dir,{recursive:true,force:true});}

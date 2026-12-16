@@ -30,6 +30,7 @@ fi
 grep -Fxq 'GBA2APK_DETACHED_READY' "$d/jvm.log"
 grep -Fq 'lectura de cartucho no traducida: 0x8001860' "$d/jvm.log"
 ! grep -q '^FRAME 1 ' "$d/jvm.log"
+node "$r/tools/classify-detached-stop.js" "$d/jvm.log" "$d/audit.json" >"$d/classified.json"
 
 # The original author binary is only read by stock mGBA after the Java run.
 python3 "$r/tools/tests/compare_mgba.py" "$oracle" "$rom" "$d/menu" --frames 220 --capture-frames 220
@@ -56,6 +57,9 @@ def left_blue_y(rgb):
 assert not left_blue_y(ppm("menu")), "idle title should not show the blue paddle"
 assert left_blue_y(ppm("neutral")) == list(range(68, 92)), "Start should open the board"
 assert left_blue_y(ppm("move")) == list(range(28, 52)), "Up should move the same paddle"
+stop = json.loads((root / "classified.json").read_text())
+assert (stop["classification"], stop["section"], stop["sourceOffset"]) == (
+    "gnu-startup-source-unrepresented", "data", 0), stop
 rows = json.loads((root / "audit.json").read_text())["gnuStartupWordCopies"]["rows"]
 owners = {row["section"]: (row["bytes"], row["representedBytes"]) for row in rows}
 assert owners == {"data": (2636, 0), "iwram": (184, 0), "ewram": (0, 0)}, owners

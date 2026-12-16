@@ -336,3 +336,9 @@ control con un byte no cero en la misma familia.
 El [diagnóstico de Pong](java/tests/PONG-DETACHED-FRONTIER.md) sigue
 separado de esta prueba positiva. Identificar una región en ese juego
 no hace que su contenido mixto pase a tener un dueño demostrado.
+
+Para distinguir este fallo de una lectura de cartucho sin clasificar, el
+informe incluye las claves Thumb que realmente emitieron la lectura del
+bucle. `classify-detached-stop.js` exige una coincidencia única de clave y
+dirección dentro de una fila totalmente sin representar. Una fila parcial
+o un informe que no corresponde al mismo arranque no da esa prueba.

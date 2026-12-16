@@ -495,6 +495,8 @@ const thumbGnuStartupPlans=thumbGnuStartupCopy?.collect(rom,{
   experimentalOversizeLegacy:typedCrtOversizeLegacy,experimentalToncPacked:typedCrtToncPacked,
   experimentalNewlibHeader:typedCrtNewlibHeader,experimentalNewlibBins:typedCrtNewlibBins})??[];
 const thumbGnuStartupGuard=thumbGnuStartupPlans.length?thumbGnuStartupCopy.guard(thumbGnuStartupPlans):null;
+const auditedGnuStartupRows=auditPath&&thumbGnuStartupCopy?thumbGnuStartupCopy.describe(rom):[];
+const auditedGnuLoadSites=new Set(auditedGnuStartupRows.map(row=>row.site));
 const mode3Copy=typedCrtArg?require("./mode3-bitmap-copies"):null;
 const mode3Bitmaps=mode3Copy?.collect(rom);
 
@@ -1845,6 +1847,7 @@ function buildBlockTop(addr, thumb, queue, auditRoot, rootedSwitchRoot=false,poi
     (romU32(0)>>>24)===0xea);
   const guardedLocalTransfers=new Set(),auditLiteralReads=[],auditThumbLinks=[],auditBiosCalls=[];
   let auditGnuCrtWordReads=false;
+  const auditGnuLoadSites=[];
   const auditExternal=[],auditPredicatedArms=[];
   while (n < MAX_INSTR_PER_BLOCK && blocks.length < maxBlocks) {
     const off = a - ROM_BASE;
@@ -2020,6 +2023,7 @@ function buildBlockTop(addr, thumb, queue, auditRoot, rootedSwitchRoot=false,poi
         c=alternatives.map(x=>`if(${x.condition}){ ${x.body} }else `).join("")+`{ ${c} }`;
         for(const a of alternatives)seedTarget(a.target);
       }
+      if(auditedGnuLoadSites.has(a)&&c!==null)auditGnuLoadSites.push(a);
       if(thumbGnuStartupGuard&&a===thumbGnuStartupPlans[0].site&&c!==null){
         c=thumbGnuStartupGuard+`{ ${c} }`;
         if(auditPath)auditGnuCrtWordReads=true;
@@ -3106,6 +3110,7 @@ function buildBlockTop(addr, thumb, queue, auditRoot, rootedSwitchRoot=false,poi
     ...(auditArmCopiedAdr?{auditArmCopiedAdr}:{}),...(auditShiftedPc.length?{auditShiftedPc}:{}),
     auditLiteralReads,auditThumbLinks,auditBiosCalls,auditPredicatedArms,auditRoot,
     ...(auditGnuCrtWordReads?{auditGnuCrtWordReads}:{}),
+    ...(auditGnuLoadSites.length?{auditGnuLoadSites}:{}),
     ...(rootedArmSwitchArg?{rootedSwitchRoot,rootedSwitchReads}:{}) });
   for (const sb of succs) {
     const k = keyAt(sb.addr, sb.thumb);
@@ -6419,12 +6424,15 @@ ${musicSource}
       const wordGuardEmitted=blocks.some(b=>b.auditGnuCrtWordReads);
       summary.gnuStartupWordCopies={
         scope:"linked GNU CRT copy ranges; represented bytes count only this guarded word-read lowering, not installed code, other data models or runtime proof",
-        rows:thumbGnuStartupCopy.describe(rom).map(r=>{
+        rows:auditedGnuStartupRows.map(r=>{
           const lowered=thumbGnuStartupPlans.filter(p=>p.link===r.link&&p.site===r.site&&p.dst>=r.dst&&p.end<=r.end);
           const plannedBytes=lowered.reduce((n,p)=>n+p.end-p.dst,0);
           const representedBytes=wordGuardEmitted?plannedBytes:0;
           return {section:r.section,layout:r.layout,source:r.src,destination:r.dst,bytes:r.bytes,
-            loadSite:r.site,plannedBytes,representedBytes,unrepresentedBytes:r.bytes-representedBytes};
+            loadSite:r.site,loadBlockKeys:[...new Set(blocks.filter(b=>
+              !b.aliasOf&&(b.key&1)&&b.key>=ROM_BASE&&b.key<r.site+2&&b.auditGnuLoadSites?.includes(r.site))
+              .map(b=>b.key))].sort((a,b)=>a-b),
+            plannedBytes,representedBytes,unrepresentedBytes:r.bytes-representedBytes};
         })
       };
     }

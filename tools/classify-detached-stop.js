@@ -27,6 +27,24 @@ function classify(log,audit=null){
         const access=Number.parseInt(read[1],16);
         const stack=lines.slice(index+1,index+40);
         const bios=stack.some(l=>/^\tat com\.gba2apk\.game\.Game\.swi\(/.test(l));
+        // Java reports the translated block's entry, not the individual
+        // instruction PC. Require an audit link to that exact Thumb block
+        // as well as a unique matching unrepresented source interval.
+        const rows=audit?.gnuStartupWordCopies?.rows;
+        if(!bios&&mode==="Thumb"&&Array.isArray(rows)){
+            const parents=rows.filter(r=>r&&Number.isInteger(r.source)&&Number.isInteger(r.bytes)
+                &&r.source>=0x08000000&&r.bytes>0&&r.bytes<=0x0a000000-r.source
+                &&(r.source%4)===0&&(r.bytes%4)===0
+                &&access>=r.source&&access<r.source+r.bytes
+                &&Array.isArray(r.loadBlockKeys)&&r.loadBlockKeys.includes(key));
+            if(parents.length===1){
+                const r=parents[0];
+                if(["data","iwram","ewram"].includes(r.section)&&r.representedBytes===0
+                    &&r.unrepresentedBytes===r.bytes)
+                    return {...claims,...place,classification:"gnu-startup-source-unrepresented",
+                        address:hex(access),section:r.section,sourceOffset:access-r.source,sectionBytes:r.bytes};
+            }
+        }
         return {...claims,...place,classification:bios?"bios-cart-data-untranslated":"cart-data-untranslated",
             address:hex(access)};
     }

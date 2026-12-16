@@ -25,6 +25,23 @@ const data=stop("lectura de cartucho no traducida: 0x8012345","8000000","ARM");
 assert.equal(classify(data).classification,"cart-data-untranslated");
 assert.equal(classify(data+"\n\tat com.gba2apk.game.Game.swi(Game.java:2)").classification,"bios-cart-data-untranslated");
 assert.equal(classify(data).address,"0x08012345");
+const row={section:"data",source:0x08008008,bytes:36,representedBytes:0,unrepresentedBytes:36,
+    loadSite:0x08002170,loadBlockKeys:[0x08002165]};
+const withCopies=(...rows)=>({...base,gnuStartupWordCopies:{rows}});
+const atCopy=stop("lectura de cartucho no traducida: 0x800800c","8002164","Thumb");
+const source=classify(atCopy,withCopies(row));
+assert.equal(source.classification,"gnu-startup-source-unrepresented");
+assert.equal(source.section,"data");
+assert.equal(source.sourceOffset,4);
+assert.equal(source.sectionBytes,36);
+assert.equal(classify(atCopy,withCopies({...row,loadBlockKeys:[0x08002171]})).classification,"cart-data-untranslated");
+assert.equal(classify(atCopy,withCopies({...row,source:0x0800800c,bytes:0,unrepresentedBytes:0})).classification,
+    "cart-data-untranslated");
+assert.equal(classify(atCopy,withCopies({...row,unrepresentedBytes:32,representedBytes:4})).classification,
+    "cart-data-untranslated");
+assert.equal(classify(atCopy,withCopies(row,{...row,section:"iwram"})).classification,"cart-data-untranslated");
+assert.equal(classify(atCopy+"\n\tat com.gba2apk.game.Game.swi(Game.java:2)",withCopies(row)).classification,
+    "bios-cart-data-untranslated");
 assert.equal(classify(stop("lectura de opcode CRT traducido","3000140","Thumb")).classification,
     "translated-ram-opcode-read-as-data");
 const raw=classify(stop("bloque sin traducir","3000140","Thumb","bytesIWRAM=deadbeef"));
