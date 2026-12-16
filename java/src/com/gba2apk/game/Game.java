@@ -697,12 +697,13 @@ public final class Game {
         fetchNext=target;
     }
     boolean endBlock(){return true;}
+    boolean privateIwramDiagnostics; // Headless inspection only; app leaves it off.
     void unsupported(String reason) {
         StringBuilder e=new StringBuilder(reason+" PC="+Integer.toHexString(key&~1)
             +" modo="+((key&1)!=0?"Thumb":"ARM")+" CPSR="+Integer.toHexString(CPSR)+" historial=");
         for(int i=Math.max(0,traceCount-12);i<traceCount;i++)e.append(Integer.toHexString(keysTrace[i&63])).append(' ');
         final int addr=key&~1;
-        if(reason.equals("bloque sin traducir")&&addr>=0x03000000&&addr<0x03008000){
+        if(privateIwramDiagnostics&&reason.equals("bloque sin traducir")&&addr>=0x03000000&&addr<0x03008000){
             int start=addr&0x7fff;
             e.append("bytesIWRAM=");
             for(int i=start;i<Math.min(start+512,iwram.length);i++){

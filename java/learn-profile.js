@@ -34,7 +34,8 @@ if(batchPointers)for(let i=0;i+4<=size;i+=4){
 try {
   for(let pass=0;pass<=limit;pass++){
     fs.writeFileSync(runProfile,JSON.stringify(profile));
-    const env={...process.env};
+    // The learner consumes a bounded local dump; never forward the bytes to the caller.
+    const env={...process.env,GBA2APK_PRIVATE_IWRAM_DIAGNOSTICS:"1"};
     const checkpoints=env.GBA2APK_SNAPSHOT_DIR;
     if(pass>0&&checkpoints&&fs.existsSync(checkpoints)){
       const last=fs.readdirSync(checkpoints).map(s=>/^frame-(\d+)\.state$/.exec(s))
@@ -45,7 +46,7 @@ try {
       {encoding:"utf8",env,timeout:300000,maxBuffer:8*1024*1024});
     if(r.error)throw r.error;
     if(r.stdout)process.stdout.write(r.stdout);
-    if(r.stderr)process.stderr.write(r.stderr);
+    if(r.stderr)process.stderr.write(r.stderr.replace(/bytesIWRAM=[0-9a-f]+\b/gi,"[volcado IWRAM omitido]"));
     if(r.status===0){process.exitCode=0;break;}
     process.exitCode=r.status||2;
     const m=/bloque sin traducir PC=([0-9a-f]+) modo=(ARM|Thumb)\b/i.exec(r.stderr||"");

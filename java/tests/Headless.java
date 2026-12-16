@@ -270,6 +270,7 @@ public final class Headless {
                 throw new IllegalArgumentException("Prueba desligada exige ejecución --raw en frío");
         }
         Game g=new Game(bytes);
+        g.privateIwramDiagnostics="1".equals(System.getenv("GBA2APK_PRIVATE_IWRAM_DIAGNOSTICS"));
         if(args.length>1&&args[1].equals("--raw")){
             int permittedFrames=Integer.parseInt(args[2]);
             if(permittedFrames<1||permittedFrames>12000)throw new IllegalArgumentException("Cuadros: 1-12000");

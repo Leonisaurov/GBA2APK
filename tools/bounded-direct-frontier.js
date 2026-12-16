@@ -42,10 +42,21 @@ exports.drain=function({queue,limit,phase,buildBlockTop,notePendingDirect,blocks
                e.addr<pool+4&&e.addr+2>pool||romU32(pool-ROM)!==keyAt(e.addr,true))return -1;
             return TRUST_ONLY;
         }
-        if(k!=="encoded-target"||!halfAt(at)||indexes(block,[at]).length!==1)return -1;
-        const op=h(at),cond=op>>>8&15;
+        const [line]=indexes(block,[at]);
+        if(line===undefined||!halfAt(at))return -1;
+        const op=h(at),cond=op>>>8&15,paired=pair(at);
+        const blTarget=paired?at+4+(sext(op&2047,11)<<12)+((h(at+2)&2047)<<1):null;
+        if(k==="thumb-link-continuation"){
+            if(!thumbProof.returns||!paired||!e.directThumbReturn||e.addr!==at+4||
+               !halfAt(blTarget)||blTarget===at+2||
+               !block.succs.some(s=>s.thumb&&s.addr===blTarget&&s.auditDirect?.from===from&&
+                   s.auditDirect.site===at&&s.auditRoute?.kind==="encoded-target"))return -1;
+            const call=block.lines[line+1]?.trim();
+            return call===`R[14] = ${e.addr|1}u; R[15] = 0x${blTarget.toString(16).padStart(8,"0")}; return;`?1:-1;
+        }
+        if(k!=="encoded-target")return -1;
         let expected;
-        if(pair(at))expected=at+4+(sext(op&2047,11)<<12)+((h(at+2)&2047)<<1);
+        if(paired)expected=blTarget;
         else if((op&0xf800)===0xe000)expected=at+4+2*sext(op&2047,11);
         else if((op&0xf000)===0xd000&&cond<14&&cond===e.auditRoute.condition)expected=at+4+2*sext(op&255,8);
         return e.addr===expected?0:-1;
@@ -98,7 +109,8 @@ exports.drain=function({queue,limit,phase,buildBlockTop,notePendingDirect,blocks
         buildBlockTop(s.addr,s.thumb,local,s.auditRoot,s.rootedSwitchRoot);
         const admitted=blocks.length>before;
         if(next.promoted)selected.push({key,from:next.from,site:s.auditDirect.site,
-            kind:s.thumb?"thumb-encoded-target":next.lane===0?"encoded-target":"potential-link-return",admitted});
+            kind:s.thumb?(next.lane===0?"thumb-encoded-target":"thumb-potential-link-return"):
+                next.lane===0?"encoded-target":"potential-link-return",admitted});
         const lanes=local.map(e=>next.proved&&admitted?qualify(e,key,blocks[before]):-1);
         for(let i=local.length-1;i>=0;i--)stack.push({item:local[i],proved:lanes[i]>=0||lanes[i]===TRUST_ONLY});
         for(let i=0;i<local.length;i++)if(lanes[i]>=0)offer(local[i],key,lanes[i]);

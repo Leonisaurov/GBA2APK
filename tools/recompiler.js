@@ -274,6 +274,9 @@ const reserveRomArmIrq=javaDir&&noCartridge&&!suppressRomArmIrq&&(explicitRomArm
   hostEmptyProfile&&rom.includes("\xfc\x7f\x00\x03",0,"latin1"));
 const reserveDirectFrontier=process.argv.includes("--reserve-direct-frontier");
 const reserveThumbFrontier=process.argv.includes("--reserve-direct-frontier-thumb");
+const reserveThumbReturns=process.argv.includes("--reserve-direct-frontier-thumb-returns");
+if(reserveThumbReturns&&!reserveThumbFrontier)
+  throw Error("--reserve-direct-frontier-thumb-returns requiere --reserve-direct-frontier-thumb");
 const reserveCpuSetFrontier=process.argv.includes("--reserve-direct-frontier-cpuset");
 if(reserveCpuSetFrontier&&!reserveDirectFrontier)
   throw Error("--reserve-direct-frontier-cpuset requiere --reserve-direct-frontier");
@@ -2587,7 +2590,10 @@ function buildBlockTop(addr, thumb, queue, auditRoot, rootedSwitchRoot=false,poi
             }
           }
         }
-        succs.push({ addr: a, thumb: true, local:true, directThumbReturn:!!fl.pair });
+        if(reserveThumbReturns&&fl.pair&&c===original)
+          succs.push({...directEdge(a,true,prevAddr,true,"thumb-link-continuation"),directThumbReturn:true});
+        else
+          succs.push({ addr: a, thumb: true, local:true, directThumbReturn:!!fl.pair });
       }
       if (javaDir && (half & 0xFF00) === 0xDF00) {
         if(biosTransfer){term=true;break;}
@@ -3142,7 +3148,7 @@ function drain(queue, stop, phase) {
     if(reserve>0){
       directFrontierAudit=require("./bounded-direct-frontier").drain({queue,limit:stop,phase,
         buildBlockTop,notePendingDirect,blocks,visited,discarded,keyAt,entryTarget,romU32,romLength:rom.length,reserve,
-        ...(reserveThumbFrontier?{thumbProof:{romU16,erasedTail}}:{}),
+        ...(reserveThumbFrontier?{thumbProof:{romU16,erasedTail,returns:reserveThumbReturns}}:{}),
         ...(reserveCpuSetFrontier?{cpuSetProof:require("./arm-cpuset-frontier"),biosExtent:erasedTail}:{})});
       return;
     }

@@ -134,6 +134,9 @@ node tools/recompiler.js /ruta/a/fixture.gba 1500 \
   una lectura de cartucho de un bloque faltante y solo atribuye el fallo al
   presupuesto si coincide la clave ARM/Thumb exacta. No copia el historial
   ni imprime bytes del estado de memoria.
+  La ejecución normal tampoco vuelca bytes de IWRAM al fallar. El arnés
+  permite activarlo explícitamente para diagnóstico local; el perfilador
+  consume ese volcado sin reenviarlo a la consola.
 - Si falta un destino de `BL` Thumb, `node tools/audit-emitted-thumb-calls.js ROM JAVA_DIR AUDIT.json`
   verifica ambos semicomandos y la huella de la ROM contra el Java emitido.
   No toma la ausencia de un destino en una muestra como prueba de que el
