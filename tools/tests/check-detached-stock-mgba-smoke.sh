@@ -109,6 +109,7 @@ case $mode in
         node "$here/detached-boot-control-word.js" "$core"
         node "$here/detached-unused-psg-lanes.js" "$core"
         node "$here/detached-mixer-power-gains.js" "$core"
+        node "$here/detached-psg-dac-trigger.js" "$core"
         node "$here/detached-fifo-master-gate.js" "$core"
         node "$here/detached-fifo-cart-source-step.js" "$core"
         node "$here/detached-dma-gamepak-source-step.js" "$core"
@@ -123,6 +124,7 @@ esac
 if [[ $mode == recent ]]; then
     node "$here/detached-arm-logical-register-stock.js" "$core"
     node "$here/detached-arm-long-multiply-stock.js" "$core"
+    node "$here/detached-arm-short-multiply-stock.js" "$core"
     oracle bitmap-mode-cpu-phase-mgba.c detached-bitmap-mode-cpu-phase.js
     node "$here/detached-blend-control-lanes.js" "$core"
     node "$here/detached-dma-disabled-control-lanes.js" "$core"
