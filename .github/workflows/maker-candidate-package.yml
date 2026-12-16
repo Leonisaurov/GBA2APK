@@ -24,16 +24,22 @@ jobs:
       - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
         with:
           persist-credentials: false
+      - uses: android-actions/setup-android@9fc6c4e9069bf8d3d10b2204b1fb8f6ef7065407
+        with:
+          packages: platform-tools
       - name: Verify exact candidate and build both native libraries
         run: |
           set -euo pipefail
           [[ "$(git rev-parse HEAD)" == "$GITHUB_SHA" ]]
           export JAVA_HOME="${JAVA_HOME_21_X64:?}"
           export PATH="$JAVA_HOME/bin:$PATH"
+          manager="$(command -v sdkmanager)"
+          runner_sdk="${ANDROID_SDK_ROOT:-${ANDROID_HOME:?}}"
           export ANDROID_SDK_ROOT="$RUNNER_TEMP/maker-candidate-android-sdk"
           mkdir "$ANDROID_SDK_ROOT"
-          yes | sdkmanager --sdk_root="$ANDROID_SDK_ROOT" --licenses >/dev/null || true
-          sdkmanager --sdk_root="$ANDROID_SDK_ROOT" 'platforms;android-35' 'build-tools;35.0.0' 'ndk;28.1.13356709' 'cmake;3.22.1'
+          test -s "$runner_sdk/licenses/android-sdk-license"
+          cp -a "$runner_sdk/licenses" "$ANDROID_SDK_ROOT/licenses"
+          "$manager" --sdk_root="$ANDROID_SDK_ROOT" 'platforms;android-35' 'build-tools;35.0.0' 'ndk;28.1.13356709' 'cmake;3.22.1'
           bash scripts/build-native.sh arm64-v8a x86_64
           MGBA_BUILD_BASE="$PWD/build/native" PLAYER_LIBRARIES="$PWD/build/direct-libs" \
             bash scripts/build-direct-native.sh arm64-v8a x86_64
