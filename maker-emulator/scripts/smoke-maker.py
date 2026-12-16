@@ -7,6 +7,11 @@ from pathlib import Path
 
 MAKER = "app.gbamaker.maker"
 PLAYER = "com.gitsnup.mgbaandroid.PlayerActivity"
+DOCUMENTS = ("com.android.documentsui", "com.google.android.documentsui")
+UI_ERRORS = (RuntimeError, ET.ParseError, subprocess.TimeoutExpired)
+SYSTEMUI_LIMIT = 2
+_systemui_waits = 0
+_systemui_last = float("-inf")
 
 def rom():
     # ARMv4T program: remember SRAM[0] and set a marker. The framebuffer is
@@ -44,39 +49,98 @@ def wait_for(label, probe, seconds=75):
             if v: return v
         except (RuntimeError, ET.ParseError, subprocess.TimeoutExpired) as x: err=x
         time.sleep(1)
-    raise RuntimeError(f"{label} not observed; most recent error {err}")
+    raise RuntimeError(f"{label} not observed; focused window: {focus_diagnostic()}; latest error: {type(err).__name__ if err else 'none'}")
 
 def nodes():
-    adb("shell","uiautomator","dump","/sdcard/gbamaker-smoke-window.xml",timeout=9)
-    data=adb("exec-out","cat","/sdcard/gbamaker-smoke-window.xml")
-    return list(ET.fromstring(data).iter("node"))
+    # uiautomator may exit successfully without writing anything. Use a fresh
+    # shell-private path each time so delayed/failed dumps cannot satisfy a tap.
+    path=f"/data/local/tmp/gbamaker-smoke-{uuid.uuid4().hex}.xml"
+    try:
+        adb("shell","uiautomator","dump","--compressed",path,timeout=9)
+        data=adb("exec-out","cat",path,timeout=5)
+        root=ET.fromstring(data)
+        rows=list(root.iter("node"))
+        if root.tag!="hierarchy" or not rows:
+            raise ET.ParseError("empty automation hierarchy")
+        return rows
+    finally:
+        try: adb("shell","rm","-f",path,check=False,timeout=4)
+        except subprocess.TimeoutExpired: pass
+
+def center(a):
+    m=re.fullmatch(r"\[(\d+),(\d+)\]\[(\d+),(\d+)\]",a.get("bounds",""))
+    if not m: return None
+    x,y,X,Y=map(int,m.groups())
+    if X>x and Y>y: return (str((x+X)//2),str((y+Y)//2))
+    return None
+
+def current_focus():
+    out=adb("shell","dumpsys","-t","4","window","windows",timeout=6)
+    line=next((v.strip() for v in out.splitlines() if v.strip().startswith("mCurrentFocus=")),"")
+    if re.fullmatch(r"mCurrentFocus=Window\{[0-9a-fA-F]+ u[0-9]+ Application Not Responding: com\.android\.systemui\}",line):
+        return "SystemUI not responding"
+    for package, kind in ((MAKER,"Maker"), *((p,"DocumentsUI") for p in DOCUMENTS)):
+        if re.search(r"(?<=[ /])"+re.escape(package)+r"/",line):
+            return kind
+    return "other" if line else "unknown"
+
+def focus_diagnostic():
+    try: return current_focus()
+    except UI_ERRORS: return "unavailable"
+
+def wait_on_systemui(rows):
+    # Recover only the stock SystemUI Wait button, never an app ANR or a
+    # dismissal. Preserve the open activity/picker and the original deadline.
+    global _systemui_waits, _systemui_last
+    now=time.monotonic()
+    if _systemui_waits >= SYSTEMUI_LIMIT or now-_systemui_last<2:
+        return
+    for n in rows:
+        a=n.attrib
+        if (a.get("package")=="android" and a.get("resource-id")=="android:id/aerr_wait"
+                and a.get("enabled")=="true" and a.get("clickable")=="true"
+                and (xy:=center(a)) and focus_diagnostic()=="SystemUI not responding"):
+            _systemui_waits+=1
+            _systemui_last=now
+            adb("shell","input","tap",*xy,timeout=6)
+            print("QA: waited for focused disposable SystemUI dialog",flush=True)
+            return
 
 def locate(choose):
-    for n in nodes():
-        if choose(n.attrib):
-            m=re.fullmatch(r"\[(\d+),(\d+)\]\[(\d+),(\d+)\]",n.attrib.get("bounds",""))
-            if not m: continue
-            x,y,X,Y=map(int,m.groups())
-            if X>x and Y>y: return (str((x+X)//2),str((y+Y)//2))
+    rows=nodes()
+    for n in rows:
+        a=n.attrib
+        if a.get("enabled")=="true" and choose(a) and (xy:=center(a)):
+            return xy
+    wait_on_systemui(rows)
+    return None
 
 def tap(choose,label,seconds=75):
     xy=wait_for(label,lambda:locate(choose),seconds)
     adb("shell","input","tap",*xy)
 
-def exact(text):
-    return lambda a:a.get("text")==text or a.get("content-desc")==text
+def exact(text,owner=(MAKER,)):
+    return lambda a:a.get("package") in owner and (a.get("text")==text or a.get("content-desc")==text)
 
 def downloads():
-    # Force selection through the drawer if available. A title alone is not
-    # evidence that the active provider's root is /sdcard/Download.
+    # Verify the real picker and its Downloads row, not the app title or an
+    # arbitrary window. Keep a single fresh probe for each retry.
     def drawer(a):
-        return a.get("content-desc") in ("Show roots","Open navigation drawer")
-    wait_for("DocumentsUI",lambda:locate(drawer) or locate(exact("Downloads")))
-    nav=locate(drawer)
-    if nav:
-        adb("shell","input","tap",*nav)
-    tap(lambda a:exact("Downloads")(a)
-        and not a.get("resource-id","").endswith(":id/toolbar_title"),"Downloads directory")
+        return a.get("package") in DOCUMENTS and a.get("content-desc") in ("Show roots","Open navigation drawer")
+    def downloads_row(a):
+        return exact("Downloads",DOCUMENTS)(a) and not a.get("resource-id","").endswith(":id/toolbar_title")
+    def find_route():
+        rows=nodes()
+        for kind, predicate in (("drawer",drawer),("downloads",downloads_row)):
+            for n in rows:
+                a=n.attrib
+                if a.get("enabled")=="true" and predicate(a) and (xy:=center(a)):
+                    return kind,xy
+        wait_on_systemui(rows)
+        return None
+    kind,xy=wait_for("DocumentsUI",find_route)
+    adb("shell","input","tap",*xy)
+    if kind=="drawer": tap(downloads_row,"Downloads directory")
 
 class Screen:
     def __init__(self,raw):
@@ -201,13 +265,14 @@ def run(args):
             adb("install",str(args.maker),timeout=90)
             adb("shell","am","start","-W","-n",f"{MAKER}/{MAKER}.MakerActivity")
             tap(exact("Elegir ROM .gba"),"Maker's input button")
+            print("MAKER_CANDIDATE_ANDROID_MAKER_INPUT_TAPPED",flush=True)
             downloads()
-            tap(exact(fixture.name),"synthetic .gba file")
+            tap(exact(fixture.name,DOCUMENTS),"synthetic .gba file")
             tap(exact("Guardar APK firmada"),"Maker's Export button",120)
             downloads()
-            tap(lambda n:n.get("resource-id","").endswith(":id/button_save")
-                    or n.get("text") in ("Save","SAVE"),"DocumentsUI save button")
-            wait_for("SAF export",lambda:locate(lambda a:a.get("text","").startswith("APK guardada.")),120)
+            tap(lambda n:n.get("package") in DOCUMENTS and (n.get("resource-id","").endswith(":id/button_save")
+                    or n.get("text") in ("Save","SAVE")),"DocumentsUI save button")
+            wait_for("SAF export",lambda:locate(lambda a:a.get("package")==MAKER and a.get("text","").startswith("APK guardada.")),120)
             result=tmp/"fixture-signed.apk"
             adb("pull",apk_dst,str(result),timeout=90)
             subprocess.run([str(args.apksigner),"verify","--verbose",str(result)],check=True)
@@ -224,7 +289,7 @@ def run(args):
         finally:
             for pkg in (package,MAKER):
                 adb("uninstall",pkg,check=False)
-            adb("shell","rm","-f",rom_dst,apk_dst,"/sdcard/gbamaker-smoke-window.xml",check=False)
+            adb("shell","rm","-f",rom_dst,apk_dst,check=False)
 
 if __name__=="__main__":
     p=argparse.ArgumentParser()

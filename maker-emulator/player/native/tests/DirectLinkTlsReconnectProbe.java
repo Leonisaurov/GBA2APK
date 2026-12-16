@@ -563,6 +563,70 @@ public final class DirectLinkTlsReconnectProbe {
             }
         }
     }
+    /** TCP FIN stands in for a carrier that loses its send half while both games are idle-ready. */
+    private static void classicReadyHalfClose(KeyManagerFactory keys,X509Certificate cert,
+                                              ExecutorService workers,AtomicInteger approvals,
+                                              String left,String right)throws Exception{
+        int beforeApprovals=approvals.get();
+        long[] cores={open(left),open(right)};
+        DirectLinkOwner[] owners={new DirectLinkOwner(),new DirectLinkOwner()};
+        int[][] pixels={new int[LEN],new int[LEN]};
+        try{
+            check(cores[0]!=0&&cores[1]!=0,"open ready-phase Classic fixtures");
+            int[] solo={frameSolo(cores[0],0,pixels[0]),frameSolo(cores[1],0,pixels[1])};
+            Socket[] carrier=new Socket[2];
+            ClassicAsyncChannel[] old=classicPair(keys,cert,workers,approvals,carrier);
+            try(AutoCloseable closeHost=old[0]::close;AutoCloseable closeGuest=old[1]::close){
+                for(int side=0;side<2;side++)check(owners[side].start(cores[side],side,old[side]),
+                    "Classic native admission before ready outage");
+                readyFrames(owners,cores,pixels,solo);
+                expectMultiplayerReadyPins(cores,true);
+                final long[] cyclesBefore={cycles(cores[0]),cycles(cores[1])};
+                final int[] receive0={read(cores[0],SIOMULTI0,2),read(cores[1],SIOMULTI0,2)};
+                final int[] receive1={read(cores[0],SIOMULTI1,2),read(cores[1],SIOMULTI1,2)};
+                for(int side=0;side<2;side++)check(old[side].poll()==null
+                    &&(read(cores[side],SIOCNT,2)&0x80)==0&&(read(cores[side],IF,2)&IRQ)==0,
+                    "no clock, reply or IRQ before the one-sided FIN");
+                // Keep the origin read half open. Its adapter will only see
+                // closure once the peer reader observes FIN and retires its carrier.
+                carrier[0].shutdownOutput();
+                long deadline=System.nanoTime()+TimeUnit.SECONDS.toNanos(3);
+                while((!old[0].isClosed()||!old[1].isClosed())&&System.nanoTime()<deadline)Thread.sleep(1);
+                check(old[0].isClosed()&&old[1].isClosed(),"FIN must retire both authenticated Classic adapters");
+                for(int side=0;side<2;side++){
+                    check(owners[side].render(cores[side],1,pixels[side],now())==DirectLinkOwner.SOLO
+                        &&owners[side].status().startsWith("Se perdió la conexión")&&!owners[side].running(),
+                        "idle-ready cable must report loss before a new A press reaches the game");
+                    check(cycles(cores[side])==cyclesBefore[side]
+                        &&(read(cores[side],SIOCNT,2)&0x80)==0&&(read(cores[side],IF,2)&IRQ)==0
+                        &&read(cores[side],SIOMULTI0,2)==receive0[side]
+                        &&read(cores[side],SIOMULTI1,2)==receive1[side]
+                        &&stateSave(cores[side])==0&&stateLoad(cores[side])==0,
+                        "ready outage preserves native words/IRQ/cycles and unlocks saves");
+                    solo[side]=frameSolo(cores[side],0,pixels[side]);
+                    check(solo[side]>=0,"solo can render after an idle-ready Classic outage");
+                }
+                expectMultiplayerReadyPins(cores,false);
+                ClassicAsyncChannel[] fresh=classicPair(keys,cert,workers,approvals);
+                try(AutoCloseable closeFreshHost=fresh[0]::close;AutoCloseable closeFreshGuest=fresh[1]::close){
+                    for(int side=0;side<2;side++)check(owners[side].start(cores[side],side,fresh[side]),
+                        "fresh Classic consent reacquires the same native cores");
+                    old[0].close();old[1].close();
+                    readyFrames(owners,cores,pixels,solo);
+                    expectMultiplayerReadyPins(cores,true);
+                    expectActualTransfer(owners,cores,pixels,0x1357);
+                    check(approvals.get()==beforeApprovals+2&&!fresh[0].isClosed()&&!fresh[1].isClosed(),
+                        "retired FIN cannot close the separately approved replacement Classic cable");
+                    owners[0].stopByUser();owners[1].stopByUser();
+                }
+            }
+            System.out.println("PASS exact Classic ready-phase carrier FIN: both retire before a new clock, fresh Classic exchanges native words");
+        }finally{
+            for(int side=0;side<2;side++){
+                owners[side].stop();if(cores[side]!=0)close(cores[side]);
+            }
+        }
+    }
     private static void classicCutThenFreshLan(KeyManagerFactory keys,X509Certificate cert,
                                                ExecutorService workers,AtomicInteger approvals,
                                                String left,String right)throws Exception{
@@ -889,6 +953,7 @@ public final class DirectLinkTlsReconnectProbe {
             hostCommitsBeforeGuest(keys,cert,workers,approvals,args[8],args[9]);
             voluntaryMenuReentry(keys,cert,workers,approvals,args[10],args[11]);
             voluntaryLanToClassic(keys,cert,workers,approvals,args[12],args[13]);
+            classicReadyHalfClose(keys,cert,workers,approvals,args[16],args[17]);
             classicCutThenFreshLan(keys,cert,workers,approvals,args[16],args[17]);
             slotFilesSurviveLiveLink(keys,cert,workers,approvals,args[14],args[15]);
             silentPeerDeadline(keys,cert,workers,approvals,args[18],args[19]);

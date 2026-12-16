@@ -55,3 +55,12 @@ Maker set only the SIOCNT view. The probe reads the actual emulated I/O
 registers before MODE negotiation, after both peers are ready, after socket EOF,
 after a fresh authorized reconnect, and after voluntary unlink. This is a
 synthetic MULTI cartridge over loopback TLS, not electrical or radio testing.
+
+For the ready-but-idle phase, the Classic stream is exercised with an actual
+one-sided TCP FIN over authenticated `SSLEngine` streams, with no native word
+in flight. The origin's read half is left open, forcing the opposite reader
+to observe the FIN and retire its carrier. Both cores must reject further Link
+work before accepting an A press, leave the native cycles, receive words and
+serial IRQ unchanged, and return to solo/save access. A separately approved
+Classic adapter of the same type then exchanges real native words on the same
+cores. This does not exercise physical RFCOMM or a silent network partition.

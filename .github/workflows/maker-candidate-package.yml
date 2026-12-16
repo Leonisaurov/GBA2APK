@@ -27,6 +27,8 @@ jobs:
       - uses: android-actions/setup-android@9fc6c4e9069bf8d3d10b2204b1fb8f6ef7065407
         with:
           packages: platform-tools
+      - name: Verify candidate Android UI observer without a device
+        run: python3 scripts/check-smoke-maker-ui.py
       - name: Verify exact candidate and build both native libraries
         run: |
           set -euo pipefail

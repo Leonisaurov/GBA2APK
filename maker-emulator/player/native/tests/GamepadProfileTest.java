@@ -57,8 +57,20 @@ public final class GamepadProfileTest {
         buttonSourceMotion();
         compositeJoystickCancellation();
         bindingDescriptions();
+        digitalPadRecognition();
         storedBindingTypes();
         System.out.println("PASS "+checks+" gamepad checks");
+    }
+    private static void digitalPadRecognition(){
+        expect(!GamepadProfile.directionalPad(false,()->{throw new AssertionError("not a candidate");}));
+        expect(!GamepadProfile.directionalPad(true,()->new boolean[6]));
+        expect(!GamepadProfile.directionalPad(true,()->new boolean[]{true,false,false,false,false,false}));
+        expect(GamepadProfile.directionalPad(true,()->new boolean[]{true,true,false,false,false,false}));
+        expect(GamepadProfile.directionalPad(true,()->new boolean[]{false,false,false,true,false,true}));
+        expect(!GamepadProfile.directionalPad(true,()->new boolean[]{true,true}));
+        expect(!GamepadProfile.directionalPad(true,()->null));
+        expect(!GamepadProfile.directionalPad(true,()->{throw new IllegalStateException("device removed");}));
+        System.out.println("PASS digital pad recognition requires two independent Android button capabilities");
     }
     private static void directionalCalibrationPrecision(){
         // Android exposes floating-point ranges. A finite but noisy sample

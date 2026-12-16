@@ -43,6 +43,17 @@ final class GamepadProfile {
         for(int bit:TARGETS)if(stored==bit)return bit;
         return fallback;
     }
+    /** A physical D-pad-only HID is a pad only with independent gamepad button capabilities. */
+    static boolean directionalPad(boolean candidate,java.util.function.Supplier<boolean[]> inspectButtons){
+        if(!candidate)return false;
+        final boolean[] buttons;
+        try{buttons=inspectButtons.get();}
+        catch(RuntimeException vanished){return false;} // Android can retire the handle during the query.
+        if(buttons==null||buttons.length!=6)return false;
+        int found=0;
+        for(boolean button:buttons)if(button&&++found==2)return true;
+        return false;
+    }
     // D-pad key codes are also emitted by keyboards. A composite device's
     // gamepad capability does not make its keyboard-source arrows remappable.
     static boolean remappableKey(boolean pad,boolean controllerSource,boolean gamepadKey,boolean directionalKey) {

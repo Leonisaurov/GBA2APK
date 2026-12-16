@@ -32,9 +32,19 @@ final class GamepadBindings {
         this.activity=activity;this.manager=manager;
         prefs=activity.getSharedPreferences("gamepad-buttons-v1",Activity.MODE_PRIVATE);
     }
+    private static final int[] DIGITAL_PAD_BUTTONS={
+        KeyEvent.KEYCODE_BUTTON_A,KeyEvent.KEYCODE_BUTTON_B,KeyEvent.KEYCODE_BUTTON_X,
+        KeyEvent.KEYCODE_BUTTON_Y,KeyEvent.KEYCODE_BUTTON_L1,KeyEvent.KEYCODE_BUTTON_R1
+    };
     static boolean isPad(InputDevice device) {
-        return device!=null&&(device.supportsSource(InputDevice.SOURCE_GAMEPAD)||
-            device.supportsSource(InputDevice.SOURCE_JOYSTICK));
+        if(device==null)return false;
+        if(device.supportsSource(InputDevice.SOURCE_GAMEPAD)||device.supportsSource(InputDevice.SOURCE_JOYSTICK))
+            return true;
+        // Some digital adapters are exposed as D-pad without the gamepad
+        // source bit. Do not treat plain arrows/center as a physical pad.
+        return GamepadProfile.directionalPad(device.supportsSource(InputDevice.SOURCE_DPAD)
+            && !device.isVirtual() && !device.supportsSource(InputDevice.SOURCE_HDMI),
+            ()->device.hasKeys(DIGITAL_PAD_BUTTONS));
     }
     static boolean eligible(KeyEvent e) {
         int key=e.getKeyCode();
