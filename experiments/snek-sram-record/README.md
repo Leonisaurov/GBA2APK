@@ -19,3 +19,13 @@ new four-segment board by F240 and display the differing record digit
 in the HUD (six pixels at x202..204/y4..10). No save state or ROM input,
 no Android activity/autosave or whole-game compatibility claim.
 Temporary saves should be removed after use; none ship with the source.
+
+The integrated `java/check-snek-detached.sh --record ROM CORE` checks both
+directions. Two additional new stock sessions earn their own records (the
+food route turns on coordinates, not Java frame indices). The stock core
+writes 32 KiB; the harness copies those bytes and fills the upper half
+with erased bytes for the markerless cart's legacy 64 KiB Java binding.
+A new detached JVM reopens both and shows distinct records in the HUD.
+Java does not accept the raw stock file directly. The SRAM sizing stays
+explicit in the test; no global auto-detection, runtime change, or timing
+parity is asserted.

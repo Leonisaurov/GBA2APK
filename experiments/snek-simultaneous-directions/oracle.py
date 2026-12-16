@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Read bounded movement events from local mGBA libretro."""
 import argparse
-import ctypes as c, os, sys
+import ctypes as c, hashlib, os
 from pathlib import Path
 
 parser = argparse.ArgumentParser(description=__doc__)
@@ -10,8 +10,19 @@ parser.add_argument("rom_path", type=Path)
 parser.add_argument("--frames", type=int, default=12)
 parser.add_argument("--keys", default="", help="replay índice de cuadro cero-based:máscara GBA hex")
 parser.add_argument("--wall-states", action="store_true", help="emit length/position transitions for the wall/restart holdout")
+parser.add_argument("--earn-record", choices=("food", "control"))
+parser.add_argument("--save-out", type=Path)
 args = parser.parse_args()
-if not 1 <= args.frames <= (560 if args.wall_states else 320):
+if bool(args.earn_record) != bool(args.save_out) or (args.earn_record and (args.keys or args.wall_states)):
+    parser.error("record generation requires its own route and output")
+if args.earn_record:
+    for path, expected in (
+        (args.core_path, "101987d9c95fdf92bcce8cafc128187f72b72c3318a7e4cc174ddf2be6105632"),
+        (args.rom_path, "953620b49cda0fd894922574128e930efc2c86234850d0e5ef0e714a186b6140"),
+    ):
+        if hashlib.sha256(path.read_bytes()).hexdigest() != expected:
+            parser.error("record route requires the pinned core and author ROM")
+if not 1 <= args.frames <= (560 if args.wall_states or args.earn_record else 320):
     parser.error("límites de cuadros incorrectos")
 keys, keymask = {}, 0
 if args.keys:
@@ -95,13 +106,39 @@ core.retro_get_memory_size.restype=c.c_size_t
 
 if not mapram: raise RuntimeError('mGBA did not expose EWRAM')
 previous=-1
+route=0
+ate=growth=death=0
 try:
     for frame in range(args.frames):
         keymask=keys.get(frame,keymask)
+        if args.earn_record:
+            keymask = 8 if 120 <= frame < 130 else (0, 0x80, 0x10, 0x40, 0)[route]
+            if route == 0 and frame >= 201:
+                route, keymask = 1, 0x80
         core.retro_run()
-        data=c.string_at(mapram,0x28)
+        data=c.string_at(mapram,0x2a if args.earn_record else 0x28)
         length=int.from_bytes(data[:2],"little")
         head=int.from_bytes(data[0x26:0x28],"little")
+        if args.earn_record:
+            food=int.from_bytes(data[6:8],"little")
+            if length==5:
+                head=int.from_bytes(data[0x28:0x2a],"little")
+            if route==1 and length==4 and head==0x0e16 and args.earn_record=="food":
+                if food!=0x0e1d:
+                    raise AssertionError("unexpected food target at turn")
+                route=2
+            if route==2 and head==0x0e1d and food!=head:
+                ate=frame+1
+                route=3
+            if length==5 and not growth:
+                if not ate or head!=0x0d1d:
+                    raise AssertionError(f"unexpected growth at F{frame+1}, head {head:04x}")
+                growth=frame+1
+            if previous>0 and length==0:
+                death=frame+1
+                break
+            previous=length
+            continue
         if args.wall_states:
             state=(length,head&255,head>>8) if length==4 else (length,0,0)
             if state!=previous:
@@ -112,6 +149,19 @@ try:
         if head!=previous:
             print(frame+1,head&255,head>>8)
             previous=head
+    if args.earn_record:
+        n=core.retro_get_memory_size(0)
+        ptr=core.retro_get_memory_data(0)
+        if n!=32768 or not ptr:
+            raise AssertionError("stock SRAM aperture is not exactly 32 KiB")
+        saved=c.string_at(ptr,n)
+        expected=8 if args.earn_record=="food" else 4
+        if not (death>0 and int.from_bytes(saved[:2],"little")==expected and
+                (0 < ate < growth < death if expected==8 else ate==growth==0)):
+            raise AssertionError(f"wrong record path: ate={ate} growth={growth} death={death} score={saved[:2].hex()}")
+        with args.save_out.open("xb") as f:
+            f.write(saved)
+        print(f"PASS stock {args.earn_record}: ate={ate} grew={growth} returned={death} record={expected}")
 finally:
     core.retro_unload_game()
     core.retro_deinit()

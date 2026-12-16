@@ -10,8 +10,8 @@ const extraLandingNop=process.env.EXTRA_LANDING_NOP==="1";
 const badSuffix=process.env.PARTIAL_SUFFIX_CONTROL||"";
 const probeBoundary=process.env.PROBE_BOUNDARY_REFILL==="1";
 const fetchBoundary=process.env.FETCH_BOUNDARY_CONTROL||"";
-const straddle=fetchBoundary==="straddle";
-assert(!fetchBoundary||(["interior","aligned","crossing","straddle"].includes(fetchBoundary)
+const straddle=fetchBoundary==="straddle", rejoinStraddle=fetchBoundary==="rejoin-straddle";
+assert(!fetchBoundary||(["interior","aligned","crossing","straddle","rejoin-straddle"].includes(fetchBoundary)
     &&backward&&!wide&&!extraLandingNop&&!badSuffix),"fetch boundary needs a bounded backward witness");
 assert(!probeBoundary||fetchBoundary,"probe requires a boundary witness");
 assert(!badSuffix||((badSuffix==="arm"||badSuffix==="thumb")&&backward&&!wide&&!extraLandingNop),
@@ -33,7 +33,7 @@ for(const condition of conditions)for(const work of [2,10]){
     const width=thumb?2:4;
     if(fetchBoundary){
         const page=(vectors.length/2+1)*0x20000;
-        p=page+(fetchBoundary==="interior"?0x400:fetchBoundary==="crossing"?-4*width:straddle?-width:0);
+        p=page+(fetchBoundary==="interior"?0x400:fetchBoundary==="crossing"?-4*width:straddle?-width:rejoinStraddle?-(15+work)*width:0);
     }
     const before=p;
     if(backward)p+=4*width;
@@ -141,6 +141,12 @@ if(fetchBoundary){
     assert.equal(boundaryBranches.length,32,"two branch witnesses at each of 16 locations");
     for(const {isa,source,target} of boundaryBranches){
         assert(emitted.has([isa,source,target].join(":")),"the compiler emitted the hook; only runtime can fence it");
+        if(rejoinStraddle){
+            const w=isa==="Arm"?4:2, mask=0x1ffff;
+            assert.equal(((target^(target+w))&~mask)!==0,source<target,
+                "only the unconditional rejoin target straddles");
+            assert.equal((source^target)&~mask,0,"branch starts and lands on the same page");
+        }
         if(straddle){
             const w=isa==="Arm"?4:2, align=0x1ffff;
             assert(source>target?(target&align)===0x20000-w:(source&align)===0&&(target&align)!==0);
@@ -172,9 +178,11 @@ for(const {wait,bank,args,stock} of runs){
 
     const first=wait===4?4:5,next=wait===16?2:3;
     for(let i=0;i<vectors.length;i++){
-        const v=vectors[i], [a,b,pathStock,cost]=stock[i],[x,y,pathJava]=guest[i];
+        const v=vectors[i], [a,b,pathStock,cost,rejoinCost]=stock[i],[x,y,pathJava]=guest[i];
         const ordinal=v.thumb?1:2, seq=ordinal*next, refill=2*seq+(first-next);
         assert.equal(cost,seq+(v.taken?refill:0),"exact stock branch-step formula");
+        if(rejoinStraddle&&v.taken)
+            assert.equal(rejoinCost,seq+refill,"stock rejoin consumes both prepaid slots at one step");
         assert.equal(pathStock,v.taken?(backward?0x5a:0):0x37);
         assert.equal(pathJava,pathStock,"detached Java follows exactly the right branch");
         assert(a>=0x4000&&b>a&&x>=0x4000&&y>=x,"valid active Timer0 samples "+JSON.stringify({...v,a,b,x,y}));
@@ -216,9 +224,14 @@ for(const {wait,bank,args,stock} of runs){
             // rather than accounting for the conditional refill. With the
             // probe, both prepaid slots use the first target's region and
             // the upcoming generic page entry is credited once.
-            const missing=straddle?refill-2*(first-next):fetchBoundary==="aligned"?refill-(first-next):
+            // If only the rejoin straddles, the final-slot instruction is
+            // itself the measured read. The premium of the following slot
+            // is not yet in this interval, so the probe's early credit
+            // is exposed as precisely first-next cycles missing.
+            const missing=rejoinStraddle?refill:straddle?refill-2*(first-next):fetchBoundary==="aligned"?refill-(first-next):
                 fetchBoundary==="crossing"?2*refill-(first-next):0;
-            assert.equal(diff,v.taken&&!probeBoundary?missing:0,"exact boundary charge "+JSON.stringify({...v,wait,bank}));
+            const expectedGap = !v.taken ? 0 : !probeBoundary ? missing : rejoinStraddle ? first-next : 0;
+            assert.equal(diff,expectedGap,"exact boundary charge "+JSON.stringify({...v,wait,bank}));
             assert(y>x,"the boundary fence does not collapse observations");
         }
         const k=[v.thumb?"Thumb":"ARM",v.taken?"taken":"not-taken"].join("/");
@@ -228,7 +241,7 @@ for(const {wait,bank,args,stock} of runs){
     }
 }
 if(fetchBoundary){
-    assert.equal(mismatch,fetchBoundary==="interior"||probeBoundary?0:backwardPairs);
+    assert.equal(mismatch,fetchBoundary==="interior"||probeBoundary&&!rejoinStraddle?0:backwardPairs);
     console.log("GBA_TIMER_FETCH_BOUNDARY_CONTROL_OK",fetchBoundary,vectors.length*runs.length,
         "guarded taken intervals:",mismatch);
 }

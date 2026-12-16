@@ -179,3 +179,22 @@ or DMA3, prefetch, an unsupported wait setting, either read observer, or
 mismatching the ISA or preceding fetch requires zero prepaid cycles.
 These 60 checks test which contexts are admitted, not the timing of IRQ,
 DMA or prefetch. The ordinary stock interval comparison still runs.
+
+### Rejoin straddle where the second sample is the first target instruction
+
+Run `BACKWARD=1 ADMIT_BACKWARD_REFILL=1 FETCH_BOUNDARY_CONTROL=rejoin-straddle bash check.sh MGBA_SRC MGBA_STATIC_BUILD` both without and with `PROBE_BOUNDARY_REFILL=1`.
+The backward landing and both branch source addresses are in the old window;
+only the unconditional rejoin's prepaid slots straddle. The rejoin's first
+instruction (the old window's final slot) is the second Timer0 read itself.
+The compiler must emit both timing hooks, and stock must charge the rejoin
+sequential cost plus both prepaid slots in one step. The paired flags
+still differ only in Z, isolating the additional taken path.
+
+In all 192 intervals, 96 untaken paths match exactly and branch markers
+match. With the default fence, the 96 taken paths lack the full rejoin
+refill. With the probe opt-in, the same intervals instead lack exactly the
+entry premium (first minus sequential wait, 1–3 cycles), because the
+upcoming slot's generic boundary charge falls after this observation.
+Compare with `straddle` above: there, the straddling branch's landing precedes
+the second observation and the probe matches. This is diagnostic only; the
+runtime and default guard are unchanged.

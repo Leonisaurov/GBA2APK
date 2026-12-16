@@ -150,5 +150,27 @@ if diff != {(203, 4), (204, 4), (202, 8), (202, 9), (203, 10), (204, 10)}:
     raise SystemExit("Expected the saved record difference only in the HUD")
 print("PASS stock mGBA reopened the Java SRAM and displayed the distinct records")
 PY_FRAME
+
+        # Stock plays both routes from cold and writes ordinary 32 KiB SRAM.
+        # This markerless cart uses the legacy 64 KiB Java medium; copy the
+        # proven stock aperture and represent the unavailable upper half as erased.
+        for arm in food control; do
+            python3 "$root/experiments/snek-simultaneous-directions/oracle.py" "$2" "$rom" \
+                --frames 560 --earn-record "$arm" --save-out "$tmp/stock-earned-$arm.sav"
+        done
+        python3 - "$tmp" <<'PY_FROM_STOCK'
+import sys
+from pathlib import Path
+
+root = Path(sys.argv[1])
+for arm in ("food", "control"):
+    data = (root / ("stock-earned-" + arm + ".sav")).read_bytes()
+    if len(data) != 32768:
+        raise SystemExit("Not an ordinary stock 32 KiB SRAM")
+    (root / ("java-stock-" + arm + ".sav")).write_bytes(data + bytes([255]) * 32768)
+PY_FROM_STOCK
+        run_java -cp "$tmp/record:$tmp/classes:$tmp/pcm" Probe \
+            "$tmp/java-stock-food.sav" "$tmp/java-stock-control.sav" reopen
+        echo "PASS detached Java reopened both stock-earned records after explicit SRAM sizing"
     fi
 fi

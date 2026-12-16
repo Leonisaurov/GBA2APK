@@ -36,15 +36,16 @@ int main(int argc,char **argv) {
         if(!c->writeRegister(c,"cpsr",&cpsr)||!c->writeRegister(c,"pc",&pc)||
            !c->writeRegister(c,"r0",&out)||!c->writeRegister(c,"r1",&timer)||
            !c->writeRegister(c,"r3",&mark)||!c->writeRegister(c,"r4",&r4))return 6;
-        unsigned n=0;int bc=-1;
+        unsigned n=0;int bc=-1, later=-1;
         while(c->busRead16(c,out+4)!=mark&&n<61){
             const int32_t start=mTimingCurrentTime(c->timing);
             c->step(c);
             if(n==8+work)bc=mTimingCurrentTime(c->timing)-start;
+            if(n==10+work)later=mTimingCurrentTime(c->timing)-start;
             ++n;
         }
         if(n==61||bc<0||!c->readRegister(c,"r4",&r4))return 7;
-        printf("%u %u %u %d\n",c->busRead16(c,out),c->busRead16(c,out+2),r4,bc);
+        printf("%u %u %u %d %d\n",c->busRead16(c,out),c->busRead16(c,out+2),r4,bc,later);
     }
     fclose(vectors);c->unloadROM(c);c->deinit(c);return 0;
 }
