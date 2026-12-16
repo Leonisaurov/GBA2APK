@@ -8,22 +8,30 @@ const wide=process.env.ALL_CONDITIONS==="1",backward=process.env.BACKWARD==="1";
 const skip=Number(process.env.SKIP_INSTRUCTIONS||"1");
 const extraLandingNop=process.env.EXTRA_LANDING_NOP==="1";
 const badSuffix=process.env.PARTIAL_SUFFIX_CONTROL||"";
+const fetchBoundary=process.env.FETCH_BOUNDARY_CONTROL||"";
+assert(!fetchBoundary||(["interior","aligned","crossing"].includes(fetchBoundary)
+    &&backward&&!wide&&!extraLandingNop&&!badSuffix),"fetch boundary needs a bounded backward witness");
 assert(!badSuffix||((badSuffix==="arm"||badSuffix==="thumb")&&backward&&!wide&&!extraLandingNop),
     "partial suffix control needs one ISA in the bounded backward witness");
 let changedSuffixes=0;
 assert(!extraLandingNop||(backward&&!wide),"extra landing instruction is a bounded rejection fixture");
 assert([1,3,7].includes(skip)&&(!backward||skip===1),"unsupported skip width");
-const rom=Buffer.alloc(wide?0x10000:0x4000,255),vectors=[],cart=path.join(tmp,"synth.gba"),list=path.join(tmp,"vectors");
+const rom=Buffer.alloc(fetchBoundary?0x220000:wide?0x10000:0x4000,255),vectors=[],cart=path.join(tmp,"synth.gba"),list=path.join(tmp,"vectors");
 rom[0xb2]=0x96;rom.writeUInt32LE(0xea00002e,0);rom.writeUInt32LE(0xeafffffe,0xc0);
 function conditionFromFlags(cond,flags){
     const n=(flags&8)!==0,z=(flags&4)!==0,c=(flags&2)!==0,v=(flags&1)!==0;
     return [z,!z,c,!c,n,!n,v,!v,c&&!z,!c||z,n===v,n!==v,!z&&n===v,z||n!==v][cond];
 }
 const conditions=wide?Array.from({length:14},(_,i)=>i):[0,1];
+const boundaryBranches=[];
 for(const placement of wide?[0x400,0x6000]:[0x400,0x1800])for(const thumb of [0,1])
 for(const condition of conditions)for(const work of [2,10]){
     let p=placement+(thumb*(2*conditions.length)+condition*2+Number(work===10))*0x100;
     const width=thumb?2:4;
+    if(fetchBoundary){
+        const page=(vectors.length/2+1)*0x20000;
+        p=page+(fetchBoundary==="interior"?0x400:fetchBoundary==="crossing"?-4*width:0);
+    }
     const before=p;
     if(backward)p+=4*width;
     const key=(base+p)|thumb;
@@ -45,6 +53,9 @@ for(const condition of conditions)for(const work of [2,10]){
         emit(0xe3a0405a,0x245a);
         if(extraLandingNop)nop();
         const skip=signedWords(readAgain,p);
+        if(fetchBoundary)boundaryBranches.push(
+            {isa:thumb?"Thumb":"Arm",source:base+branch,target:base+before},
+            {isa:thumb?"Thumb":"Arm",source:base+p,target:base+readAgain});
         emit((0xea000000|(skip&0xffffff))>>>0,0xe000+(skip&0x7ff));
         p=readAgain;
     }
@@ -77,6 +88,7 @@ const opts=["--cart-fetch-timing","--observe-halfword-boundaries","--observe-hal
 const admitBackward=process.env.ADMIT_BACKWARD_REFILL==="1";
 assert(!admitBackward||(backward&&process.env.DISABLE_REFILL!=="1"),"backward admission requires backward witness/refill");
 assert(!badSuffix||admitBackward,"partial suffix control requires explicit backward admission");
+assert(!fetchBoundary||admitBackward,"fetch boundary needs explicit backward admission");
 if(admitBackward)opts.push("--observe-backward-branch-refill");
 const generated=path.join(tmp,"gen"),classes=path.join(tmp,"classes");
 const audit=path.join(tmp,"audit.json");
@@ -119,6 +131,14 @@ if(traceGates||extraLandingNop&&admitBackward||badSuffix){
         new Set(vectors.map(v=>v.key)).size-1);
     else console.log("GBA_TIMER_BACKWARD_LONG_LANDING_REFUSED_OK",new Set(vectors.map(v=>v.key)).size);
 }
+if(fetchBoundary){
+    const emitted=new Set(src(generated).flatMap(file=>Array.from(
+        fs.readFileSync(file,"utf8").matchAll(/g\.observed(Arm|Thumb)Branch\((0x[0-9a-f]+), (0x[0-9a-f]+)\);/g),
+        ([,isa,source,target])=>[isa,Number(source),Number(target)].join(":"))));
+    assert.equal(boundaryBranches.length,32,"two branch witnesses at each of 16 locations");
+    for(const {isa,source,target} of boundaryBranches)
+        assert(emitted.has([isa,source,target].join(":")),"the compiler emitted the hook; only runtime can fence it");
+}
 const report=JSON.parse(fs.readFileSync(audit,"utf8"));
 assert.equal(report.findings.missingStaticEdges,0,"fixture has no missing static edges");
 assert.equal(report.findings.unloweredSites,0,"fixture has no unlowered instructions");
@@ -129,8 +149,12 @@ run(java,["-Xmx260m","-XX:ActiveProcessorCount=2","-m","jdk.compiler/com.sun.too
     "-d",classes,...src(generated),...src(path.join(root,"java/src/com/gba2apk/game")),path.join(__dirname,"Probe.java")]);
 let mismatch=0,collapsed=0,untaken=0,backwardPairs=0,backwardPairMismatches=0;const discrepancies=new Map();
 for(const {wait,bank,args,stock} of runs){
-    const guest=p(run(java,["-Xmx96m","-cp",classes,"com.gba2apk.game.ConditionalTimerRefillProbe",list,...args]));
-    assert.equal(stock.length,vectors.length);assert.equal(guest.length,vectors.length);
+    const guest=p(run(java,["-Xmx96m","-XX:ActiveProcessorCount=2","-XX:-UsePerfData",
+        "-cp",classes,"com.gba2apk.game.ConditionalTimerRefillProbe",list,...args]));
+    assert.equal(stock.length,vectors.length,"stock result count");
+    assert.equal(guest.length,vectors.length,
+        "detached Java result count, nonnumeric lines: "+JSON.stringify(guest.filter(row=>row.some(Number.isNaN))));
+
     const first=wait===4?4:5,next=wait===16?2:3;
     for(let i=0;i<vectors.length;i++){
         const v=vectors[i], [a,b,pathStock,cost]=stock[i],[x,y,pathJava]=guest[i];
@@ -168,11 +192,26 @@ for(const {wait,bank,args,stock} of runs){
             if((jb-ja)-(y-x)!==expected)backwardPairMismatches++;
         }
         const diff=(b-a)-(y-x);
+        if(fetchBoundary){
+            // Before the second read, generic Java accounting includes the
+            // landing's nonsequential fee (first - next), not the fee for
+            // fetching that upcoming read. At an aligned landing only the
+            // conditional charge is fenced; crossing fences both charges.
+            const missing=fetchBoundary==="aligned"?refill-(first-next):
+                fetchBoundary==="crossing"?2*refill-(first-next):0;
+            assert.equal(diff,v.taken?missing:0,"exact boundary charge "+JSON.stringify({...v,wait,bank}));
+            assert(y>x,"the boundary fence does not collapse observations");
+        }
         const k=[v.thumb?"Thumb":"ARM",v.taken?"taken":"not-taken"].join("/");
         if(diff){mismatch++;if(!discrepancies.has(k))discrepancies.set(k,new Set());discrepancies.get(k).add(diff);}
         if(!wide||diff||process.env.VERBOSE==="1")
             console.log(JSON.stringify({...v,wait,bank,stock:b-a,java:y-x,diff,cost}));
     }
+}
+if(fetchBoundary){
+    assert.equal(mismatch,fetchBoundary==="interior"?0:backwardPairs);
+    console.log("GBA_TIMER_FETCH_BOUNDARY_CONTROL_OK",fetchBoundary,vectors.length*runs.length,
+        "guarded taken intervals:",mismatch);
 }
 if(process.env.EXPECT_EXACT==="1"){
     assert.equal(mismatch,0,"all observed Timer0 intervals match stock");

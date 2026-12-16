@@ -10,4 +10,11 @@ trap 'rm -rf "$w"' EXIT
 "${CC:-cc}" -std=gnu11 -Wall -Wextra -Werror -O2 -DENABLE_VFS -DENABLE_DIRECTORIES \
   -I"$s/include" -I"$b/include" -c "$here/reference.c" -o "$w/reference.o"
 "${CC:-cc}" "$w/reference.o" "$b/libmgba.a" -pthread -lm -o "$w/reference"
-node "$here/run.js" "$w/reference" "$w"
+if [[ ${FETCH_BOUNDARY_CONTROL:-} == all ]]; then
+  for layout in interior aligned crossing; do
+    mkdir "$w/$layout"
+    FETCH_BOUNDARY_CONTROL=$layout node "$here/run.js" "$w/reference" "$w/$layout"
+  done
+else
+  node "$here/run.js" "$w/reference" "$w"
+fi

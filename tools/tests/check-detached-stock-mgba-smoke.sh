@@ -4,15 +4,15 @@ set -euo pipefail
 mode=default
 core=
 usage(){
-    printf 'Usage: %s [--extended|--cpu|--ppu|--io] mGBA-0.10.5-source static-build-directory [matching-stock-libretro.so]\n' "$0" >&2
+    printf 'Usage: %s [--extended|--cpu|--ppu|--io|--recent] mGBA-0.10.5-source static-build-directory [matching-stock-libretro.so]\n' "$0" >&2
     exit 2
 }
 case ${1-} in
-    --extended|--cpu|--ppu|--io) mode=${1#--}; shift;;
+    --extended|--cpu|--ppu|--io|--recent) mode=${1#--}; shift;;
     -*) usage;;
 esac
 case $mode in
-    extended|io) [[ $# == 3 ]] || usage;;
+    extended|io|recent) [[ $# == 3 ]] || usage;;
     cpu) [[ $# == 2 || $# == 3 ]] || usage;;
     *) [[ $# == 2 ]] || usage;;
 esac
@@ -117,4 +117,15 @@ case $mode in
         MGBA_CORE="$core" node "$here/../../experiments/timer0-store-prefix-oracle/byte-beats.js"
         echo 'PASS detached stock MMIO and scoped timing matrix';;
 esac
+# Run the newer cold matrices as a separate bounded gate. Retain the established
+# default/extended selections so callers can opt into this extra compile time.
+if [[ $mode == recent ]]; then
+    node "$here/detached-arm-logical-register-stock.js" "$core"
+    oracle bitmap-mode-cpu-phase-mgba.c detached-bitmap-mode-cpu-phase.js
+    node "$here/detached-blend-control-lanes.js" "$core"
+    node "$here/detached-dma-disabled-control-lanes.js" "$core"
+    # Tracks a known stock-vs-Java difference for reserved IE bits separately
+    # from the strict assertions on pending IF and adjacent MMIO lanes.
+    node "$here/detached-ie-if-pending-sequence.js" "$core"
+fi
 printf 'PASS detached stock mGBA smoke: %s\n' "$mode"

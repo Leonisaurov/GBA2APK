@@ -129,3 +129,17 @@ valid R9 self-move between the second sample and its completion store.
 The complete output must match the no-backward-option Java and audit,
 preserving fallback across siblings, not just refusing a malformed landing.
 Both engines still complete the mutated route and report the same choice.
+
+### Runtime 128 KiB Game Pak fetch boundary
+
+Run `BACKWARD=1 ADMIT_BACKWARD_REFILL=1 FETCH_BOUNDARY_CONTROL=all bash check.sh MGBA_SRC MGBA_STATIC_BUILD`.
+The same pinned oracle checks three independent layouts across 16 distinct
+128 KiB windows in ROM0. The emitted Java must contain both branch timing
+hooks at every site, so these checks exercise the runtime fence rather than
+a compiler refusal. With both targets interior, all 192 intervals match.
+With the landing aligned to the start of a window, the conditional refill
+is fenced. With landing and rejoin in different windows, both refills are
+fenced. Both controls retain exact untaken timing and every branch marker
+and leave no collapsed reads; the known taken-path timing gaps are checked
+against the independent first/sequential fetch formula. Neither control
+claims cycle parity for boundary-crossing code.
