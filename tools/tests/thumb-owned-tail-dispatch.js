@@ -69,6 +69,30 @@ for (const base of [0x100, 0x102, 0x1d0, 0x1d2, 0xafe, 0x1500]) {
         assert.equal(runIndexed(), null);
         rejected++;
     }
+    // ADD takes an unscaled byte displacement; LDR's immediate is
+    // scaled. The sum must still equal exactly the certified slot (12).
+    const split = [0x6801, 0x3108, 0x684a, 0x4710];
+    const runSplit = () => proveOwnedTailDispatch(rom,consumer,consumer+8,opts);
+    setIndexed(split);
+    assert.deepEqual(runSplit(), { addressPoint: point, slot: 12, target, receiverLoad: consumer,
+        slotLoad: consumer + 4, dispatch: consumer + 6 });
+    accepted++;
+    for (const [i, replacement] of [
+        [1, 0x3008], // arithmetic on receiver, not the table
+        [1, 0x3208], // unknown base register, not the table
+        [1, 0x3107], // unaligned base, would alter load semantics
+        [1, 0x3104], // exact wrong slot
+        [1, 0x31fc], // beyond the certified slot
+        [1, 0x3908], // subtraction not part of this rule
+        [2, 0x680a], // missing remainder
+        [2, 0x688a], // overshoots the certified slot
+        [2, 0x6842], // uses receiver, not table
+    ]) {
+        setIndexed(split);
+        rom.writeUInt16LE(replacement, consumer + 2 * i);
+        assert.equal(runSplit(), null);
+        rejected++;
+    }
     for (const badTarget of [target - 1, ROM + consumer + 1, ROM + rom.length + 1]) {
         rom.writeUInt32LE(badTarget, point - ROM + 12);
         assert.equal(run({...opts, allowTarget: () => true}), null);

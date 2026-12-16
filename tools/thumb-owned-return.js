@@ -135,7 +135,8 @@ function proveOwnedTailDispatch(rom, start, end, {
     const tableWord = point - ROM + slot;
     if (tableWord + 4 > rom.length || !allowAddressPoint(point, slot)) return null;
 
-    const owner = Symbol("receiver"), table = Symbol("address point"), entry = Symbol("slot");
+    const owner = Symbol("receiver"), entry = Symbol("slot");
+    const table = Object.freeze({ displacement: 0 });
     const r = Array(13).fill(null);
     r[0] = owner;
     let receiverLoad, slotLoad;
@@ -149,6 +150,14 @@ function proveOwnedTailDispatch(rom, start, end, {
             r[d] = r[a];
         } else if ((op & 0xf800) === 0x2000) {
             r[(op >> 8) & 7] = op & 255;
+        } else if ((op & 0xf800) === 0x3000) {
+            const d = (op >> 8) & 7, value = r[d];
+            // Only an alias of the validated, immutable address point
+            // may move. Never admit arithmetic on the live receiver.
+            if (!value || !Number.isInteger(value.displacement)) return null;
+            const displacement = value.displacement + (op & 255);
+            if (displacement > slot || (displacement & 3)) return null;
+            r[d] = Object.freeze({ displacement });
         } else if ((op & 0xf800) === 0x6800 || (op & 0xfe00) === 0x5800) {
             const indexed = (op & 0xf800) !== 0x6800;
             const offset = indexed ? r[(op >> 6) & 7] : ((op >> 6) & 31) * 4;
@@ -156,7 +165,7 @@ function proveOwnedTailDispatch(rom, start, end, {
             if (r[src] === owner && offset === 0 && receiverLoad === undefined) {
                 receiverLoad = p;
                 r[dst] = table;
-            } else if (r[src] === table && offset === slot && slotLoad === undefined) {
+            } else if (r[src]?.displacement + offset === slot && slotLoad === undefined) {
                 slotLoad = p;
                 r[dst] = entry;
             } else return null;
