@@ -9,11 +9,14 @@ const skip=Number(process.env.SKIP_INSTRUCTIONS||"1");
 const extraLandingNop=process.env.EXTRA_LANDING_NOP==="1";
 const badSuffix=process.env.PARTIAL_SUFFIX_CONTROL||"";
 const probeBoundary=process.env.PROBE_BOUNDARY_REFILL==="1";
+const deferStraddle=process.env.DEFER_STRADDLE_CREDIT==="1";
 const fetchBoundary=process.env.FETCH_BOUNDARY_CONTROL||"";
 const straddle=fetchBoundary==="straddle", rejoinStraddle=fetchBoundary==="rejoin-straddle";
 assert(!fetchBoundary||(["interior","aligned","crossing","straddle","rejoin-straddle"].includes(fetchBoundary)
     &&backward&&!wide&&!extraLandingNop&&!badSuffix),"fetch boundary needs a bounded backward witness");
 assert(!probeBoundary||fetchBoundary,"probe requires a boundary witness");
+assert(!deferStraddle||(probeBoundary&&(straddle||rejoinStraddle)
+    &&process.env.CHECK_PROBE_FENCES!=="1"),"deferred credit model needs a straddling interval");
 assert(!badSuffix||((badSuffix==="arm"||badSuffix==="thumb")&&backward&&!wide&&!extraLandingNop),
     "partial suffix control needs one ISA in the bounded backward witness");
 let changedSuffixes=0;
@@ -160,8 +163,15 @@ assert.equal(report.findings.unloweredSites,0,"fixture has no unlowered instruct
 assert.equal(report.budgetReached,false,"fixture stayed below translation budget");
 fs.unlinkSync(cart);
 fs.mkdirSync(classes);
+const runtime=src(path.join(root,"java/src/com/gba2apk/game"));
+if(deferStraddle){
+    const game=runtime.findIndex(file=>path.basename(file)==="Game.java");
+    const original=runtime[game];
+    runtime[game]=path.join(tmp,"Game.java");
+    fs.writeFileSync(runtime[game],require("./defer-straddle-credit")(fs.readFileSync(original,"utf8")));
+}
 run(java,["-Xmx260m","-XX:ActiveProcessorCount=2","-m","jdk.compiler/com.sun.tools.javac.Main","-source","8","-target","8",
-    "-d",classes,...src(generated),...src(path.join(root,"java/src/com/gba2apk/game")),path.join(__dirname,"Probe.java")]);
+    "-d",classes,...src(generated),...runtime,path.join(__dirname,"Probe.java")]);
 if(process.env.CHECK_PROBE_FENCES==="1"){
     const result=run(java,["-Xmx96m","-XX:ActiveProcessorCount=2","-XX:-UsePerfData",
         "-cp",classes,"com.gba2apk.game.ConditionalTimerRefillProbe","--quiet-fences"]);
@@ -230,7 +240,7 @@ for(const {wait,bank,args,stock} of runs){
             // is exposed as precisely first-next cycles missing.
             const missing=rejoinStraddle?refill:straddle?refill-2*(first-next):fetchBoundary==="aligned"?refill-(first-next):
                 fetchBoundary==="crossing"?2*refill-(first-next):0;
-            const expectedGap = !v.taken ? 0 : !probeBoundary ? missing : rejoinStraddle ? first-next : 0;
+            const expectedGap = !v.taken ? 0 : !probeBoundary ? missing : rejoinStraddle&&!deferStraddle ? first-next : 0;
             assert.equal(diff,expectedGap,"exact boundary charge "+JSON.stringify({...v,wait,bank}));
             assert(y>x,"the boundary fence does not collapse observations");
         }
@@ -241,13 +251,14 @@ for(const {wait,bank,args,stock} of runs){
     }
 }
 if(fetchBoundary){
-    assert.equal(mismatch,fetchBoundary==="interior"||probeBoundary&&!rejoinStraddle?0:backwardPairs);
+    assert.equal(mismatch,fetchBoundary==="interior"||probeBoundary&&(!rejoinStraddle||deferStraddle)?0:backwardPairs);
     console.log("GBA_TIMER_FETCH_BOUNDARY_CONTROL_OK",fetchBoundary,vectors.length*runs.length,
         "guarded taken intervals:",mismatch);
 }
-if(process.env.EXPECT_EXACT==="1"){
+if(deferStraddle||process.env.EXPECT_EXACT==="1"){
     assert.equal(mismatch,0,"all observed Timer0 intervals match stock");
     assert.equal(collapsed,0,"no distinct timer reads collapse");
+    if(deferStraddle)console.log("GBA_TIMER_DEFERRED_STRADDLE_CREDIT_MODEL_OK",fetchBoundary,vectors.length*runs.length);
 }
 if(process.env.EXPECT_BASELINE_GAP==="1"){
     assert(!backward,"baseline assertion was calibrated for forward branches");

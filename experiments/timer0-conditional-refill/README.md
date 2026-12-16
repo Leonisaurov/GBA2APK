@@ -198,3 +198,24 @@ upcoming slot's generic boundary charge falls after this observation.
 Compare with `straddle` above: there, the straddling branch's landing precedes
 the second observation and the probe matches. This is diagnostic only; the
 runtime and default guard are unchanged.
+
+### Headless-only deferred straddle credit model
+
+Add `DEFER_STRADDLE_CREDIT=1 PROBE_BOUNDARY_REFILL=1` to the bounded
+`straddle` and `rejoin-straddle` commands above. The Java compiler
+receives a temporary `Game.java` copy with one isolated accounting change:
+for a straddling branch, hold the existing first-minus-sequential credit
+until generic accounting actually reaches the second prepaid instruction.
+The first target must be observed before the second, with the same width
+and WAITCNT; another fetch discards the token. The aligned credit is
+unchanged. The test compiles the same translated guest and still deletes
+the synthetic cartridge before running it.
+
+The original `rejoin-straddle` opt-in remains the negative control: it
+deducts the credit at the branch even though the page-entry fetch occurs
+after the Timer0 sample. Delaying it should keep `straddle` exact (where
+the crossing precedes the sample) and remove that isolated gap in
+`rejoin-straddle` (where the crossing follows the sample). The copied
+model is not shipping code and does not establish a general token
+lifetime across other branches, less restricted execution, IRQ, DMA,
+prefetch, or physical hardware.

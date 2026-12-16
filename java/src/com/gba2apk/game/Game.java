@@ -192,6 +192,22 @@ public final class Game {
     public byte[] save(){return serialEeprom?Arrays.copyOf(save,eepromBytes==0?eepromPreferredBytes:eepromBytes):save.clone();}
     boolean hasEeprom(){return serialEeprom;}
     boolean hasSram32(){return sram32;}
+    /**
+     * Explicit import of a raw 32 KiB SRAM from another emulator before
+     * play. Battery recovery still uses the original strict loadSave API.
+     */
+    public void importSram32(byte[] bytes) {
+        if(!Program.NO_CARTRIDGE||flash||serialEeprom||bytes==null||bytes.length!=0x8000)
+            throw new IllegalArgumentException("Importación: se requiere SRAM de 32 KiB para un juego sin cartucho");
+        if(frames()!=0||blocks()!=0)throw new IllegalStateException("Importa SRAM antes de iniciar la partida");
+        for(byte existing:save)if(existing!=(byte)255)
+            throw new IllegalStateException("La memoria de guardado ya contiene datos");
+        if(sram32){loadSave(bytes);return;}
+        byte[] padded=new byte[0x10000];
+        Arrays.fill(padded,(byte)255);
+        System.arraycopy(bytes,0,padded,0,bytes.length);
+        loadSave(padded);
+    }
     public void loadSave(byte[] bytes) {
         if(serialEeprom){
             if(bytes.length!=512&&bytes.length!=8192)throw new IllegalArgumentException("Guardado EEPROM: tamaño incorrecto");

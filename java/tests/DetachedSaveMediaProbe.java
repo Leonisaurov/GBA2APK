@@ -127,6 +127,13 @@ public final class DetachedSaveMediaProbe {
         }
     }
     public static void main(String[] argv)throws Exception{
+        if(Program.SAVE_KIND>=1&&Program.SAVE_KIND<=3){
+            Game rejected=new Game(new byte[0]);byte[] before=rejected.save();
+            try{rejected.importSram32(new byte[32768]);throw new AssertionError("imported SRAM into another medium");}
+            catch(IllegalArgumentException expected){
+                if(!Arrays.equals(before,rejected.save()))throw new AssertionError("other medium mutated");
+            }
+        }
         int mode=Integer.parseInt(argv[0]);
         if(!Program.NO_CARTRIDGE)throw new AssertionError("save-media requires no-ROM runtime");
         expect(Program.SAVE_KIND,mode);

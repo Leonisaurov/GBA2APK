@@ -96,6 +96,36 @@ final class SramCapacityGap {
         java.util.Arrays.fill(saved,(byte)0x32);
         g.loadSave(saved);
         if(!java.util.Arrays.equals(saved,g.save()))throw new AssertionError("save round trip");
+        byte[] external=new byte[32768];
+        for(int i=0;i<external.length;i++)external[i]=(byte)(i^(i>>>7));
+        Game imported=new Game(new byte[0]);
+        if(!imported.hasSram32()){
+            try{imported.loadSave(external);throw new AssertionError("legacy recovery accepted short save");}
+            catch(IllegalArgumentException expected){ /* Strict old entry point unchanged. */ }
+        }
+        for(int size:new int[]{8192,32767,32769,65536}){
+            byte[] before=imported.save();
+            try{imported.importSram32(new byte[size]);throw new AssertionError("accepted wrong medium size");}
+            catch(IllegalArgumentException expected){
+                if(!java.util.Arrays.equals(before,imported.save()))throw new AssertionError("reject touched save");
+            }
+        }
+        imported.importSram32(external);
+        Game late=new Game(new byte[0]);
+        late.stepLogicFrame(50000);
+        byte[] lateBefore=late.save();
+        try{late.importSram32(external);throw new AssertionError("import accepted after guest execution");}
+        catch(IllegalStateException expected){
+            if(!java.util.Arrays.equals(lateBefore,late.save()))throw new AssertionError("late import touched save");
+        }
+        byte[] got=imported.save();
+        if(got.length!=n||!java.util.Arrays.equals(java.util.Arrays.copyOf(got,32768),external))
+            throw new AssertionError("stock bytes not preserved");
+        for(int i=32768;i<got.length;i++)if(got[i]!=(byte)255)throw new AssertionError("upper half not erased");
+        try{imported.importSram32(new byte[32768]);throw new AssertionError("overwrote populated save");}
+        catch(IllegalStateException expected){
+            if(!java.util.Arrays.equals(got,imported.save()))throw new AssertionError("second import touched save");
+        }
         if(!g.hasSram32())return;
         byte[] legacy=new byte[65536];
         java.util.Arrays.fill(legacy,(byte)255);

@@ -3,7 +3,7 @@ import java.nio.file.*;
 import java.util.*;
 class Probe {
     static final int RAM=0x02000000;
-    static Method rh,keys,logic,render,pixels,save,load;
+    static Method rh,keys,logic,render,pixels,save,load,import32;
     static Class<?> g;
     static Method m(String n,Class<?>...p)throws Exception{
         Method m=g.getDeclaredMethod(n,p);m.setAccessible(true);return m;
@@ -32,8 +32,8 @@ class Probe {
         req((steer?growth>ate&&ate>0:growth==0&&ate==0)&&death>0&&record(b)==(steer?8:4),"not distinct earned records");
         return b;
     }
-    static Object boot(byte[] saved)throws Exception{
-        Object x=fresh();load.invoke(x,(Object)saved);
+    static Object boot(byte[] saved,boolean stock)throws Exception{
+        Object x=fresh();(stock?import32:load).invoke(x,(Object)saved);
         req(len(x)==0,"SRAM contains record, not the active board");
         for(int i=0;i<240;i++){keys.invoke(x,i>=120&&i<130?8:0);render.invoke(x,700000);}
         req(len(x)==4,"new game must start with four segments");
@@ -44,18 +44,19 @@ class Probe {
         Field no=p.getDeclaredField("NO_CARTRIDGE"),sha=p.getDeclaredField("ROM_SHA256"),kind=p.getDeclaredField("SAVE_KIND");
         for(Field f:new Field[]{no,sha,kind})f.setAccessible(true);
         req(no.getBoolean(null)&&kind.getInt(null)==0&&sha.get(null).equals("953620b49cda0fd894922574128e930efc2c86234850d0e5ef0e714a186b6140"),"wrong author fixture");
-        save=m("save");load=m("loadSave",byte[].class);keys=m("keys",int.class);rh=m("rh",int.class);
+        save=m("save");load=m("loadSave",byte[].class);import32=m("importSram32",byte[].class);keys=m("keys",int.class);rh=m("rh",int.class);
         logic=m("stepLogicFrame",int.class);render=m("stepFrame",int.class);pixels=m("pixels");
         Path la=Path.of(args[0]),lb=Path.of(args[1]);
         String mode=args.length==3?args[2]:"both";
-        req(mode.equals("produce")||mode.equals("reopen")||mode.equals("both"),"unknown test mode");
-        if(!mode.equals("reopen")){
+        boolean stock=mode.equals("reopen-stock");
+        req(mode.equals("produce")||mode.equals("reopen")||mode.equals("both")||stock,"unknown test mode");
+        if(!mode.equals("reopen")&&!stock){
             byte[] a=earn(true),b=earn(false);
             req(a.length==65536&&b.length==65536,"wrong SRAM medium");
             Files.write(la,a);Files.write(lb,b);
         }
         if(mode.equals("produce"))return;
-        Object opened=boot(Files.readAllBytes(la)),control=boot(Files.readAllBytes(lb));
+        Object opened=boot(Files.readAllBytes(la),stock),control=boot(Files.readAllBytes(lb),stock);
         req(record(s(opened))==8&&record(s(control))==4,"record lost across reopen");
         int[] i=(int[])pixels.invoke(opened),j=(int[])pixels.invoke(control);
         int n=0,x0=240,x1=-1,y0=160,y1=-1;

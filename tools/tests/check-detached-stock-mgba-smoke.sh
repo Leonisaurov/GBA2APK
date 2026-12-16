@@ -129,6 +129,7 @@ if [[ $mode == recent ]]; then
     node "$here/detached-thumb-add-sub-stock.js" "$core"
     node "$here/detached-thumb-imm-shift-stock.js" "$core"
     node "$here/detached-thumb-boolean-stock.js" "$core"
+    node "$here/detached-thumb-multiply-stock.js" "$core"
     oracle bitmap-mode-cpu-phase-mgba.c detached-bitmap-mode-cpu-phase.js
     node "$here/detached-blend-control-lanes.js" "$core"
     node "$here/detached-dma-disabled-control-lanes.js" "$core"
