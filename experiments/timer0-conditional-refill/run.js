@@ -108,11 +108,11 @@ if(traceGates||extraLandingNop&&admitBackward||badSuffix){
         "--audit",plainAudit,"--java-dir",plain,"--no-cartridge",
         ...opts.filter(flag=>flag!=="--observe-backward-branch-refill")]);
     assert(!defaultOutput.includes("GBA_TIMER_CUT_GATE "),"default output has no gate trace");
-    assert.deepEqual(fs.readFileSync(plainAudit),fs.readFileSync(audit),"comparison preserves audit bytes");
+    assert(fs.readFileSync(plainAudit).equals(fs.readFileSync(audit)),"comparison preserves audit bytes");
     const files=fs.readdirSync(generated).sort();
     assert.deepEqual(fs.readdirSync(plain).sort(),files,"comparison preserves Java file list");
     for(const file of files)
-        assert.deepEqual(fs.readFileSync(path.join(plain,file)),fs.readFileSync(path.join(generated,file)),
+        assert(fs.readFileSync(path.join(plain,file)).equals(fs.readFileSync(path.join(generated,file))),
             "comparison preserves generated Java bytes: "+file);
     if(traceGates)console.log("GBA_TIMER_CUT_TRACE_NONINTERFERENCE_OK",new Set(vectors.map(v=>v.key)).size);
     else if(badSuffix)console.log("GBA_TIMER_BACKWARD_PARTIAL_SUFFIX_FALLBACK_OK",badSuffix,changedSuffixes,
