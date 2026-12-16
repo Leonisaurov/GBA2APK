@@ -1,6 +1,7 @@
 "use strict";
 // Cold ARM logical S instructions with register-controlled shifts.
 // Rs low byte, carry boundaries, and failed predicates all matter.
+// REMAINING_LOGICAL=1 selects EORS, ORRS, MOVS and MVNS instead of the default families.
 const assert=require("node:assert/strict"),fs=require("node:fs"),os=require("node:os"),
   path=require("node:path"),{execFileSync}=require("node:child_process");
 assert.equal(process.argv.length,3,"usage: node detached-arm-logical-register-stock.js TRUSTED_MGBA_LIBRETRO");
@@ -8,8 +9,9 @@ const oracle=fs.realpathSync(process.argv[2]), repo=path.resolve(__dirname,"../.
 const dir=fs.mkdtempSync(path.join(os.tmpdir(),"gba-arm-logical-register-"));
 const ROM=0x08000000,SINK=0x02004000,MARK=0x6acc9875,END_MARK=0x395acb17,BEGIN_MARK=0x42ceb199,SPAN_MARK=0xed2938f0,KEEP=0x56d0a1c4,X=0x80000001;
 const types=["LSL","LSR","ASR","ROR"];
-const ops=[[8,"tst"],[9,"teq"],[0,"ands"],[14,"bics"]];
-const counts=[0,1,31,32,33,255,256,257,0x80000120,0xffffffff];
+const remaining=process.env.REMAINING_LOGICAL==="1";
+const ops=remaining?[[1,"eors"],[12,"orrs"],[13,"movs"],[15,"mvns"]]:[[8,"tst"],[9,"teq"],[0,"ands"],[14,"bics"]];
+const counts=remaining?[0,1,32,33,256]:[0,1,31,32,33,255,256,257,0x80000120,0xffffffff];
 const operands=[0x80000001,0x40000001];
 function shifted(value,type,raw,oldC){
   const n=raw&255, x=BigInt(value), width=32n, mask=0xffffffffn;
@@ -43,11 +45,11 @@ function build(file,mutant,start){
   for(const [cond,z,carry,v] of [[14,0,0,0],[14,1,1,1],[0,1,0,1],[0,0,1,1]]){
     const i=rows.length,p=start+i*stride,pool=p+0x48;
     // Same shifted result and operands, different carry: LSR #register of 33 vs 32.
-    const modify=mutant&&op==="tst"&&type===1&&raw===33&&value===operands[0]&&cond===14&&carry===0;
+    const modify=mutant&&op===(remaining?"movs":"tst")&&type===1&&raw===33&&value===operands[0]&&cond===14&&carry===0;
     const actual=modify?32:raw;
     const initial=0x80000000+z*0x40000000+carry*0x20000000+v*0x10000000, doIt=cond===14||z;
-    const [operand,c]=shifted(value,type,actual,carry), moved=op==="ands"||op==="bics";
-    const result=(op==="teq"?X^operand:op==="bics"?X&~operand:X&operand)>>>0;
+    const [operand,c]=shifted(value,type,actual,carry), moved=op!=="tst"&&op!=="teq";
+    const result=(op==="teq"||op==="eors"?X^operand:op==="bics"?X&~operand:op==="orrs"?X|operand:op==="movs"?operand:op==="mvns"?~operand:X&operand)>>>0;
     const flags=doIt?(result>>>31)*0x80000000+Number(result===0)*0x40000000+c*0x20000000+v*0x10000000:initial;
     const witness=((flags>>>29)&1)+((flags>>>27)&2);
     rows.push({want:[X,moved&&doIt?result:KEEP,flags,witness],
@@ -133,5 +135,5 @@ try{
       assert.equal(other.stock[i][3]^base.stock[i][3],1,"only the carry consumer may differ");
     }else assert.deepEqual(other.stock[i],base.stock[i],"mutation leaked at "+i);
   }
-  console.log("PASS 2560 cold ARM logical-register cases, 10240 words per engine across two layouts; stock mGBA = detached Java = exact status oracle; shift boundary mutation affects carry only");
+  console.log(`PASS ${base.rows.length*2} cold ARM logical-register cases, ${base.rows.length*8} words per engine across two layouts; stock mGBA = detached Java = exact status oracle; shift boundary mutation affects carry only`);
 }finally{fs.rmSync(dir,{recursive:true,force:true});}

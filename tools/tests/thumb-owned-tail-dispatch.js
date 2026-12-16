@@ -1,0 +1,53 @@
+"use strict";
+
+const assert = require("node:assert/strict");
+const { proveOwnedReturn, proveOwnedTailDispatch } = require("../thumb-owned-return.js");
+const ROM = 0x08000000;
+let accepted = 0, rejected = 0;
+for (const base of [0x100, 0x102, 0x1d0, 0x1d2, 0xafe, 0x1500]) {
+    const rom = Buffer.alloc(0x2000);
+    const consumer = base + 0x20, point = ROM + (base & ~3) + 0x90;
+    const target = ROM + base + 0x101;
+    const factory = [0x4803, 0x6020, 0x0020, 0xbd00]; // LDR r0,literal; STR r0,[r4]; MOV r0,r4; POP PC
+    factory.forEach((op, i) => rom.writeUInt16LE(op, base + i * 2));
+    rom.writeUInt32LE(point, ((base + 4) & ~3) + 12);
+    const publication = proveOwnedReturn(rom, base, base + 8, {
+        ownerReg: 4, stack: ["return"], allowAddressPoint: x => x === point,
+    });
+    assert.equal(publication?.addressPoint, point);
+    rom.writeUInt32LE(target, point - ROM + 12);
+    const ops = [0x0004, 0x6821, 0x68ca, 0x4694, 0x4760]; // MOV r4,r0; LDR r1,[r4]; LDR r2,[r1,#12]; MOV ip,r2; BX ip
+    ops.forEach((op, i) => rom.writeUInt16LE(op, consumer + i * 2));
+    const opts = { publication, slot: 12,
+        allowAddressPoint: (p, slot) => p === point && slot === 12,
+        allowTarget: t => t === target };
+    const run = (options = opts) => proveOwnedTailDispatch(rom, consumer, consumer + 10, options);
+    assert.deepEqual(run(), { addressPoint: point, slot: 12, target, receiverLoad: consumer + 2,
+        slotLoad: consumer + 4, dispatch: consumer + 8 });
+    accepted++;
+    for (const [i, replacement] of [
+        [0, 0x000c], // wrong receiver
+        [1, 0x6861], // nonzero receiver offset
+        [2, 0x688a], // wrong slot
+        [3, 0x468c], // table pointer into IP, not callable entry
+        [3, 0x0010], // clobber r0 with loaded slot
+        [3, 0x6022], // write through owned alias
+        [3, 0xf000], // call
+        [3, 0xe000], // branch
+    ]) {
+        rom.writeUInt16LE(replacement, consumer + i * 2);
+        assert.equal(run(), null);
+        rejected++;
+        rom.writeUInt16LE(ops[i], consumer + i * 2);
+    }
+    for (const o of [{slot: 8}, {publication: null}, {allowTarget: () => false}, {allowAddressPoint: () => false}]) {
+        assert.equal(run({...opts, ...o}), null);
+        rejected++;
+    }
+    for (const badTarget of [target - 1, ROM + consumer + 1, ROM + rom.length + 1]) {
+        rom.writeUInt32LE(badTarget, point - ROM + 12);
+        assert.equal(run({...opts, allowTarget: () => true}), null);
+        rejected++;
+    }
+}
+console.log(`OWNED_TAIL_DISPATCH_OK relocated=${accepted} rejected=${rejected}`);

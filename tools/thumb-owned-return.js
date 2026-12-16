@@ -119,4 +119,54 @@ function proveOwnedInitialization(rom, start, end, { ownerReg, bytes, allowCall,
     return owned(r[ownerReg]) && r[ownerReg].ownedOffset === 0 ? { stores, calls } : null;
 }
 
-module.exports = { proveOwnedReturn, proveOwnedInitialization };
+// A straight-line Thumb tail consumer, entered with the freshly published
+// receiver in r0. The caller must prove that this exact entry is reached
+// directly with that value, without intervening effects. No implicit memory
+// reads, writes, calls or control-flow joins are admitted here.
+function proveOwnedTailDispatch(rom, start, end, {
+    publication, slot, allowAddressPoint, allowTarget,
+}) {
+    const point = publication?.addressPoint;
+    if (!Number.isInteger(start) || !Number.isInteger(end) || start < 0xc0 ||
+        end > rom.length || end <= start || ((start | end) & 1) || end - start > 32 ||
+        !Number.isInteger(point) || point < ROM + 0xc0 || (point & 3) ||
+        !Number.isInteger(slot) || slot < 0 || slot > 124 || (slot & 3) ||
+        typeof allowAddressPoint !== "function" || typeof allowTarget !== "function") return null;
+    const tableWord = point - ROM + slot;
+    if (tableWord + 4 > rom.length || !allowAddressPoint(point, slot)) return null;
+
+    const owner = Symbol("receiver"), table = Symbol("address point"), entry = Symbol("slot");
+    const r = Array(13).fill(null);
+    r[0] = owner;
+    let receiverLoad, slotLoad;
+    for (let p = start; p < end; p += 2) {
+        const op = rom.readUInt16LE(p), dst = op & 7, src = (op >> 3) & 7;
+        if ((op & 0xffc0) === 0) {
+            r[dst] = r[src];
+        } else if ((op & 0xff00) === 0x4600) {
+            const d = dst | ((op >> 4) & 8), a = (op >> 3) & 15;
+            if (d >= 13 || a >= 13) return null;
+            r[d] = r[a];
+        } else if ((op & 0xf800) === 0x6800) {
+            const offset = ((op >> 6) & 31) * 4;
+            if (r[src] === owner && offset === 0 && receiverLoad === undefined) {
+                receiverLoad = p;
+                r[dst] = table;
+            } else if (r[src] === table && offset === slot && slotLoad === undefined) {
+                slotLoad = p;
+                r[dst] = entry;
+            } else return null;
+        } else if ((op & 0xff87) === 0x4700) {
+            if (p + 2 !== end || r[(op >> 3) & 15] !== entry || r[0] !== owner) return null;
+            const target = rom.readUInt32LE(tableWord);
+            // ARM-state targets are deliberately outside this proof.
+            const code = target - ROM - 1;
+            if (!(target & 1) || code < 0xc0 || code + 2 > rom.length ||
+                code >= start && code < end || !allowTarget(target)) return null;
+            return { addressPoint: point, slot, target, receiverLoad, slotLoad, dispatch: p };
+        } else return null;
+    }
+    return null;
+}
+
+module.exports = { proveOwnedReturn, proveOwnedInitialization, proveOwnedTailDispatch };
