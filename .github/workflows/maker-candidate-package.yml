@@ -103,6 +103,14 @@ jobs:
           sys.exit("CI-Candidate-Runtime: maker-synthetic" not in lines)
           PY_RUNTIME
           then
+            # Access is scoped to the current UID on this disposable
+            # GitHub-hosted worker; package-only pushes never change it.
+            test "$RUNNER_ENVIRONMENT" = github-hosted
+            test -c /dev/kvm
+            if [[ ! -r /dev/kvm || ! -w /dev/kvm ]]; then
+              sudo -n setfacl -m "u:$(id -u):rw" /dev/kvm
+            fi
+            test -r /dev/kvm && test -w /dev/kvm
             bash scripts/build-saf-fixture-apk.sh "$scratch/maker-saf-fixture.apk"
             bash scripts/run-candidate-android-smoke.sh "$APKC_BUILD_DIR/GBA2APK-Maker.apk" "$scratch/maker-saf-fixture.apk"
           fi

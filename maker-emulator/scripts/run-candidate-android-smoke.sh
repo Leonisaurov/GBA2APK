@@ -3,7 +3,12 @@
 set -euo pipefail
 : "${ANDROID_SDK_ROOT:?}" "${RUNNER_TEMP:?}"
 [[ "${GITHUB_ACTIONS:-}" = true && "${GITHUB_REPOSITORY:-}" = Leonisaurov/GBA2APK &&
-   "${GITHUB_REF:-}" = refs/heads/maker-hid-link-combined && $# = 2 && -s "$1" && -s "$2" ]]
+   "${GITHUB_REF:-}" = refs/heads/maker-hid-link-combined &&
+   "${RUNNER_ENVIRONMENT:-}" = github-hosted && $# = 2 && -s "$1" && -s "$2" ]]
+if [[ ! -c /dev/kvm || ! -r /dev/kvm || ! -w /dev/kvm ]]; then
+    echo 'Maker candidate runtime requires runner access to /dev/kvm.' >&2
+    exit 21
+fi
 apk=$(realpath -e "$1")
 fixture_apk=$(realpath -e "$2")
 sdk=$ANDROID_SDK_ROOT
@@ -26,6 +31,13 @@ trap cleanup EXIT
 trap '[[ ! -f "$work/emulator.log" ]] || tail -30 "$work/emulator.log" >&2' ERR
 sdkmanager --sdk_root="$sdk" 'platform-tools' 'emulator' 'system-images;android-35;default;x86_64'
 test -s "$sdk/system-images/android-35/default/x86_64/system.img"
+if ! timeout 10 "$sdk/emulator/emulator" -accel-check >"$work/accel.log" 2>&1 ||
+   ! grep -Eiq '^KVM([[:space:]]+\([^)]*\))?[[:space:]]+(installed and[[:space:]]+)?is[[:space:]]+(usable[.]?)$' "$work/accel.log"; then
+    echo 'Maker candidate runtime requires usable KVM; refusing software Android fallback.' >&2
+    tail -10 "$work/accel.log" >&2
+    exit 21
+fi
+echo 'MAKER_CANDIDATE_ANDROID_KVM_OK'
 # avdmanager resolves packages relative to its own command-line tools.
 manager="$(readlink -f "$(command -v avdmanager)")"
 tools_root="$(dirname "$(dirname "$manager")")"
@@ -36,16 +48,7 @@ printf 'no\n' | "$sdk/cmdline-tools/runtime-smoke/bin/avdmanager" create avd --n
     --package 'system-images;android-35;default;x86_64' --device pixel_2
 adb start-server
 [[ -z "$(adb devices | awk 'NR>1 && NF>0 {print $1}')" ]]
-accel=off
-if [[ -c /dev/kvm && -r /dev/kvm && -w /dev/kvm ]] &&
-   timeout 10 "$sdk/emulator/emulator" -accel-check >"$work/accel.log" 2>&1 &&
-   grep -Eiq '^KVM([[:space:]]+\([^)]*\))?[[:space:]]+(installed and[[:space:]]+)?is[[:space:]]+(usable[.]?)$' "$work/accel.log"; then
-    accel=on
-fi
-# The official emulator now requires explicit software CPU opt-in on
-# runners without usable KVM; do not change device permissions.
-if [[ "$accel" = off ]]; then export ANDROID_I_WANT_MY_TCG=yes; fi
-"$sdk/emulator/emulator" -avd maker-candidate-smoke -port 5566 -accel "$accel" \
+"$sdk/emulator/emulator" -avd maker-candidate-smoke -port 5566 -accel on \
     -gpu swiftshader_indirect -no-window -noaudio -no-snapshot -no-boot-anim -no-metrics \
     -cores 2 -memory 2304 >"$work/emulator.log" 2>&1 &
 pid=$!
