@@ -17,3 +17,11 @@ outside the timer digits (phase aligned), and exact board/slot transitions at
 four distinct checkpoints. This is a gameplay holdout, not evidence of timer
 parity, Stats rendering, or Android behavior. No cartridge, generated code,
 captures, or saves are stored in Git.
+
+## Cold board-placement control
+
+Use `--placement` with the same inputs to compare an active and a neutral
+route from a cold translation. Each has 83 matched RGB555 frames outside
+the timer. The active route checks a settled piece, the next piece's rotation,
+and its subsequent placement and new spawn; the neutral control never
+performs those moves. Neither route proves global clock parity or Android.

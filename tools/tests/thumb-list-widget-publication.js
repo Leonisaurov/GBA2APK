@@ -2,6 +2,7 @@
 const assert=require("node:assert/strict"),{prove}=require("../thumb-list-widget-publication");
 const {inspectConsumer}=require("../thumb-list-widget-consumer");
 const {inspectTraversal}=require("../thumb-list-widget-traversal");
+const {inspectLocalChain}=require("../thumb-list-widget-local-chain");
 const GBA=0x08000000;
 for(const [s,a,link,table] of [[0x224,0x420,0x610,0x830],[0x376,0x540,0x802,0xa40],[0x4a0,0x640,0x850,0xb00]]){
     const rom=Buffer.alloc(0x1800);
@@ -59,6 +60,20 @@ for(const [s,a,link,table] of [[0x224,0x420,0x610,0x830],[0x376,0x540,0x802,0xa4
         const bad=Buffer.from(rom);bad.writeUInt16LE(op,at);
         assert.equal(inspectTraversal(bad,s,walk,body,end,owner),null);
     }
+    const local=s+38, localEntry=local+6, localEnd=localEntry+10;
+    seq(local,0x6826,0x2e00,0xd006);
+    seq(localEntry,0x68b0,0x6801,0x6988|target);
+    bl(localEntry+6,veneer);
+    const chain=inspectLocalChain(rom,s,localEntry,localEnd);
+    assert.equal(chain?.ownerDefinition,s-8);
+    assert.equal(chain?.lastPublicationStore,s+36);
+    assert.equal(chain?.traversal.consumer.slot24,result.slot24);
+    for(const [at,op] of [[s-8,0x0005],[s+36,0x60ab],[local,0x682e],
+        [local+2,0x2e01],[local+4,0xd106],[localEntry,0x68b8]]){
+        const bad=Buffer.from(rom);bad.writeUInt16LE(op,at);
+        assert.equal(inspectLocalChain(bad,s,localEntry,localEnd),null);
+    }
+    assert.equal(inspectLocalChain(rom,s,localEntry+2,localEnd),null);
     for(const [p,v] of [[s,0x200c],[s-10,0x2601],[s+6,0x4e20],[s+12,0x6045],[s+14,0x6007],
         [s+16,0x0006],[s+18,0x2008],[s+24,0x0020],[s+26,0x6045],[s+30,0xf800],
         [s+34,0x3302],[a+20,0xbc04],[link+8,0x6088],[table-8,1],[table+24,0],[leaf+24,0x2000]]){
@@ -67,4 +82,4 @@ for(const [s,a,link,table] of [[0x224,0x420,0x610,0x830],[0x376,0x540,0x802,0xa4
         assert.equal(prove(bad,s),null,`mutation 0x${p.toString(16)}`);
     }
 }
-console.log("PASS widget publication: 3 relocated producers, 6 compatible consumer suffixes, 87 rejected producer/consumer mutations; 5 traversal paths and 27 rejected traversal mutations; no liveness or lowering");
+console.log("PASS widget publication: 3 relocated producers, 6 compatible consumer suffixes, 87 rejected producer/consumer mutations; 5 traversal paths and 27 rejected traversal mutations; 3 local chains and 21 local-chain rejects; no liveness or lowering");
