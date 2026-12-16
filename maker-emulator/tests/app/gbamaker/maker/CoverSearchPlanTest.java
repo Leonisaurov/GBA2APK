@@ -39,6 +39,18 @@ public final class CoverSearchPlanTest {
         check(CoverSearchPlan.of("France Quest","France Quest").score("France Quest box front Japan","")==
             CoverSearchPlan.of("France Quest","France Quest").score("France Quest box front Canada",""),
             "a region word inside a title alone is not a new region preference");
+        String[][] shortTags={{"ES","Spain"},{"JA","Japan"},{"EU","Europe"}};
+        for(String[] entry:shortTags){
+            CoverSearchPlan tagged=CoverSearchPlan.of("Synthetic Quest ["+entry[0]+"] (Rev 2).gba","Synthetic Quest");
+            CoverSearchPlan full=CoverSearchPlan.of("Synthetic Quest ("+entry[1]+")","Synthetic Quest");
+            check(tagged.comparisonKey().equals(full.comparisonKey()),"equivalent explicit tag: "+entry[0]);
+            check(tagged.query(1).equals("\"Synthetic Quest\""),"strip edition tag from request");
+            check(tagged.score("Synthetic Quest box front "+entry[1],"")>
+                tagged.score("Synthetic Quest box front Canada",""),"prefer explicit edition: "+entry[0]);
+        }
+        check(CoverSearchPlan.of("Japan Quest [ES]","Japan Quest").score("Japan Quest box front (Spain)","")>
+            CoverSearchPlan.of("Japan Quest [ES]","Japan Quest").score("Japan Quest box front",""),
+            "an explicit edition must override geographic words in the title");
         CoverSearchPlan authored=CoverSearchPlan.of("Apotris","Apotris");
         check(authored.preview().equals("Apotris"),"unmapped general title still searchable twice");
         System.out.println("PASS Commons two-query plan, localized candidate scoring, suffixes, no paths/hash");
