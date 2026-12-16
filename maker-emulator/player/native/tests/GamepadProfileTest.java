@@ -55,6 +55,7 @@ public final class GamepadProfileTest {
         compositeMotionSource();
         compositeDirectionalRange();
         buttonSourceMotion();
+        compositeJoystickCancellation();
         bindingDescriptions();
         storedBindingTypes();
         System.out.println("PASS "+checks+" gamepad checks");
@@ -129,6 +130,22 @@ public final class GamepadProfileTest {
             s->s==joystick?signed:broken,usable)==null);
         expect(GamepadProfile.directionalSourceRange(gamepad,joystick,gamepad|dpad,
             s->s==joystick?signed:broken,usable)==null);
+    }
+    private static void compositeJoystickCancellation(){
+        int joystick=0x01000010,gamepad=0x401,dpad=0x201,mouse=0x2002,touch=0x1002,keyboard=0x101;
+        int padSources=gamepad|dpad;
+        for(int source:new int[]{joystick,joystick|gamepad,joystick|dpad,joystick|padSources})
+            expect(GamepadProfile.joystickMotionSource(source,joystick,padSources));
+        InputState input=new InputState();
+        input.motionBatch(7,1,i->100,(i,ch)->.8f,1,L,R);
+        expect(input.frame()==RIGHT);
+        for(int source:new int[]{joystick|mouse,joystick|touch,joystick|keyboard,joystick|gamepad|mouse}){
+            expect(!GamepadProfile.joystickMotionSource(source,joystick,padSources));
+            if(GamepadProfile.joystickMotionSource(source,joystick,padSources))input.cancelMotion(7,101);
+        }
+        expect(input.frame()==RIGHT);
+        if(GamepadProfile.joystickMotionSource(joystick|dpad,joystick,padSources))input.cancelMotion(7,102);
+        expect(input.frame()==0);
     }
     private static void buttonSourceMotion(){
         int gamepad=0x401,dpad=0x201,mouse=0x2002,touch=0x1002;

@@ -11,7 +11,7 @@ public final class LibretroCatalogCacheTest {
     private static final String DAT="clrmamepro (\n)\n"+game(EN_TITLE,"BPEE","1F1C08FB",EN)+game(ES_TITLE,"BPES","8C4D3108",ES);
     private static final class Network implements LibretroCheatCatalog.Transport {
         String revision=OLD,etag="\"first\"";
-        boolean offline, truncatedIndex;
+        boolean offline, truncatedIndex, missingCollections;
         String brokenCollection;
         final List<String> refTags=new ArrayList<>();
         int indexes,collections;
@@ -30,7 +30,7 @@ public final class LibretroCatalogCacheTest {
             }
             collections++;
             check(address.contains("/"+revision+"/cht/"));
-            if(address.contains("Spain"))return new LibretroCheatCatalog.HttpResult(404,null,null);
+            if(missingCollections||address.contains("Spain"))return new LibretroCheatCatalog.HttpResult(404,null,null);
             check(address.endsWith("Synthetic%20%28USA%29%20%28Rev%201%29%20%28Code%20Breaker%29.cht"));
             String content=brokenCollection!=null?brokenCollection:OLD.equals(revision)?CHT:CHT.replace("82000000","82000010");
             return new LibretroCheatCatalog.HttpResult(200,null,raw(content));
@@ -59,7 +59,7 @@ public final class LibretroCatalogCacheTest {
             check(net.indexes==1&&net.collections==1&&net.refTags.get(1).equals("\"first\""));
             check(after.refresh(BPES).match.rows.isEmpty());
             check(after.read(BPES).match.edition.equals(ES_TITLE)&&net.indexes==1&&net.collections==4);
-            check(after.refresh(BPES).match.rows.isEmpty()&&net.indexes==1&&net.collections==4);
+            check(after.refresh(BPES).match.rows.isEmpty()&&net.indexes==1&&net.collections==7);
 
             net.offline=true;
             try{after.refresh(BPEE);throw new AssertionError();}catch(IOException expected){}
@@ -95,6 +95,16 @@ public final class LibretroCatalogCacheTest {
             check(after.read(BPEE)==null&&after.read(BPES)!=null);
             // Repairs from the shared immutable index; no other cartridge cache changes.
             check(after.refresh(BPEE).match.rows.size()==1&&net.indexes==4);
+            // An empty lookup is visible offline, but must not make a transient
+            // collection miss permanent until the provider's commit changes.
+            Files.delete(snapshot.toPath());
+            net.missingCollections=true;
+            check(after.refresh(BPEE).match.rows.isEmpty());
+            int attempts=net.collections;
+            check(after.read(BPEE).match.rows.isEmpty()&&net.collections==attempts);
+            net.missingCollections=false;
+            check(after.refresh(BPEE).match.rows.size()==1);
+            check(after.read(BPEE).match.revision.equals(THIRD)&&net.collections==attempts+1&&net.indexes==4);
             check(Arrays.stream(dir.list()).noneMatch(n->n.endsWith(".tmp")));
         }finally{
             for(File f:Objects.requireNonNull(dir.listFiles()))Files.delete(f.toPath());

@@ -380,6 +380,11 @@ public final class DirectLinkTlsReconnectProbe {
     /** Product Classic stream/adapter over a desktop byte carrier, not Android Bluetooth. */
     private static ClassicAsyncChannel[] classicPair(KeyManagerFactory keys,X509Certificate cert,
                                                        ExecutorService workers,AtomicInteger approvals)throws Exception{
+        return classicPair(keys,cert,workers,approvals,null);
+    }
+    private static ClassicAsyncChannel[] classicPair(KeyManagerFactory keys,X509Certificate cert,
+                                                       ExecutorService workers,AtomicInteger approvals,
+                                                       Socket[] testCarrier)throws Exception{
         SSLContext hostContext=SSLContext.getInstance("TLS"),guestContext=SSLContext.getInstance("TLS");
         hostContext.init(keys.getKeyManagers(),null,null);
         KeyStore trust=KeyStore.getInstance(KeyStore.getDefaultType());trust.load(null,null);
@@ -408,6 +413,7 @@ public final class DirectLinkTlsReconnectProbe {
                 stream.handshake();stream.guest(token,()->true);
                 guest.setSoTimeout(0);
                 ClassicAsyncChannel hostWire=admitted.get(5,TimeUnit.SECONDS),guestWire=new ClassicAsyncChannel(stream);
+                if(testCarrier!=null){testCarrier[0]=host;testCarrier[1]=guest;}
                 handedOff=true;
                 return new ClassicAsyncChannel[]{hostWire,guestWire};
             }finally{
@@ -460,6 +466,75 @@ public final class DirectLinkTlsReconnectProbe {
             }
             check(stateSave(cores[0])==0&&stateSave(cores[1])==0,"local saves return after voluntary Classic unlink");
             System.out.println("PASS real TLS+JNI voluntary Wi-Fi to Classic adapter switch: independent approvals, exact native words, saves restored");
+        }finally{
+            for(int side=0;side<2;side++){
+                owners[side].stop();if(cores[side]!=0)close(cores[side]);
+            }
+        }
+    }
+    private static void classicCutThenFreshLan(KeyManagerFactory keys,X509Certificate cert,
+                                               ExecutorService workers,AtomicInteger approvals,
+                                               String left,String right)throws Exception{
+        int beforeApprovals=approvals.get();
+        long[] cores={open(left),open(right)};
+        DirectLinkOwner[] owners={new DirectLinkOwner(),new DirectLinkOwner()};
+        int[][] pixels={new int[LEN],new int[LEN]};
+        try{
+            check(cores[0]!=0&&cores[1]!=0,"open Classic cut fixtures");
+            int[] solo={frameSolo(cores[0],0,pixels[0]),frameSolo(cores[1],0,pixels[1])};
+            Socket[] carrier=new Socket[2];
+            ClassicAsyncChannel[] old=classicPair(keys,cert,workers,approvals,carrier);
+            try(AutoCloseable oldHost=old[0]::close;AutoCloseable oldGuest=old[1]::close){
+                for(int side=0;side<2;side++)
+                    check(owners[side].start(cores[side],side,old[side])&&stateSave(cores[side])==5,
+                            "Classic transport must hold a native lease on both cores");
+                readyFrames(owners,cores,pixels,solo);
+                long end=System.nanoTime()+TimeUnit.SECONDS.toNanos(3);
+                DirectLinkOwner.Packet offer=null;
+                while(System.nanoTime()<end){
+                    check(owners[0].render(cores[0],1,pixels[0],now())!=DirectLinkOwner.SOLO,
+                        "host must park at a native clock before the carrier cut");
+                    DirectLinkOwner.Packet p=old[1].poll();
+                    if(p!=null&&p.kind==DirectLinkOwner.OFFER){offer=p;break;}
+                    Thread.sleep(1);
+                }
+                check(offer!=null&&offer.epoch==1&&offer.round==1&&offer.word==0x1357
+                    &&(read(cores[0],SIOCNT,2)&0x80)!=0,"actual Classic TLS offer is waiting for the paused guest");
+                long parked=cycles(cores[0]);
+                int prior=read(cores[0],SIOMULTI1,2);
+                check((read(cores[0],IF,2)&IRQ)==0&&(read(cores[1],IF,2)&IRQ)==0,
+                    "neither core completed the pending transfer");
+                // Break the underlying TCP carrier without a voluntary owner
+                // stop or a fabricated incoming session/transport event.
+                carrier[1].close();
+                end=System.nanoTime()+TimeUnit.SECONDS.toNanos(3);
+                while((!old[0].isClosed()||!old[1].isClosed())&&System.nanoTime()<end)Thread.sleep(1);
+                check(old[0].isClosed()&&old[1].isClosed(),"both Classic workers observed real carrier closure");
+                for(int side=0;side<2;side++)
+                    check(owners[side].render(cores[side],0,pixels[side],now())==DirectLinkOwner.SOLO
+                        &&owners[side].status().startsWith("Se perdió la conexión"),
+                        "retire exactly the disconnected Classic lease");
+                check(cycles(cores[0])==parked && (read(cores[0],SIOCNT,2)&0x80)==0
+                    && (read(cores[0],IF,2)&IRQ)==0 && read(cores[0],SIOMULTI1,2)==prior,
+                    "Classic loss must not advance the paused core, fabricate an IRQ or apply a response");
+                for(int side=0;side<2;side++){
+                    solo[side]=frameSolo(cores[side],0,pixels[side]);
+                    check(solo[side]>=0&&stateSave(cores[side])==0&&stateLoad(cores[side])==0,
+                        "local frames and saves resume after abrupt Classic loss");
+                }
+                DirectLanWire[] fresh=pair(keys,cert,workers,approvals);
+                try(DirectLanWire freshHost=fresh[0];DirectLanWire freshGuest=fresh[1]){
+                    start(owners,cores,fresh);
+                    old[0].close();old[1].close();
+                    readyFrames(owners,cores,pixels,solo);
+                    expectActualTransfer(owners,cores,pixels,0x1357);
+                    check(approvals.get()==beforeApprovals+2&&!freshHost.isClosed()&&!freshGuest.isClosed(),
+                        "replacement Wi-Fi needs independent approval and completes a real transfer");
+                    owners[0].stopByUser();owners[1].stopByUser();
+                }
+            }
+            check(stateSave(cores[0])==0&&stateSave(cores[1])==0,"replacement retirement restores save access");
+            System.out.println("PASS exact Classic carrier cut while parked: no stale IRQ, cycles or word; fresh approved LAN transfer succeeds");
         }finally{
             for(int side=0;side<2;side++){
                 owners[side].stop();if(cores[side]!=0)close(cores[side]);
@@ -584,6 +659,7 @@ public final class DirectLinkTlsReconnectProbe {
             hostCommitsBeforeGuest(keys,cert,workers,approvals,args[8],args[9]);
             voluntaryMenuReentry(keys,cert,workers,approvals,args[10],args[11]);
             voluntaryLanToClassic(keys,cert,workers,approvals,args[12],args[13]);
+            classicCutThenFreshLan(keys,cert,workers,approvals,args[16],args[17]);
             slotFilesSurviveLiveLink(keys,cert,workers,approvals,args[14],args[15]);
         }finally{
             for(int side=0;side<2;side++){

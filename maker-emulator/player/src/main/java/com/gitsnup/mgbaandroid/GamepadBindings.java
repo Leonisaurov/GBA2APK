@@ -198,7 +198,10 @@ final class GamepadBindings {
                 }))));
     }
     static boolean controllerMotion(MotionEvent event){
-        if(event.isFromSource(InputDevice.SOURCE_JOYSTICK))return true;
+        // A composite device can also report pointer/keyboard activity.
+        // In particular a cancellation on that route must not drain its pad.
+        if(GamepadProfile.joystickMotionSource(event.getSource(),InputDevice.SOURCE_JOYSTICK,
+                InputDevice.SOURCE_GAMEPAD|InputDevice.SOURCE_DPAD))return true;
         return calibratedButtonMotion(event.getDevice(),event.getSource());
     }
     static boolean calibratedButtonMotion(InputDevice device,int source){

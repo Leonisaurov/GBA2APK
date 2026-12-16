@@ -63,7 +63,10 @@ final class LibretroCatalogCache {
         }else throw new IOException("No pude revalidar la revisión de Libretro");
         if(!sameRef(previous,revision,etag))try{saveRef(revision,etag);}catch(IOException ignored){}
         long now=System.currentTimeMillis();
-        if(old!=null&&revision.equals(old.match.revision)){
+        // Retry missing published collections on explicit refresh; a temporary
+        // 404 must not stick until the ref changes. Keep definitive index misses.
+        if(old!=null&&revision.equals(old.match.revision)&&
+                (old.match.artifact!=null||old.match.edition==null)){
             Snapshot checked=new Snapshot(old.match,now,old.raw);
             try{saveSnapshot(cart.sha,id,checked);}catch(IOException ignored){}
             return checked;

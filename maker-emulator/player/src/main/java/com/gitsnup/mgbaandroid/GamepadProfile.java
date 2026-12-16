@@ -51,6 +51,9 @@ final class GamepadProfile {
     static boolean buttonSourceCarriesMotion(int source,int gamepad,int dpad,boolean calibrated){
         return calibrated&&(source&gamepad)==gamepad&&(source&~(gamepad|dpad))==0;
     }
+    static boolean joystickMotionSource(int source,int joystick,int otherPadSources){
+        return (source&joystick)==joystick&&(source&~(joystick|otherPadSources))==0;
+    }
     static <T> T motionSourceRange(int source,int joystickSource,int otherPadSources,
                                       java.util.function.IntFunction<T> exactLookup){
         T exact=exactLookup.apply(source);
@@ -58,7 +61,7 @@ final class GamepadProfile {
         // Android's lookup requires an exact source. Accept the joystick's
         // own calibration for a joystick + gamepad/D-pad report, never for
         // unrelated sources such as a composite pointer.
-        if((source&joystickSource)!=joystickSource||(source&~(joystickSource|otherPadSources))!=0)return null;
+        if(!joystickMotionSource(source,joystickSource,otherPadSources))return null;
         return exactLookup.apply(joystickSource);
     }
     static <T> T directionalSourceRange(int source,int joystickSource,int otherPadSources,
