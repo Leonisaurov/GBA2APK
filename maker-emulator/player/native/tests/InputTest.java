@@ -44,6 +44,16 @@ public final class InputTest {
         p.motion(8,1,0,-1,0); expect(p.frame(),0); p.clear();
         p.motion(8,1,0,0,0); p.motion(8,-1,0,0,0); p.motion(8,0,0,0,0);
         expect(p.frame(),0);
+        // Adapters that settle exactly at the release threshold must
+        // release symmetrically on stick and hat, and not re-arm there.
+        p.clear();
+        p.motion(8,.9f,-.9f,0,0); expect(p.frame(),RIGHT|UP);
+        p.motion(8,.36f,-.36f,0,0); expect(p.frame(),RIGHT|UP);
+        p.motion(8,.35f,-.35f,0,0); expect(p.frame(),0);
+        p.motion(8,.36f,-.36f,0,0); expect(p.frame(),0);
+        p.motion(8,0,0,-.55f,.55f); expect(p.frame(),LEFT|DOWN);
+        p.motion(8,0,0,-.35f,.35f); expect(p.frame(),0);
+        p.motion(8,0,0,-.36f,.36f); expect(p.frame(),0);
         System.out.println("PASS independent sources, short press, neutral opposites, axis hysteresis, touch batch, disconnect and focus clear");
     }
 }

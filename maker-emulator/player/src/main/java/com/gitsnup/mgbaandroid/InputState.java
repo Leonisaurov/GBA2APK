@@ -244,8 +244,9 @@ public final class InputState {
     }
     private static int direction(float v,int prev,int neg,int pos){
         if(!Float.isFinite(v))return 0;
-        if(v>=((prev&pos)!=0?.35f:.55f))return pos;
-        if(v<=-((prev&neg)!=0?.35f:.55f))return neg;
+        // Both analog sticks and quantized hats release at the neutral boundary.
+        if((prev&pos)!=0?v>.35f:v>=.55f)return pos;
+        if((prev&neg)!=0?v<-.35f:v<=-.55f)return neg;
         return 0;
     }
     private static int axisBits(int old,float x,float y,int channels){

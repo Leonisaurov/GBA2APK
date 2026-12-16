@@ -1283,7 +1283,60 @@ public final class DirectLinkLoopbackCutTest {
         }
     }
 
+    // A completed video frame need not finish the current serial clock.
+    // Lose only the wire while inspecting that clock after the native slice.
+    static void finDuringPostFrameClockSampleSkipsNativeMode()throws Exception{
+        class CutCore extends GuestClockCore {
+            Pair old;
+            int sampled, multiAfterFin;
+            @Override public boolean multi(long c){
+                if(old!=null&&old.channel.isClosed())multiAfterFin++;
+                return super.multi(c);
+            }
+            @Override public int transfer(long c){
+                if(old!=null&&++sampled==3){
+                    try{old.peer.shutdownOutput();old.awaitClosed();}
+                    catch(Exception e){throw new AssertionError("real TCP FIN unavailable after completed frame",e);}
+                }
+                return super.transfer(c);
+            }
+            @Override public int work(long c,int k,int b,int[] p){
+                if(old==null)return super.work(c,k,b,p);
+                if(phase!=2||queued)throw new AssertionError("native clock/answer setup");
+                p[0]=0x1357;
+                return ++frames;
+            }
+        }
+        CutCore core=new CutCore();
+        DirectLinkOwner link=new DirectLinkOwner(core);
+        int[] pixels=new int[1];
+        try(Pair old=new Pair();Pair fresh=new Pair()){
+            check(link.start(1,1,old.channel),"guest admission before ordered exit");
+            old.send(mode(1,true),new DirectLanWire.Event(DirectLinkOwner.OFFER,1,1,0x1234,2),mode(1,false));
+            core.old=old;
+            check(link.render(1,0,pixels,20)==1&&pixels[0]==0x1357&&core.frames==1
+                    &&core.sampled==3&&core.multiAfterFin==0&&!link.running()&&core.cancels==1
+                    &&link.status().contains("Se perdió la conexión"),
+                    "post-frame clock sample advanced the retired wire or lost its already-copied frame");
+            check(link.render(1,0,pixels,21)==DirectLinkOwner.SOLO&&core.frames==1,
+                    "the retired wire copied its frame twice");
+            core.old=null;
+            check(link.start(1,1,fresh.channel),"replacement guest admission failed");
+            fresh.send(mode(1,true),new DirectLanWire.Event(DirectLinkOwner.OFFER,1,1,0x1234,2));
+            check(link.render(1,0,pixels,22)==2&&pixels[0]==0x1234&&core.accepts==2,
+                    "fresh guest did not independently complete its accepted clock");
+            expect(fresh,DirectLinkOwner.MODE,1,1);
+            DirectLanWire.Event reply=DirectLanWire.readEvent(fresh.in);
+            check(reply.kind==DirectLinkOwner.ANSWER&&reply.epoch==1&&reply.round==1&&reply.word==0x8877,
+                    "fresh guest answer was missing or wrong");
+            link.stop();
+            check(core.cancels==2&&fresh.in.read()==-1,"replacement did not close independently");
+        }
+    }
+
     public static void main(String[] args)throws Exception{
+        finDuringPostFrameClockSampleSkipsNativeMode();
+        System.out.println("PASS TCP FIN during the post-frame clock sample preserves the frame without sampling native mode again");
         finDuringRejectedNativeAnswer(true);
         finDuringRejectedNativeAnswer(false);
         System.out.println("PASS FIN during final native answer rejection preserves transport cause; live budget still applies");

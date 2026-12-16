@@ -286,20 +286,27 @@ final class DirectLinkOwner {
                 fail("El juego soltó el cable GBA");
                 return SOLO;
             }
-            if(peerLeftDuringClock && api.transfer(core)!=2) {
-                // Do not send a fresh offer after the other game has left.
-                // Give the guest at least an ordinary slice to observe the
-                // completed IRQ and payload before changing the mode.
-                if(r>=0) {
-                    // FRAME is also an ordinary slice past the completed
-                    // IRQ. Publish it once even if the new MODE send fails.
-                    nextEpoch();
-                    return r;
-                }
-                if(r==NATIVE_YIELD && !nextEpoch())return SOLO;
-                if(r==NATIVE_WAIT) {
-                    if(!nextEpoch())return SOLO;
-                    return PENDING;
+            if(peerLeftDuringClock) {
+                int phase=api.transfer(core);
+                // Transfer may return a still-active clock after the reader
+                // has seen FIN. Preserve a copied frame but skip mode/queue
+                // sampling on the retired wire regardless of clock phase.
+                if(channel.isClosed())return transportLost(r);
+                if(phase!=2) {
+                    // Do not send a fresh offer after the other game has left.
+                    // Give the guest at least an ordinary slice to observe the
+                    // completed IRQ and payload before changing the mode.
+                    if(r>=0) {
+                        // FRAME is also an ordinary slice past the completed
+                        // IRQ. Publish it once even if the new MODE send fails.
+                        nextEpoch();
+                        return r;
+                    }
+                    if(r==NATIVE_YIELD && !nextEpoch())return SOLO;
+                    if(r==NATIVE_WAIT) {
+                        if(!nextEpoch())return SOLO;
+                        return PENDING;
+                    }
                 }
             }
             // Native has already copied a completed frame. Even if this

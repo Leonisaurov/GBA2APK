@@ -8,7 +8,7 @@ public final class CheatSelectionSessionTest {
     private static CheatCatalog.Entry row(int n){
         return new CheatCatalog.Entry((n%2==0?"Puntos ":"Vidas ")+n,0,String.format("%08X 0001",0x02000000+n));
     }
-    public static void main(String[] args){
+    public static void main(String[] args)throws Exception{
         List<CheatCatalog.Entry> all=new ArrayList<>(),early=new ArrayList<>();
         for(int i=0;i<257;i++){
             CheatCatalog.Entry e=row(i);all.add(e);
@@ -22,12 +22,32 @@ public final class CheatSelectionSessionTest {
         List<CheatCatalog.Entry> changed=new ArrayList<>(all.subList(1,all.size()));
         CheatCatalog.Entry first=changed.get(0),replacement=new CheatCatalog.Entry("Nueva descripción",first.format,first.codes,"Version 2");
         changed.set(0,replacement);
-        ok(state.replace(changed)==1&&state.size()==256&&state.has(replacement)&&!state.has(all.get(0)));
-        ok(state.selected().contains(replacement)&&!state.selected().contains(first));
+        ok(state.replace(changed)==2&&state.size()==255&&!state.has(replacement)&&!state.has(all.get(0)));
+        ok(!state.selected().contains(replacement)&&!state.selected().contains(first));
         ok(state.query.equals("Puntos")&&state.format==1&&state.filtersOpen&&state.firstVisible==30&&state.scrollTop==-9);
-        state.toggle(replacement);ok(state.size()==255&&!state.has(replacement));
         state.toggle(replacement);ok(state.size()==256&&state.has(replacement));
+        state.toggle(replacement);ok(state.size()==255&&!state.has(replacement));
         state.clear();ok(state.selected().isEmpty()&&!state.allSelected(early)&&!state.allSelected(java.util.Collections.emptyList()));
-        System.out.println("PASS 257 selections, filtered select-all, global clear, retained draft and safe refresh reconciliation");
+        CheatCatalog.Entry a=new CheatCatalog.Entry("Puntos",0,"02001234 0001","Libretro · EE. UU.");
+        CheatCatalog.Entry alias=new CheatCatalog.Entry("Más puntos",a.format,a.codes,a.source);
+        CheatCatalog.Entry b=new CheatCatalog.Entry(a.name,a.format,a.codes,"Otro catálogo · EE. UU.");
+        CheatCatalog.Entry distinct=new CheatCatalog.Entry(a.name,a.format,"02001234 0002",a.source);
+        CheatSelectionSession pick=new CheatSelectionSession(java.util.Arrays.asList(a,alias,b,distinct));
+        pick.toggle(b);ok(pick.has(b)&&!pick.has(a)&&!pick.has(alias)&&!pick.has(distinct));
+        pick.toggle(alias);ok(pick.has(b)&&pick.has(alias)&&pick.size()==2);
+        CheatCatalog.Entry bRefreshed=new CheatCatalog.Entry(b.name,b.format,b.codes,b.source);
+        ok(pick.replace(java.util.Arrays.asList(distinct,bRefreshed,a,alias))==0);
+        ok(pick.selected().get(0)==bRefreshed&&pick.selected().get(1)==alias&&!pick.has(a));
+        // A later refresh must never silently swap the chosen source or label.
+        ok(pick.replace(java.util.Arrays.asList(a,distinct))==2&&pick.size()==0);
+        pick.selectAll(java.util.Arrays.asList(a,b,alias,distinct));
+        ok(pick.size()==4&&pick.has(a)&&pick.has(b)&&pick.has(alias)&&pick.has(distinct));
+        // The library retains the first selected source, deduplicating identical code bytes only on save.
+        StoredCheats library=new StoredCheats();
+        for(CheatCatalog.Entry e:pick.selected())library.add(e.format,e.name,e.codes,e.source);
+        ok(library.entries().size()==2&&library.find(a.format,a.codes).source.equals(a.source));
+        ok(library.find(distinct.format,distinct.codes)!=null);
+        System.out.println("PASS catalog checkbox and refresh retain exact label/source; saved library still deduplicates exact codes");
+
     }
 }
