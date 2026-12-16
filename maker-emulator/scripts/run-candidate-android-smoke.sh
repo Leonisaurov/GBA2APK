@@ -36,7 +36,14 @@ printf 'no\n' | "$sdk/cmdline-tools/runtime-smoke/bin/avdmanager" create avd --n
 adb start-server
 [[ -z "$(adb devices | awk 'NR>1 && NF>0 {print $1}')" ]]
 accel=off
-if [[ -c /dev/kvm && -r /dev/kvm && -w /dev/kvm ]]; then accel=on; fi
+if [[ -c /dev/kvm && -r /dev/kvm && -w /dev/kvm ]] &&
+   timeout 10 "$sdk/emulator/emulator" -accel-check >"$work/accel.log" 2>&1 &&
+   grep -Eiq '^KVM([[:space:]]+\([^)]*\))?[[:space:]]+(installed and[[:space:]]+)?is[[:space:]]+(usable[.]?)$' "$work/accel.log"; then
+    accel=on
+fi
+# The official emulator now requires explicit software CPU opt-in on
+# runners without usable KVM; do not change device permissions.
+if [[ "$accel" = off ]]; then export ANDROID_I_WANT_MY_TCG=yes; fi
 "$sdk/emulator/emulator" -avd maker-candidate-smoke -port 5566 -accel "$accel" \
     -gpu swiftshader_indirect -no-window -noaudio -no-snapshot -no-boot-anim -no-metrics \
     -cores 2 -memory 2304 >"$work/emulator.log" 2>&1 &
