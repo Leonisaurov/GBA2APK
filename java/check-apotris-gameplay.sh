@@ -7,9 +7,10 @@ case ${1-} in
     --hold) variant=hold; shift ;;
     --restart) variant=restart; shift ;;
     --battery) variant=battery; shift ;;
+    --stats-frontier) variant=stats-frontier; shift ;;
 esac
 if [[ $# != 4 ]]; then
-    echo "Usage: $0 [--hold|--restart|--battery] APOTRIS_4_2_0.gba MGBA_LIBRETRO.so CLASSPATH NEW_OUTPUT_DIRECTORY" >&2
+    echo "Usage: $0 [--hold|--restart|--battery|--stats-frontier] APOTRIS_4_2_0.gba MGBA_LIBRETRO.so CLASSPATH NEW_OUTPUT_DIRECTORY" >&2
     exit 2
 fi
 root=$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")/.." && pwd)
@@ -27,6 +28,17 @@ done
 mkdir -- "$out"
 : >"$out/empty"
 j="${JAVA_HOME:+$JAVA_HOME/bin/}java"
+if [[ $variant == stats-frontier ]]; then
+    keys='180:8,184:0,220:80,224:0,240:80,244:0,260:1,264:0'
+    if env -u GBA2APK_RESUME -u GBA2APK_LOAD_SAVE -u GBA2APK_WRITE_SAVE         -u GBA2APK_SNAPSHOT_DIR -u GBA2APK_SNAPSHOT_FRAMES -u GBA2APK_CAPTURE_DIR         GBA2APK_REQUIRE_DETACHED=1 GBA2APK_KEYS="$keys" "$j" -Xmx450m -XX:ActiveProcessorCount=1 -cp "$classpath"         com.gba2apk.game.Headless "$out/empty" --raw 340 >"$out/java.log" 2>&1; then
+        echo 'Stats passed the old frontier; validate the actual Stats screen in Java before reporting compatibility.' >&2
+        exit 1
+    fi
+    node "$root/tools/classify-detached-stop.js" "$out/java.log" >"$out/frontier.json"
+    python3 "$root/tools/tests/compare_mgba.py" "$core" "$rom" "$out/ref" --frames 346         --capture-frames 246,276,326,346 --keys '187:8,191:0,227:80,231:0,247:80,251:0,267:1,271:0'         >"$out/ref.log" 2>&1
+    python3 "$root/java/tests/verify-apotris-stats-frontier.py" "$out" | tee "$out/result.txt"
+    exit
+fi
 k='172:1,176:0,212:1,216:0,252:1,256:0,292:1,296:0,332:1,336:0,497:20,501:0,512:1,516:0,532:40,536:0,562:8,566:0,592:8,596:0'
 placement=',724:40,728:0,748:1,752:0,766:40,770:0'
 frames=800 ref_start=724 ref_end=806

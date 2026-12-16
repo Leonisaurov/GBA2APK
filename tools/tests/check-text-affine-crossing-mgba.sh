@@ -17,4 +17,5 @@ trap 'rm -rf -- "$tmp"' EXIT
 "${CC:-cc}" -std=gnu11 -O2 -Wall -Wextra -Werror -DENABLE_VFS -DENABLE_DIRECTORIES \
     -I"$mgba_src/include" -I"$mgba_build/include" -c "$here/text-affine-crossing-mgba.c" -o "$tmp/probe.o"
 "${CC:-cc}" "$tmp/probe.o" "$mgba_build/libmgba.a" -pthread -lm -o "$tmp/oracle"
-node "$here/detached-text-affine-crossing.js" "$tmp/oracle"
+GBA_AFFINE_MODE0_CURSOR=0 node "$here/detached-text-affine-crossing.js" "$tmp/oracle"
+GBA_AFFINE_MODE0_CURSOR=1 node "$here/detached-text-affine-crossing.js" "$tmp/oracle"

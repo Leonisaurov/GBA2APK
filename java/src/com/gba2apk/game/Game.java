@@ -3574,7 +3574,9 @@ public final class Game {
                         raster[p+2]=raw16(io,off)|(raw16(io,off+4)<<16);
                         // Advance the internal reference *before* DMA.
                         // A HBlank reference write replaces the next origin.
-                        if(drawing&&(backgroundMask&(4<<bg))!=0){
+                        // Mode 0 uses text BGs only; merely keeping the BG2/3
+                        // enable bits set does not clock their affine references.
+                        if(drawing&&(io[0]&7)!=0&&(backgroundMask&(4<<bg))!=0){
                             raster[at]=signedReference(raster[at]+(short)raw16(io,off+2));
                             raster[at+1]=signedReference(raster[at+1]+(short)raw16(io,off+6));
                         }

@@ -445,6 +445,40 @@ function zeroTableWithInitialIndex(rom,data,rows){
     return {site:data.site,link:data.link,src:data.src,dst:data.dst,end:data.end,
         copyEnd:data.end,kind:"zeroTableInitialIndex",cellWord:cellByte/4,value};
 }
+// The entire verified .data row is read as ordered halfwords and written
+// to one real BG or OBJ palette bank, before any base register changes.
+// Retain 5-bit RGB components instead of an opaque word/table fallback.
+function startupPaletteRecord(rom,data,rows){
+    if(data.bytes<4||data.bytes>32||data.bytes%4||!(data.mainEntry&1))return null;
+    const pc=data.mainEntry-ROM-1,read16=i=>rom.readUInt16LE(i),n=data.bytes/2;
+    const end=pc+4+4*n;
+    const sourceLimit=Math.min(...rows.filter(r=>r.bytes).map(r=>r.src-ROM));
+    if(pc<0xc0||end>sourceLimit)return null;
+    const literal=(at)=>{
+        const ins=read16(at);
+        if((ins&0xf800)!==0x4800)return null;
+        const pos=((at+4)&~3)+4*(ins&255);
+        if(pos<end||pos+4>sourceLimit)return null;
+        return {reg:(ins>>>8)&7,value:rom.readUInt32LE(pos)};
+    };
+    const src=literal(pc),dst=literal(pc+2);
+    if(!src||!dst||src.reg===dst.reg||src.value!==data.dst||
+       (dst.value&1)||dst.value<0x05000000||dst.value>=0x05000400)return null;
+    const bankEnd=dst.value<0x05000200?0x05000200:0x05000400;
+    if(dst.value+data.bytes>bankEnd)return null;
+    const colors=[];
+    for(let i=0;i<n;i++){
+        const read=read16(pc+4+i*4),write=read16(pc+6+i*4),reg=read&7;
+        if(read!==(0x8800|(i<<6)|(src.reg<<3)|reg)||
+           write!==(0x8000|(i<<6)|(dst.reg<<3)|reg)||
+           reg===src.reg||reg===dst.reg)return null;
+        const color=read16(data.src-ROM+i*2);
+        if(color&0x8000)return null;
+        colors.push([color&31,(color>>>5)&31,(color>>>10)&31]);
+    }
+    return {site:data.site,link:data.link,src:data.src,dst:data.dst,end:data.end,
+        copyEnd:data.end,kind:"startupPaletteRecord",colors};
+}
 function collect(rom,{experimentalScalarGain=false,experimentalPaletteSentinel=false,
     experimentalOversizeLegacy=false,experimentalToncPacked=false,
     experimentalNewlibHeader=false,experimentalNewlibBins=false}={}){
@@ -479,6 +513,8 @@ function collect(rom,{experimentalScalarGain=false,experimentalPaletteSentinel=f
             if(reference)return [reference];
             const index=zeroTableWithInitialIndex(rom,data,rows);
             if(index)return [index];
+            const palette=startupPaletteRecord(rom,data,rows);
+            if(palette)return [palette];
         }
         const plans=newlibBins(rom,data);
         if(experimentalNewlibHeader||experimentalNewlibBins)
@@ -529,6 +565,11 @@ return 0;}`
         ?`static int word${i}(int index){
 if(index<0||index>=${(p.end-p.dst)/4})throw new IllegalStateException("Índice GNU CRT fuera de rango");
 return index==${p.cellWord}?${p.value}:0;}`
+        :p.kind==="startupPaletteRecord"
+        ?`static int word${i}(int index){
+${p.colors.reduce((lines,c,k,list)=>k%2?lines:
+    lines.concat(`if(index==${k/2})return (${c[0]}|${c[1]}<<5|${c[2]}<<10)|((${list[k+1][0]}|${list[k+1][1]}<<5|${list[k+1][2]}<<10)<<16);`),[]).join("\n")}
+throw new IllegalStateException("Paleta GNU CRT fuera de rango");}`
         :p.kind==="newlibMallocBins"
         ?`static int word${i}(int index){
 if(index<0||index>=258)throw new IllegalStateException("Newlib malloc bin fuera de rango");

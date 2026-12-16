@@ -9,9 +9,13 @@ const dir=fs.mkdtempSync(path.join(os.tmpdir(),"gba-gnu-zero-"));
 const ROM=0x08000000,MARK=0x6cef3182,SINK=0x02009000,DIRTY=0x7324ab75,UNKNOWN=0x83df1301;
 function scenario(shift,dst,bytes,mode){
   const multi=mode==="references2"?2:mode==="references3"?3:mode==="references4"?4:0;
-  const index=mode==="index-inner"||mode==="index-upper";
+  const index=mode==="index-inner"||mode==="index-upper",palette=mode==="palette";
+  const paletteAddr=palette?(shift?0x05000400-bytes:0x05000112):0;
+  const colors=palette?Array.from({length:bytes/2},(_,i)=>
+    [0x7fff,0,0x1f,0x7c00,0x03e0,0x21b7,0x6453,0x56a9][(i+(shift?2:0))%8]):[];
+  const paletteWords=colors.filter((_,i)=>i%2===0).map((c,i)=>c+(colors[i*2+1]<<16));
   const bound=shift?5:2;
-  const pointer=mode.startsWith("pointer"),wrong=!multi&&!index&&!["zero","pointer"].includes(mode);
+  const pointer=mode.startsWith("pointer"),wrong=!multi&&!index&&!palette&&!["zero","pointer"].includes(mode);
   const cell=index?bytes-4:shift?8:0,target=pointer?dst+bytes-4:index?(mode==="index-upper"?bound:1):0;
   const observed=pointer?[target,mode==="pointer-wrong-consumer"&&cell===0?target:0]:
     [0,wrong?UNKNOWN:0];
@@ -19,11 +23,11 @@ function scenario(shift,dst,bytes,mode){
   const entries=(multi>=3?[[4,bytes-4],[0,bytes-8],[8,bytes-4],[12,bytes-8]]:[
     [shift?8:0,bytes-4],[shift?0:4,shift?bytes-4:bytes-8]
   ]).slice(0,multi);
-  return {index,bound,pointer,wrong,cell,target,multi,entries,
-    observed:index?[target,0]:multi?entries.slice(0,2).map(([,t])=>dst+t):observed};
+  return {index,bound,palette,paletteAddr,colors,paletteWords,pointer,wrong,cell,target,multi,entries,
+    observed:palette?[colors[0],colors.at(-1)]:index?[target,0]:multi?entries.slice(0,2).map(([,t])=>dst+t):observed};
 }
 function cart(shift,dst,bytes,mode){
-  const {index,bound,pointer,wrong,cell,target,multi,entries}=scenario(shift,dst,bytes,mode);
+  const {index,bound,palette,paletteAddr,colors,pointer,wrong,cell,target,multi,entries}=scenario(shift,dst,bytes,mode);
   // Above 256 KiB so the stock reference uses cartridge boot, not multiboot.
   const b=Buffer.alloc(0x40100),w=(p,v)=>b.writeUInt32LE(v>>>0,p+shift);
   const h=(p,v)=>b.writeUInt16LE(v,p+shift);
@@ -56,12 +60,27 @@ function cart(shift,dst,bytes,mode){
     .forEach((v,i)=>w(0x1d0+4*i,v));
   b.fill(0,src-ROM,src-ROM+bytes);
   if(pointer||index)b.writeUInt32LE(target,src-ROM+cell);
+  colors.forEach((c,i)=>b.writeUInt16LE(c,src-ROM+i*2));
   for(const [slot,t] of entries)b.writeUInt32LE(dst+t,src-ROM+slot);
   if(mode==="opaque")b.writeUInt32LE(UNKNOWN,src-ROM+bytes-4);
   if(mode==="pointer-with-opaque")b.writeUInt32LE(UNKNOWN,src-ROM+4);
   h(0x300,0x4770); // empty constructors, separately guarded link
   // THUMB main: read first/last word and copy both to an EWRAM receipt.
-  if(index){
+  if(palette){
+    const base=shift?6:0,dest=shift?5:1,ops=[];
+    const load=(reg,literal)=>0x4800|(reg<<8)|((literal-((0x340+ops.length*2+4)&~3))/4);
+    ops.push(load(base,0x3a0));
+    ops.push(load(dest,0x3a4));
+    colors.forEach((_,i)=>{
+      const tmp=2+i%2;
+      ops.push(0x8800|(i<<6)|(base<<3)|tmp,0x8000|(i<<6)|(dest<<3)|tmp);
+    });
+    ops.push(0x8802|(dest<<3),0x8803|((colors.length-1)<<6)|(dest<<3));
+    ops.push(load(1,0x3a8),0x600a,0x604b);
+    ops.push(load(0,0x3ac),0x6088,0xe7fe);
+    ops.forEach((v,i)=>h(0x340+2*i,v));
+    w(0x3a0,dst);w(0x3a4,paletteAddr);w(0x3a8,SINK);w(0x3ac,MARK);
+  }else if(index){
     const base=shift?3:0,offset=shift?7:4;
     [0x480e|(base<<8),0x6802|(base<<3)|((cell/4)<<6),0x2a00|bound,0xd802,
       0x0090|offset,0x5805|(base<<3)|(offset<<6),0xe000,0x25ff,
@@ -91,7 +110,7 @@ function cart(shift,dst,bytes,mode){
   const plans=collect(b);
   if(wrong){assert.deepEqual(plans,[]);return b;}
   assert.equal(plans.length,1);
-  assert.equal(plans[0].kind,index?"zeroTableInitialIndex":multi?"zeroRecordRamReferences":pointer?"zeroRecordRamReference":"zeroDataFill");
+  assert.equal(plans[0].kind,palette?"startupPaletteRecord":index?"zeroTableInitialIndex":multi?"zeroRecordRamReferences":pointer?"zeroRecordRamReference":"zeroDataFill");
   if(pointer){
     assert.deepEqual([plans[0].cellWord,plans[0].targetDelta],[cell/4,bytes-4]);
     for(const invalid of [dst+bytes,dst+cell,target+1]){
@@ -139,6 +158,21 @@ function cart(shift,dst,bytes,mode){
     mutate(x=>x.writeUInt16LE(0x5805|(((base+1)&7)<<3)|(offset<<6),0x34a+shift)); // wrong table base
     mutate(x=>x.writeUInt32LE(dst+1,0x37c+shift));
   }
+  if(palette){
+    assert.deepEqual(plans[0].colors,colors.map(c=>[c&31,(c>>>5)&31,(c>>>10)&31]));
+    const base=shift?6:0,dest=shift?5:1;
+    const mutate=(f)=>{const changed=Buffer.from(b);f(changed);assert.deepEqual(collect(changed),[]);};
+    mutate(x=>x.writeUInt32LE(dst+2,0x3a0+shift)); // first bytes not owned
+    mutate(x=>x.writeUInt32LE(paletteAddr+1,0x3a4+shift)); // unaligned PRAM
+    mutate(x=>x.writeUInt32LE(0x05000200-bytes+2,0x3a4+shift)); // crosses BG boundary
+    mutate(x=>x.writeUInt32LE(0x05000400-bytes+2,0x3a4+shift)); // crosses OBJ boundary
+    mutate(x=>x.writeUInt32LE(0x06000000,0x3a4+shift)); // not palette RAM
+    mutate(x=>x.writeUInt16LE(0x8000,src-ROM)); // not RGB555
+    mutate(x=>x.writeUInt16LE(0x8800|(base<<3)|dest,0x344+shift)); // clobbers destination base
+    mutate(x=>x.writeUInt16LE(0x8042|(dest<<3),0x346+shift)); // swapped write lane
+    mutate(x=>x.writeUInt16LE(0x7002|(dest<<3),0x346+shift)); // byte instead of halfword
+    mutate(x=>x.writeUInt16LE(0x8803|(base<<3),0x348+shift)); // repeated read, leaves a color unowned
+  }
   assert(!Object.hasOwn(plans[0],"words"));
   const cond=guard(plans).slice(3).split("){")[0];
   const matches=new Function("R", "return "+cond);
@@ -177,20 +211,29 @@ assert pos==0x21000+0x9000+8
 dst,n=int(sys.argv[5])-0x03000000,int(sys.argv[6])
 assert 0<=dst<=0x8000-n and not(dst&3 or n&3)
 print(*struct.unpack_from("<"+str(n//4)+"I",state,0x19000+dst))
+pal=int(sys.argv[7])
+if pal:
+    at=0x800+pal-0x05000000
+    assert 0x800<at and at+n<=0xc00
+    assert struct.unpack_from("<H",state,at-2)[0]==0
+    if at+n<0xc00:
+        assert struct.unpack_from("<H",state,at+n)[0]==0
+    print(*struct.unpack_from("<"+str(n//2)+"H",state,at))
 `;
 const sources=d=>fs.readdirSync(d).filter(n=>n.endsWith(".java")).map(n=>path.join(d,n));
 const j=process.env.JAVA_HOME?path.join(process.env.JAVA_HOME,"bin","java"):"java";
 function trial(shift,dst,bytes,mode){
-  const {index,pointer,wrong,cell,target,multi,entries,observed}=scenario(shift,dst,bytes,mode);
+  const {index,palette,paletteAddr,colors,paletteWords,pointer,wrong,cell,target,multi,entries,observed}=scenario(shift,dst,bytes,mode);
   const cwd=fs.mkdtempSync(path.join(dir,"trial-")),file=path.join(cwd,"fixture.gba");
   const gen=path.join(cwd,"gen"),classes=path.join(cwd,"classes"),probe=path.join(cwd,"Probe.java");
   const run=(bin,args)=>execFileSync(bin,args,{cwd,encoding:"utf8",timeout:120000});
   fs.writeFileSync(file,cart(shift,dst,bytes,mode));
-  const [stock,stockRow]=run("python3",["-c",native,path.join(repo,"tools/tests/dma-writeonly-openbus-oracle.py"),
-    oracle,file,MARK,dst,bytes]).trim().split("\n");
+  const [stock,stockRow,stockPalette]=run("python3",["-c",native,path.join(repo,"tools/tests/dma-writeonly-openbus-oracle.py"),
+    oracle,file,MARK,dst,bytes,paletteAddr]).trim().split("\n");
   assert.equal(stock,observed.join(" "));
+  if(palette)assert.equal(stockPalette,colors.join(" "));
   if(!wrong){
-    const expected=Array(bytes/4).fill(0);
+    const expected=palette?paletteWords:Array(bytes/4).fill(0);
     if(pointer||index)expected[cell/4]=target;
     for(const [slot,t] of entries)expected[slot/4]=dst+t;
     assert.equal(stockRow,expected.join(" "));
@@ -203,7 +246,7 @@ function trial(shift,dst,bytes,mode){
   assert.equal(data.representedBytes,wrong?0:bytes);
   if(!wrong){
     const java=fs.readFileSync(path.join(gen,"NativeGnuCrtWords.java"),"utf8");
-    assert(!java.includes("case ")&&java.includes(index?`?${target}:0;`:pointer?"?"+dst+"+"+(bytes-4)+":0;":"return 0;"));
+    assert(!java.includes("case ")&&java.includes(palette?"<<16":index?`?${target}:0;`:pointer?"?"+dst+"+"+(bytes-4)+":0;":"return 0;"));
     for(const [slot,targetDelta] of entries)assert(java.includes(`if(index==${slot/4})return ${dst}+${targetDelta};`));
   }
   fs.writeFileSync(probe,`
@@ -222,7 +265,12 @@ final class Probe {
     }
     if(${wrong}||g.rw(${SINK+8})!=${MARK})throw new AssertionError("missing completion");
     for(int p=${dst};p<${dst+bytes};p+=4)
-      if(g.rw(p)!=(${entries.map(([s,t])=>`p==${dst+s}?${dst+t}:`).join("")}p==${dst+cell}?${target}:0))throw new AssertionError("incorrect data word");
+      if(g.rw(p)!=(${palette?paletteWords.map((v,i)=>`p==${dst+i*4}?${v}:`).join("")+"0":
+          entries.map(([s,t])=>`p==${dst+s}?${dst+t}:`).join("")+`p==${dst+cell}?${target}:0`}))
+        throw new AssertionError("incorrect data word");
+    ${palette?`int[] color={${colors.join(",")}};
+    for(int i=0;i<color.length;i++)if(g.rh(${paletteAddr}+i*2)!=color[i])throw new AssertionError("incorrect palette");
+    if(g.rh(${paletteAddr-2})!=0||g.rh(${paletteAddr+bytes})!=0)throw new AssertionError("palette neighbor changed");`:""}
     if(g.rw(${dst-4})!=${DIRTY}||g.rw(${dst+bytes})!=${DIRTY})
       throw new AssertionError("neighbor changed");
     System.out.println(g.rw(${SINK})+" "+g.rw(${SINK+4}));
@@ -241,6 +289,8 @@ try{
     for(const mode of ["references2","references3","references4"])trial(shift,dst,bytes,mode);
   for(const [shift,dst,bytes] of [[0,0x03004030,28],[0x60,0x030062a0,36]])
     for(const mode of ["index-inner","index-upper"])trial(shift,dst,bytes,mode);
+  for(const [shift,dst,bytes] of [[0,0x03004030,8],[0x60,0x030062a0,12]])trial(shift,dst,bytes,"palette");
+  console.log("PASS typed BG and OBJ palettes in two relocated GNU .data layouts");
   console.log("PASS bounded initial table indices in two relocated GNU .data layouts");
   console.log("PASS two relocated GNU .data zero fills and up to four proved RAM references; stock and detached results, opaque/overlap/consumer rejection, neighbor guards");
 }finally{fs.rmSync(dir,{recursive:true,force:true});}

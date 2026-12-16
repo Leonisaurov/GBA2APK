@@ -23,6 +23,8 @@ public final class AffineTextCrossingProbe {
             int kind=Integer.parseInt(a[3]),old=Integer.parseInt(a[4]),next=Integer.parseInt(a[5]);
             Game g=new Game(new byte[0]);
             if(g.rom.length!=0)throw new AssertionError("cartridge payload");
+            boolean cursor=kind>=4;
+            int selected=kind&1,bits=cursor?0x400<<selected:0xc00;
             int wrap=kind&1,front=kind>>1;
             g.wh(0x05000000,0x6208);
             g.wh(0x05000002,0x001f);
@@ -42,7 +44,16 @@ public final class AffineTextCrossingProbe {
                 g.wh(VRAM+0x6000+n,0);
                 g.wh(VRAM+0x6800+n,0);
             }
-            g.wh(IO,0x0c00|old);
+            if(cursor){
+                for(int i=1;i<=8;i++)g.wh(0x05000000+i*2,i*0x421);
+                int bg=0x20+16*selected,cfg=0xc+2*selected;
+                int chr=selected==0?0x8000:0xc000;
+                g.wh(IO+cfg,selected==0?0x2c88:0x2d8c);
+                g.wh(IO+bg+6,kind>=6?0x300:0x100);
+                g.ww(IO+bg+8,0);
+                for(int n=0;n<64;n+=2)g.wh(VRAM+chr+n,(1+n/8)*0x0101);
+            }
+            g.wh(IO,bits|old);
             g.stepFrame(20000);
             final boolean[] written={false};
             g.blockObserver=key->{
@@ -50,7 +61,7 @@ public final class AffineTextCrossingProbe {
                 written[0]=true;
                 int saved=g.R[15],state=g.CPSR,site=p+8*thumb;
                 g.CPSR=0xa00000df|(thumb==1?32:0);g.R[15]=site;
-                g.R[0]=IO;g.R[1]=0x0c00|next;
+                g.R[0]=IO;g.R[1]=bits|next;
                 if(Program.run(g,site|thumb)<=0)throw new AssertionError("missing emitted store");
                 g.R[15]=saved;g.CPSR=state;
             };
@@ -67,16 +78,26 @@ public final class AffineTextCrossingProbe {
 }
 `;
 const rgb=p=>[p&31,(p>>>5)&31,p>>>10].map(n=>n.toString(32)).join("");
+// In the cursor matrix, a single BG2/3 remains enabled while mode 0 draws
+// its text tiles. Rows of the later affine tile carry distinct colors.
+const cursor=process.env.GBA_AFFINE_MODE0_CURSOR==="1";
 function fixtures(){
     const rows=[],expected=[];
     for(let thumb=0;thumb<2;thumb++)for(let blank=0;blank<2;blank++)
-    for(let kind=0;kind<4;kind++)for(const [old,next] of [[0,2],[2,0],[0,0],[2,2]]){
+    for(let kind=cursor?4:0;kind<(cursor?8:4);kind++)for(const [old,next] of [[0,2],[2,0],[0,0],[2,2]]){
         const cut=67;
         rows.push([thumb,blank,cut,kind,old,next].join(" "));
         let pixels="";
         for(let y=0;y<160;y++)for(let x=0;x<240;x++){
             const mode=y<cut+blank?old:next;
             const foreground=kind>>1,wrap=kind&1;
+            if(cursor){
+                const edge=cut+blank,slope=kind>=6?3:1;
+                const active=(old===2?Math.min(edge,y):0)+(next===2?Math.max(0,y-edge):0);
+                const texel=mode===2?active*slope:y;
+                pixels+=rgb((1+texel%8)*0x421);
+                continue;
+            }
             let color=0x7c00;
             if(!foreground){
                 if(mode===0&&x%2===0)color=x%4===0?0x001f:0x03e0;
@@ -125,5 +146,5 @@ try{
             "-d",classes,...src(gen),...src(path.join(root,"java/src/com/gba2apk/game")),file]);
         check(run(java,["-Xmx96m","-cp",classes,"com.gba2apk.game.AffineTextCrossingProbe",p.toString(16),matrix]),rows,expected,"detached JVM "+off);
     }
-    console.log("APKC_GBA_TEXT_AFFINE_CROSSING_OCCLUSION_WRAP_OK 128 cases 4915200 exact pixels per runtime");
+    console.log((cursor?"APKC_GBA_MODE0_PAUSES_AFFINE_CURSOR_OK":"APKC_GBA_TEXT_AFFINE_CROSSING_OCCLUSION_WRAP_OK")+" 128 cases 4915200 exact pixels per runtime");
 }finally{fs.rmSync(tmp,{recursive:true,force:true});}

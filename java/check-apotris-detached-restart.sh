@@ -4,8 +4,8 @@ set -Eeuo pipefail
 umask 077
 r=$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")/.." && pwd)
 variant=--restart
-if [[ ${1:-} == --battery ]]; then variant=$1; shift; fi
-[[ $# == 2 ]] || { echo "usage: $0 [--battery] official-Apotris-v4.2.0.gba pinned-mgba-libretro.so" >&2; exit 2; }
+if [[ ${1:-} == --battery || ${1:-} == --stats-frontier ]]; then variant=$1; shift; fi
+[[ $# == 2 ]] || { echo "usage: $0 [--battery|--stats-frontier] official-Apotris-v4.2.0.gba pinned-mgba-libretro.so" >&2; exit 2; }
 rom=$(realpath -e -- "$1")
 stock=$(realpath -e -- "$2")
 [[ $(wc -c <"$rom") == 4194304 ]]

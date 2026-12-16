@@ -38,3 +38,14 @@ un byte. mGBA acepta ambos guardados y llega a la misma pantalla de opciones
 de Marathon. Se compara el encabezado, no el fondo animado. No se compara
 el valor mostrado en la tabla de récords ni se usan estados instantáneos.
 El lanzador elimina todos los archivos de prueba al terminar.
+
+### Menú de estadísticas: límite conocido
+
+Con `--stats-frontier`, el lanzador comprueba otra ruta con un arranque
+nuevo: menú principal → **Stats**. El mGBA de referencia muestra esa
+pantalla. Java sin ROM aún se detiene después del cuadro 265, al leer una
+entrada de una tabla de métodos de un objeto. El traductor ya reconoce
+el punto de llamada, pero no tiene una prueba de procedencia para
+materializar esa entrada. Pasar este diagnóstico **no** equivale a abrir
+Stats; si desaparece el error, hay que comprobar la pantalla en Java.
+El detector no incluye bytes del cartucho ni cambia la traducción.

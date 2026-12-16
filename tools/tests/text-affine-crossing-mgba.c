@@ -64,8 +64,19 @@ int main(int argc,char **argv) {
             c->busWrite16(c,0x06006000+n,0);
             c->busWrite16(c,0x06006800+n,0);
         }
-        c->busWrite16(c,address,0x0c00|old);
-        newV=0x0c00|newV;
+        unsigned bits=0xc00;
+        if(kind>=4){
+            const unsigned selected=kind&1, bg=0x20+16*selected;
+            const unsigned chr=selected?0xc000:0x8000, cfg=0xc+2*selected;
+            for(unsigned i=1;i<=8;i++)c->busWrite16(c,0x05000000+i*2,i*0x421);
+            c->busWrite16(c,0x04000000+cfg,selected?0x2d8c:0x2c88);
+            c->busWrite16(c,0x04000006+bg,kind>=6?0x300:0x100);
+            c->busWrite32(c,0x04000008+bg,0);
+            for(unsigned n=0;n<64;n+=2)c->busWrite16(c,0x06000000+chr+n,(1+n/8)*0x0101);
+            bits=0x400<<selected;
+        }
+        c->busWrite16(c,address,bits|old);
+        newV=bits|newV;
         if(!row(c,160,0)||!row(c,0,0)||!row(c,cut,blank))return 6;
         if(!c->writeRegister(c,"cpsr",&status)||!c->writeRegister(c,"r0",&address)||
            !c->writeRegister(c,"r1",&newV)||!c->writeRegister(c,"pc",&pc))return 7;
