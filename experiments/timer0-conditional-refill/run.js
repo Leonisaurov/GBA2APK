@@ -156,6 +156,12 @@ fs.unlinkSync(cart);
 fs.mkdirSync(classes);
 run(java,["-Xmx260m","-XX:ActiveProcessorCount=2","-m","jdk.compiler/com.sun.tools.javac.Main","-source","8","-target","8",
     "-d",classes,...src(generated),...src(path.join(root,"java/src/com/gba2apk/game")),path.join(__dirname,"Probe.java")]);
+if(process.env.CHECK_PROBE_FENCES==="1"){
+    const result=run(java,["-Xmx96m","-XX:ActiveProcessorCount=2","-XX:-UsePerfData",
+        "-cp",classes,"com.gba2apk.game.ConditionalTimerRefillProbe","--quiet-fences"]);
+    assert.equal(result,"GBA_TIMER_REFILL_QUIET_FENCES_OK 60");
+    console.log(result);
+}
 let mismatch=0,collapsed=0,untaken=0,backwardPairs=0,backwardPairMismatches=0;const discrepancies=new Map();
 for(const {wait,bank,args,stock} of runs){
     const guest=p(run(java,["-Xmx96m","-XX:ActiveProcessorCount=2","-XX:-UsePerfData",

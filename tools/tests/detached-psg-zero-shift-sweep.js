@@ -13,7 +13,7 @@ const tmp=fs.mkdtempSync(path.join(os.tmpdir(),"gba-psg-zero-shift-sweep-"));
 const base=0x08000000,sink=0x02000940,mark=0x345ecb91;
 // Sweep bits, frequency, then status at trigger, after the wait, and after
 // clearing the direction bit (when the final expectation is present).
-const cases=[
+const ordinaryCases=[
     [0x10,1023,0x83,0x83],[0x10,1024,0x83,0x82],
     [0x20,2047,0x83,0x82],[0x18,2047,0x83,0x83],
     [0x00,2047,0x83,0x83],[0x01,1500,0x82,0x82],
@@ -27,6 +27,17 @@ const cases=[
     // Nonzero shift records the initial calculation even with pace zero.
     [0x09,1023,0x83,0x83,0x82],
 ];
+// A further subtracting parameter write retires the earlier sweep
+// calculation without restarting the voice. The same direction switch
+// must still stop channel 1 when there is no intervening write.
+const rewriteCases=[
+    [0x18,512,0x83,0x83,0x83,0x29],
+    [0x19,832,0x83,0x83,0x83,0x3a],
+    [0x18,512,0x83,0x83,0x82],
+    [0x19,832,0x83,0x83,0x82],
+];
+const cases=process.env.SWEEP_REWRITE_ONLY==="1"?rewriteCases:
+    [...ordinaryCases,...rewriteCases];
 const observations=6;
 function run(cmd,args){
     const p=spawnSync(cmd,args,{cwd:root,encoding:"utf8",timeout:65000});
@@ -78,7 +89,7 @@ function fixture(thumb,layout,test){
         op(thumb?0x2800|(val<<8)|y:0xe3500000|(val<<16)|y);
         op(thumb?0xd100|(((again-pc-4)>>1)&255):0x1a000000|(((again-pc-8)>>2)&0xffffff));
     }
-    const [sweep,frequency,initial,settled,switched=settled]=test;
+    const [sweep,frequency,initial,settled,switched=settled,rewrite]=test;
     lit(out,sink);
     store(0x84,1,0x80);
     store(0x82,1,2);
@@ -91,7 +102,11 @@ function fixture(thumb,layout,test){
     untilLine(160);untilLine(0);untilLine(160);untilLine(0);untilLine(160);
     capture(1,0x84);
     capture(2,0x60);capture(3,0x64);capture(4,0x82);
-    if(test.length===5)store(0x60,0,sweep&~8);
+    if(rewrite!==undefined){
+        if(layout) store(0x60,2,(0xf080<<16)|rewrite);
+        else store(0x60,1,rewrite);
+    }
+    if(test.length>=5)store(0x60,0,(rewrite??sweep)&~8);
     capture(5,0x84);
     lit(val,mark);mem(false,2,val,out,observations*4);
     assert.ok(pc<entry+0x220&&pool<=rom.length);
@@ -135,7 +150,7 @@ try {
     for(const layout of [0,1])for(const thumb of [false,true])for(const test of cases){
         const d=fs.mkdtempSync(path.join(tmp,"guest-")),cart=path.join(d,"guest.gba"),
             gen=path.join(d,"generated"), classes=path.join(d,"classes"),f=fixture(thumb,layout,test);
-        const label=`${thumb?"Thumb":"ARM"} layout=${layout} sweep/freq=${test.slice(0,2)}`;
+        const label=`${thumb?"Thumb":"ARM"} layout=${layout} sweep/freq=${test.slice(0,2)} rewrite=${test[5]??"none"}`;
         fs.mkdirSync(classes);fs.writeFileSync(cart,f.rom);
         {
             const reference=run("python3",["-c",python,"tools/tests/dma-writeonly-openbus-oracle.py",
@@ -153,5 +168,5 @@ try {
             "com.gba2apk.game.PsgZeroShiftSweep"]));
         assert.deepEqual(actual,f.expected,label);
     }
-    console.log(`PASS ${cases.length*4} ARM/Thumb sweep scenarios, ${cases.length*4*observations} readbacks with overflow boundary, direction change, and independent voice.`);
+    console.log(`PASS ${cases.length*4} ARM/Thumb sweep scenarios, ${cases.length*4*observations} readbacks with overflow boundary, direction change, parameter rewrite, and independent voice.`);
 } finally { fs.rmSync(tmp,{recursive:true,force:true}); }

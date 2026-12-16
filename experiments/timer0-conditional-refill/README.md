@@ -168,3 +168,14 @@ fenced: 96 untaken intervals are exact and 96 taken paths exhibit the
 previous gap `refill - 2 * (first - next)`. Stock branch-step accounting
 and paired taken overhead are checked separately, and no reads collapse.
 This does not enable the probe for normal Android or JVM execution.
+
+### Admission in non-quiet contexts
+
+Add `CHECK_PROBE_FENCES=1` to the straddle command to check the Java
+refill hook after the synthetic cartridge has been deleted. Across
+interior, aligned, and straddling targets in both ISAs, quiet controls
+require the exact prepaid cycles, and enabling IRQ master, arming DMA0
+or DMA3, prefetch, an unsupported wait setting, either read observer, or
+mismatching the ISA or preceding fetch requires zero prepaid cycles.
+These 60 checks test which contexts are admitted, not the timing of IRQ,
+DMA or prefetch. The ordinary stock interval comparison still runs.

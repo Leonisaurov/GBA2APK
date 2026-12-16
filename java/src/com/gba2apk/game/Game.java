@@ -2727,7 +2727,14 @@ public final class Game {
         }
         if(off==0x60){
             if((io[0x84]&0x80)!=0){
-                if(sweepDecreased&&(val&8)==0){squareOn[0]=false;updatePsgStatus();}
+                if(sweepDecreased&&(raw16(io,off)&8)!=0&&(val&8)==0){
+                    squareOn[0]=false;
+                    updatePsgStatus();
+                }
+                // Pinned mGBA GBA sweep semantics: a parameter write retires
+                // the previous calculation without restarting the timer or
+                // changing the shadow frequency.
+                sweepDecreased=false;
                 put16(io,off,val&127);
             }
             return;

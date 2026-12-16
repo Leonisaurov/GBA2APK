@@ -62,7 +62,7 @@ function proveOwnedInitialization(rom, start, end, { ownerReg, bytes, allowCall,
         sizeReg !== null && (!Number.isInteger(sizeReg) || sizeReg < 1 || sizeReg > 11 || sizeReg === ownerReg)) return null;
     const at = n => ({ ownedOffset: n });
     const owned = v => v != null && typeof v === "object";
-    const r = Array(13).fill(null), stores = [], calls = [];
+    const r = Array(13).fill(null), stores = [], calls = [], words = new Map();
     r[ownerReg] = at(0);
     if (ownerInR0 === true) r[0] = at(0);
     if (sizeReg !== null) r[sizeReg] = bytes;
@@ -95,8 +95,14 @@ function proveOwnedInitialization(rom, start, end, { ownerReg, bytes, allowCall,
             const target = p + 4 + ((op << 21) >> 9) + 2 * (lo & 2047);
             const args = r.slice(0, 4).map(v => owned(v) ? { ...v } : v);
             if (target < 0xc0 || target + 2 > rom.length || target >= start && target < end ||
-                !allowCall({ site: p, target, args })) return null;
+                !allowCall({ site: p, target, args, wordAt: offset => {
+                    const v = words.get(offset);
+                    return owned(v) ? { ...v } : v;
+                } })) return null;
             calls.push({ site: p, target });
+            // A permitted call's effect summary cannot confer freshness on
+            // another call site: require a new direct word store.
+            words.clear();
             r.fill(null, 0, 4);
             r[12] = null;
             p += 2;
@@ -113,7 +119,10 @@ function proveOwnedInitialization(rom, start, end, { ownerReg, bytes, allowCall,
             if (!owned(address) || !Number.isSafeInteger(address.ownedOffset) ||
                 address.ownedOffset < 0 || address.ownedOffset + width > bytes ||
                 address.ownedOffset % width !== 0) return null;
-            stores.push({ site: p, offset: address.ownedOffset, width });
+            const offset = address.ownedOffset;
+            for (const q of words.keys()) if (q < offset + width && q + 4 > offset) words.delete(q);
+            if (width === 4) words.set(offset, r[rd]);
+            stores.push({ site: p, offset, width });
         }
     }
     return owned(r[ownerReg]) && r[ownerReg].ownedOffset === 0 ? { stores, calls } : null;

@@ -2,6 +2,8 @@
 const assert = require("node:assert/strict");
 const { proveOwnedReturn, proveOwnedInitialization } = require("../thumb-owned-return");
 
+const { proveEmptySliceInit } = require("../thumb-empty-slice-init");
+
 const ROM = 0x08000000;
 function fixture(start, ops, { ownerReg = 4, stack = ["saved", "return"], type = true } = {}) {
     const rom = Buffer.alloc(0x600), end = start + ops.length * 2;
@@ -57,6 +59,49 @@ for (const start of [0xd0, 0x216, 0x34a]) {
 }
 console.log("PASS owned Thumb initialization: 3 relocated write corridors and 30 refusals");
 
+for (const [start, child, receiver, base, saved, count, zero] of [
+    [0xd2, 0x380, 8, 6, 5, 4, 3],
+    [0x184, 0x2c2, 12, 5, 7, 6, 2],
+    [0x268, 0x420, 32, 7, 4, 5, 1],
+]) {
+    const rom=Buffer.alloc(0x600), pointer=receiver+12, call=start+20, bytes=64;
+    const seq=(p,...ops)=>ops.forEach((op,i)=>rom.writeUInt16LE(op,p+2*i));
+    const br=(p,t)=>{const d=(t-p-4)>>1;return [0xf000|((d>>11)&2047),0xf800|(d&2047)];};
+    const str=(dst,by,off)=>0x6000|((off>>2)<<6)|(by<<3)|dst;
+    const savedSet=(1<<base)|(1<<saved)|(1<<count);
+    // Independent synthetic caller: write a genuine owner-relative pointer
+    // into the receiving subobject before calling the bounded proof.
+    seq(start,0x0023,0x3300|pointer,str(3,4,receiver),0x0020,0x3000|receiver,
+        0x210b,0x000a,0x2300,0x46c0,0x46c0,...br(call,child));
+    seq(child,0xb500|savedSet,base,(1<<3)|saved,0x1a50|count,
+        0x280a|(count<<8),0xd814,0x6800,0x2801|(count<<8),0xd012,
+        0x2800|(count<<8),0xd110,0x2000|(zero<<8),str(count,base,4),
+        0x5400|(count<<6)|zero,0xbc00|savedSet,0xbc01,0x4700);
+    const check=(buffer=rom)=>proveOwnedInitialization(buffer,start,call+4,{ownerReg:4,bytes,
+        allowCall:({target,args,wordAt})=>proveEmptySliceInit(buffer,target,{
+            bytes,receiver:args[0]?.ownedOffset,pointer:wordAt(args[0]?.ownedOffset)?.ownedOffset,
+            begin:args[1],end:args[2],extra:args[3]})});
+    assert.ok(check());
+    for(const [p,h] of [
+        [start,0x002b],                  // pointer sourced from unknown r5
+        [start+2,0x3300|63+1],          // pointer at extent
+        [start+2,0x3300|receiver+4],    // pointer aliases the length field
+        [start+4,str(3,4,receiver+4)],  // not subobject field zero
+        [start+12,0x2209],              // unequal endpoints
+        [start+14,0x2301],              // nonzero extra argument
+        [start+16,0x7000|(4<<3)|(receiver<<6)|3], // byte invalidates previous aligned word
+        [child+6,0x1a48|count],         // wrong subtraction inputs
+        [child+12,0x6840],              // wrong indirection
+        [child+22,0x2001|(zero<<8)],    // writes a nonzero terminator
+        [child+28,0xbc00|1<<base],      // ABI does not restore saved set
+        [child+30,0xbc02],              // return register differs from BX
+    ]){
+        const mutant=Buffer.from(rom);mutant.writeUInt16LE(h,p);
+        assert.equal(check(mutant),null);
+    }
+}
+console.log("PASS empty Thumb slice initializer: 3 relocated owned callers and 36 refusals");
+
 // Optional author-published ROM observed by the existing Stats frontier.
 // This checks the tail only; the address comparison does not certify RTTI,
 // factory reachability, or all writes performed by the earlier constructor.
@@ -70,20 +115,25 @@ if (process.argv[2]) {
     });
     assert.deepEqual(actual, { addressPoint: 0x08085598, store: 0x2f3e6 });
     console.log("PASS Apotris Stats factory tail stores the expected address point on its returned receiver");
-    const expectedCalls = [
-        [0x2f30e, 0x6f420, 0, 0, 0x2f0, null],
-        [0x2f336, 0x55ac, 48, 0x0807ec80, 0x0807ec80, 0],
-        [0x2f34a, 0x55ac, 72, 0x0807ec80, 0x0807ec80, 0],
-        [0x2f384, 0x55ac, 224, 0x0807ec80, 0x0807ec80, 0],
-    ];
+    const proved = [];
     const body = proveOwnedInitialization(rom, 0x2f30a, 0x2f3e2, {
         ownerReg: 4, bytes: 0x2f0, ownerInR0: true, sizeReg: 5,
-        allowCall: ({ site, target, args }) => expectedCalls.some(([p, t, off, a, b, c]) =>
-            p === site && t === target && args[0]?.ownedOffset === off && args[1] === a &&
-            args[2] === b && args[3] === c),
+        allowCall: ({ site, target, args, wordAt }) => {
+            const receiver = args[0]?.ownedOffset;
+            // This first receipt is still a known startup clear, not a
+            // proof of the relocated ARM implementation or its caller.
+            if (site === 0x2f30e)
+                return target === 0x6f420 && receiver === 0 && args[1] === 0 && args[2] === 0x2f0;
+            const proof = proveEmptySliceInit(rom, target, { bytes: 0x2f0, receiver,
+                pointer: wordAt(receiver)?.ownedOffset, begin: args[1], end: args[2], extra: args[3] });
+            if (!proof) return false;
+            proved.push([proof.lengthOffset, proof.terminatorOffset]);
+            return true;
+        },
     });
     assert.equal(body?.stores.length, 42);
-    assert.equal(body?.calls.length, expectedCalls.length);
+    assert.equal(body?.calls.length, 4);
+    assert.deepEqual(proved, [[52, 56], [76, 80], [228, 232]]);
     assert.deepEqual(body.stores[0], { site: 0x2f314, offset: 0, width: 4 });
     console.log("PASS Apotris Stats body direct stores stay within the known receiver extent");
 }
