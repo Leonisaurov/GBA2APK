@@ -49,6 +49,14 @@ la condición de dirección en el emisor no resuelve estos casos. No se cambia
 el emisor ni se presenta este perfil como equivalente a los saltos hacia
 delante. Se puede exigir paridad futura con `EXPECT_EXACT=1 BACKWARD=1`.
 
+El diagnóstico reducido también compara 96 pares que solo difieren en Z.
+Las dos rutas ejecutan un MOV antes de reunirse en la misma lectura; la
+ruta tomada añade una recarga del salto condicional y un salto
+incondicional completo. La diferencia esperada es el coste secuencial
+más dos recargas. El stock coincide en los 96 pares; el Java no coincide
+en ninguno. Esta comparación aísla el coste adicional de la ruta tomada
+del trabajo previo común y no modifica el traductor.
+
 ## Salto hacia delante con varias instrucciones omitidas
 
 `SKIP_INSTRUCTIONS=3` y `SKIP_INSTRUCTIONS=7` prueban destinos más

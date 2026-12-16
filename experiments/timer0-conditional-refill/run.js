@@ -69,7 +69,7 @@ fs.unlinkSync(cart);
 fs.mkdirSync(classes);
 run(java,["-Xmx260m","-XX:ActiveProcessorCount=2","-m","jdk.compiler/com.sun.tools.javac.Main","-source","8","-target","8",
     "-d",classes,...src(generated),...src(path.join(root,"java/src/com/gba2apk/game")),path.join(__dirname,"Probe.java")]);
-let mismatch=0,collapsed=0,untaken=0;const discrepancies=new Map();
+let mismatch=0,collapsed=0,untaken=0,backwardPairs=0,backwardPairMismatches=0;const discrepancies=new Map();
 for(const {wait,bank,args,stock} of runs){
     const guest=p(run(java,["-Xmx96m","-cp",classes,"com.gba2apk.game.ConditionalTimerRefillProbe",list,...args]));
     assert.equal(stock.length,vectors.length);assert.equal(guest.length,vectors.length);
@@ -94,6 +94,19 @@ for(const {wait,bank,args,stock} of runs){
             if(process.env.EXPECT_EXACT==="1")
                 assert.equal((jb-ja)-(y-x),paired,"detached Java paired skip distance");
         }
+        if(!wide&&backward&&!v.taken){
+            // Same code and memory; only Z changes. The taken path adds the
+            // conditional refill and one unconditional jump (fetch + refill).
+            // Both routes execute exactly one marker MOV before rejoining.
+            const peer=i^1;
+            assert(vectors[peer].taken&&vectors[peer].key===v.key&&
+                (vectors[peer].flags^v.flags)===4,"paired backward flags");
+            const [sa,sb]=stock[peer],[ja,jb]=guest[peer];
+            const expected=seq+2*refill;
+            assert.equal((sb-sa)-(b-a),expected,"stock backward taken-path overhead");
+            backwardPairs++;
+            if((jb-ja)-(y-x)!==expected)backwardPairMismatches++;
+        }
         const diff=(b-a)-(y-x);
         const k=[v.thumb?"Thumb":"ARM",v.taken?"taken":"not-taken"].join("/");
         if(diff){mismatch++;if(!discrepancies.has(k))discrepancies.set(k,new Set());discrepancies.get(k).add(diff);}
@@ -109,6 +122,11 @@ if(process.env.EXPECT_BASELINE_GAP==="1"){
     assert(!backward,"baseline assertion was calibrated for forward branches");
     assert.equal(mismatch,vectors.length*runs.length,"baseline timed path differences");
     assert.equal(collapsed,untaken,"baseline not-taken zero deltas");
+}
+if(backward&&!wide){
+    assert.equal(backwardPairs,96);
+    console.log("GBA_TIMER_BACKWARD_PATH_OVERHEAD",backwardPairs,
+        "detached timing mismatches:",backwardPairMismatches);
 }
 assert.equal(vectors.length*runs.length,wide?10752:192);
 console.log("GBA_TIMER_CONDITIONAL_STOCK_BRANCH_AND_DETACHED_PATHS_OK",vectors.length*runs.length,
