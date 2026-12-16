@@ -3,7 +3,9 @@
 set -Eeuo pipefail
 umask 077
 r=$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")/.." && pwd)
-[[ $# == 2 ]] || { echo "usage: $0 official-Apotris-v4.2.0.gba pinned-mgba-libretro.so" >&2; exit 2; }
+variant=--restart
+if [[ ${1:-} == --battery ]]; then variant=$1; shift; fi
+[[ $# == 2 ]] || { echo "usage: $0 [--battery] official-Apotris-v4.2.0.gba pinned-mgba-libretro.so" >&2; exit 2; }
 rom=$(realpath -e -- "$1")
 stock=$(realpath -e -- "$2")
 [[ $(wc -c <"$rom") == 4194304 ]]
@@ -25,4 +27,4 @@ fi
 # separate review instead of adding the generated directory to the classpath.
 [[ -z $(find "$d/gen" -type f ! -name '*.java' -print -quit) ]]
 rm -r -- "$d/gen"
-bash "$r/java/check-apotris-gameplay.sh" --restart "$rom" "$stock" "$d/classes" "$d/restart"
+bash "$r/java/check-apotris-gameplay.sh" "$variant" "$rom" "$stock" "$d/classes" "$d/result"

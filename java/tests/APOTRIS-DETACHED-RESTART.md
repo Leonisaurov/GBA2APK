@@ -27,3 +27,14 @@ same options refused a direct Thumb initializer target before frame 1;
 the larger budget reached it. This is an acceptance witness at the given
 budget, not a fix to worklist scheduling or proof that all static routes
 are resolved.
+
+### Guardado de batería y arranque en frío
+
+`bash java/check-apotris-detached-restart.sh --battery ROM MGBA_LIBRETRO.so`
+usa dos partidas con las mismas entradas hasta Game Over. Una confirma y la
+otra no. Sus guardados de batería de 64 KiB deben ser distintos, y dos JVM
+nuevas sin cartucho deben poder leer y volver a guardar cada uno sin cambiar
+un byte. mGBA acepta ambos guardados y llega a la misma pantalla de opciones
+de Marathon. Se compara el encabezado, no el fondo animado. No se compara
+el valor mostrado en la tabla de récords ni se usan estados instantáneos.
+El lanzador elimina todos los archivos de prueba al terminar.

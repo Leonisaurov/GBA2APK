@@ -6,9 +6,10 @@ variant=placement
 case ${1-} in
     --hold) variant=hold; shift ;;
     --restart) variant=restart; shift ;;
+    --battery) variant=battery; shift ;;
 esac
 if [[ $# != 4 ]]; then
-    echo "Usage: $0 [--hold|--restart] APOTRIS_4_2_0.gba MGBA_LIBRETRO.so CLASSPATH NEW_OUTPUT_DIRECTORY" >&2
+    echo "Usage: $0 [--hold|--restart|--battery] APOTRIS_4_2_0.gba MGBA_LIBRETRO.so CLASSPATH NEW_OUTPUT_DIRECTORY" >&2
     exit 2
 fi
 root=$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")/.." && pwd)
@@ -33,13 +34,36 @@ if [[ $variant == hold ]]; then
     frames=900 ref_start=805 ref_end=906
     k+=$placement  # same starting board in both branches
 fi
-if [[ $variant == restart ]]; then
+if [[ $variant == restart || $variant == battery ]]; then
     frames=1450
-    # Repeated hard drops force Game Over; Start chooses Done, A confirms
-    # the record, and another A chooses Play Again. Both branches do this.
+    # Repeated hard drops force Game Over; Start chooses Done.
     k+=$placement
     for i in $(seq 806 24 1094); do k+=",$i:40,$((i+4)):0"; done
-    k+=',1110:8,1114:0,1140:1,1144:0,1170:1,1174:0,1200:1,1204:0,1230:1,1234:0,1260:1,1264:0,1290:1,1294:0'
+    k+=',1110:8,1114:0'
+fi
+if [[ $variant == restart ]]; then
+    # Confirm and choose Play Again, then compare the next piece.
+    k+=',1140:1,1144:0,1170:1,1174:0,1200:1,1204:0,1230:1,1234:0,1260:1,1264:0,1290:1,1294:0'
+fi
+if [[ $variant == battery ]]; then
+    run_detached() (
+        unset GBA2APK_RESUME GBA2APK_SNAPSHOT_DIR GBA2APK_SNAPSHOT_INTERVAL GBA2APK_SNAPSHOT_FRAMES             GBA2APK_SNAPSHOT_QUIET_MAX_DEFER GBA2APK_VERIFY_AUDIO GBA2APK_COVERAGE_FILE             GBA2APK_CAPTURE_DIR GBA2APK_CAPTURE_INTERVAL GBA2APK_CAPTURE_FROM GBA2APK_LOAD_SAVE
+        if [[ -n $1 ]]; then
+            export GBA2APK_LOAD_SAVE="$1" GBA2APK_CAPTURE_DIR="$out/java-$2"
+            export GBA2APK_CAPTURE_INTERVAL=320 GBA2APK_CAPTURE_FROM=320
+        fi
+        export GBA2APK_REQUIRE_DETACHED=1 GBA2APK_KEYS="$3" GBA2APK_WRITE_SAVE="$out/$2.sav"
+        "$j" -Xmx450m -XX:ActiveProcessorCount=1 -cp "$classpath"             com.gba2apk.game.Headless "$out/empty" --raw "$4" >"$out/$2.log" 2>&1
+    )
+    # Same input and endpoint, except confirmation on the earned branch.
+    run_detached "" unconfirmed "$k" 1150
+    run_detached "" record "$k,1140:1,1144:0" 1150
+    for branch in record unconfirmed; do
+        run_detached "$out/$branch.sav" "cold-$branch" '180:8,184:0,220:1,224:0,260:1,264:0' 320
+        python3 "$root/tools/tests/compare_mgba.py" "$core" "$rom" "$out/ref-$branch" --frames 326             --capture-frames 326 --keys '187:8,191:0,227:1,231:0,267:1,271:0'             --save-file "$out/$branch.sav" >"$out/ref-$branch.log" 2>&1
+    done
+    python3 "$root/java/tests/verify-apotris-battery.py" "$out" | tee "$out/result.txt"
+    exit
 fi
 cd -- "$out"
 for mode in active neutral; do

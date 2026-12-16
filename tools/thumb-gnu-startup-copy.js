@@ -413,6 +413,38 @@ function zeroRecordWithRamReferences(rom,data,rows){
     return entries.length===1?{...plan,kind:"zeroRecordRamReference",...entries[0]}
         :{...plan,kind:"zeroRecordRamReferences",entries};
 }
+// A bounded, initially nonzero index for an otherwise zeroed word table.
+// Match the entry's own unsigned comparison and actual scaled load from
+// that table. A comparison by itself is not evidence of table ownership.
+function zeroTableWithInitialIndex(rom,data,rows){
+    if(data.bytes<8||data.bytes>MAX_BYTES||!(data.mainEntry&1))return null;
+    const pc=data.mainEntry-ROM-1,read16=i=>rom.readUInt16LE(i);
+    const sourceLimit=Math.min(...rows.filter(r=>r.bytes).map(r=>r.src-ROM));
+    if(pc<0xc0||pc+12>sourceLimit)return null;
+    const baseLoad=read16(pc);
+    if((baseLoad&0xf800)!==0x4800)return null;
+    const base=(baseLoad>>>8)&7,literal=((pc+4)&~3)+(baseLoad&255)*4;
+    if(literal<pc+16||literal+4>sourceLimit)return null;
+    const table=rom.readUInt32LE(literal),read=read16(pc+2),reg=read&7;
+    if((read&0xf800)!==0x6800||((read>>>3)&7)!==base||reg===base||
+       (table&3)||table<data.dst||table>=data.end)return null;
+    const cmp=read16(pc+4),bound=cmp&255,branch=read16(pc+6);
+    if((cmp&0xff00)!==(0x2800|(reg<<8))||bound===0||
+       (branch&0xff00)!==0xd800||(branch&0x80))return null; // BHI, forward only
+    const fail=pc+10+(branch&255)*2;
+    if(fail<pc+12||fail+2>literal)return null;
+    const scale=read16(pc+8),offset=scale&7,lookup=read16(pc+10);
+    if((scale&0xfff8)!==(0x0080|(reg<<3))||offset===base||
+       (lookup&0xfff8)!==(0x5800|(offset<<6)|(base<<3)))return null;
+    const tableEnd=table+4*(bound+1),cell=table+4*((read>>>6)&31);
+    if(tableEnd>data.end||cell<tableEnd||cell>=data.end)return null;
+    const start=data.src-ROM,cellByte=cell-data.dst,value=rom.readUInt32LE(start+cellByte);
+    if(value===0||value>bound)return null;
+    for(let i=0;i<data.bytes;i+=4)
+        if(i!==cellByte&&rom.readUInt32LE(start+i)!==0)return null;
+    return {site:data.site,link:data.link,src:data.src,dst:data.dst,end:data.end,
+        copyEnd:data.end,kind:"zeroTableInitialIndex",cellWord:cellByte/4,value};
+}
 function collect(rom,{experimentalScalarGain=false,experimentalPaletteSentinel=false,
     experimentalOversizeLegacy=false,experimentalToncPacked=false,
     experimentalNewlibHeader=false,experimentalNewlibBins=false}={}){
@@ -445,6 +477,8 @@ function collect(rom,{experimentalScalarGain=false,experimentalPaletteSentinel=f
                 end:data.end,copyEnd:data.end,kind:"zeroDataFill"}];
             const reference=zeroRecordWithRamReferences(rom,data,rows);
             if(reference)return [reference];
+            const index=zeroTableWithInitialIndex(rom,data,rows);
+            if(index)return [index];
         }
         const plans=newlibBins(rom,data);
         if(experimentalNewlibHeader||experimentalNewlibBins)
@@ -491,6 +525,10 @@ return index==${p.cellWord}?${p.dst}+${p.targetDelta}:0;}`
 if(index<0||index>=${(p.end-p.dst)/4})throw new IllegalStateException("Referencias GNU CRT fuera de rango");
 ${p.entries.map(({cellWord,targetDelta})=>`if(index==${cellWord})return ${p.dst}+${targetDelta};`).join("\n")}
 return 0;}`
+        :p.kind==="zeroTableInitialIndex"
+        ?`static int word${i}(int index){
+if(index<0||index>=${(p.end-p.dst)/4})throw new IllegalStateException("Índice GNU CRT fuera de rango");
+return index==${p.cellWord}?${p.value}:0;}`
         :p.kind==="newlibMallocBins"
         ?`static int word${i}(int index){
 if(index<0||index>=258)throw new IllegalStateException("Newlib malloc bin fuera de rango");
