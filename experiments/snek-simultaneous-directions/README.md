@@ -38,3 +38,9 @@ path reads active-low KEYINPUT, selects the axis perpendicular to
 the current heading and compares exact single-direction bits.
 This does not cover other start timings, menus, difficulty modes,
 image/audio parity, Android or overall game compatibility.
+
+The same command sweeps paired release indices 247–252 (Java) and
+255–260 (mGBA) in both diagonals: all four coordinates match for each
+pair when measured at movement events. This widens the local sampling
+witness beyond a single offset. It does not identify the exact
+transition edge or establish a global eight-frame offset.

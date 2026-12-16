@@ -2,7 +2,7 @@
 const assert=require("node:assert/strict"),{prove}=require("../thumb-list-widget-publication");
 const {inspectConsumer}=require("../thumb-list-widget-consumer");
 const {inspectTraversal}=require("../thumb-list-widget-traversal");
-const {inspectLocalChain}=require("../thumb-list-widget-local-chain");
+const {inspectLocalChain,describeFreshListPath}=require("../thumb-list-widget-local-chain");
 const GBA=0x08000000;
 for(const [s,a,link,table] of [[0x224,0x420,0x610,0x830],[0x376,0x540,0x802,0xa40],[0x4a0,0x640,0x850,0xb00]]){
     const rom=Buffer.alloc(0x1800);
@@ -74,6 +74,32 @@ for(const [s,a,link,table] of [[0x224,0x420,0x610,0x830],[0x376,0x540,0x802,0xa4
         assert.equal(inspectLocalChain(bad,s,localEntry,localEnd),null);
     }
     assert.equal(inspectLocalChain(rom,s,localEntry+2,localEnd),null);
+    const premises=["live-writable-disjoint-owner-widget-node","allocator-returns-and-preserves-state",
+        "execution-enters-through-producer"];
+    assert.deepEqual(describeFreshListPath(rom,s,localEntry,localEnd),{
+        producerEntry:s-12,ownerRegister:4,headLoad:local,
+        path:{kind:"local-widget",call:localEntry+6,slot24:result.slot24},requires:premises
+    });
+    // The very same producer, observed through a structural two-hop
+    // traversal, returns to the sentinel. The null check is not a type
+    // guard; +8 now loads the owner's count rather than a widget pointer.
+    const secondEntry=local+12,secondEnd=secondEntry+10,secondExit=secondEnd+4;
+    const jb=p=>0xd000|((secondExit-p-4)>>1);
+    seq(local,0x6826,0x2e00,jb(local+4),0x6835,0x2d00,jb(local+10));
+    seq(secondEntry,0x68a8,0x6801,0x6988|target);
+    bl(secondEntry+6,veneer);
+    assert.equal(inspectLocalChain(rom,s,secondEntry,secondEnd)?.traversal.steps.length,2);
+    assert.deepEqual(describeFreshListPath(rom,s,secondEntry,secondEnd),{
+        producerEntry:s-12,ownerRegister:4,headLoad:local,
+        path:{kind:"owner-sentinel",guard:local+10,payloadLoad:secondEntry},requires:premises
+    });
+    for(const [at,op] of [[s-4,0x6046],[s-2,0x6006],[s+26,0x60c5],
+        [link,0x680b],[link+2,0x6041],[link+6,0x6058],[link+8,0x604b],
+        [local+6,0x6875],[local+10,0xd100|(jb(local+10)&255)]]){
+        const bad=Buffer.from(rom);bad.writeUInt16LE(op,at);
+        assert.equal(describeFreshListPath(bad,s,secondEntry,secondEnd),null);
+    }
+
     for(const [p,v] of [[s,0x200c],[s-10,0x2601],[s+6,0x4e20],[s+12,0x6045],[s+14,0x6007],
         [s+16,0x0006],[s+18,0x2008],[s+24,0x0020],[s+26,0x6045],[s+30,0xf800],
         [s+34,0x3302],[a+20,0xbc04],[link+8,0x6088],[table-8,1],[table+24,0],[leaf+24,0x2000]]){
@@ -82,4 +108,4 @@ for(const [s,a,link,table] of [[0x224,0x420,0x610,0x830],[0x376,0x540,0x802,0xa4
         assert.equal(prove(bad,s),null,`mutation 0x${p.toString(16)}`);
     }
 }
-console.log("PASS widget publication: 3 relocated producers, 6 compatible consumer suffixes, 87 rejected producer/consumer mutations; 5 traversal paths and 27 rejected traversal mutations; 3 local chains and 21 local-chain rejects; no liveness or lowering");
+console.log("PASS widget publication: 3 relocated producers, 6 compatible consumer suffixes, 87 rejected producer/consumer mutations; 5 traversal paths and 27 rejected traversal mutations; 3 local chains and 21 local-chain rejects; 6 conditional fresh-list paths and 27 rejects; no liveness or lowering");

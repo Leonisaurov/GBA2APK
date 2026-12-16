@@ -15,4 +15,31 @@ function inspectLocalChain(rom,producer,entry,end){
     return traversal?{producer,producerEntry:producer-12,ownerDefinition:producer-8,
         lastPublicationStore:producer+36,traversal}:null;
 }
-module.exports={inspectLocalChain};
+// Conditional typed resource receipt, not an AOT admission. With a live
+// 12-byte owner disjoint from both allocations, and two disjoint successful
+// allocations whose callees preserve the previously established object
+// bytes, the checked producer builds exactly one node. Constructor stores
+// clear owner.head and set owner.tail to owner; the checked append loads
+// that tail, writes owner into node.next and the old tail into node.prev,
+// then sets owner.head and owner.tail to node. The second hop therefore
+// returns to the non-null sentinel, not a widget node. A null guard cannot
+// distinguish this sentinel from a live node. Its +8 field is the count.
+// No allocator lifetime, aliasing, or alternate-entry premises are proved.
+function describeFreshListPath(rom,producer,entry,end){
+    const chain=inspectLocalChain(rom,producer,entry,end);
+    if(!chain)return null;
+    const {steps,consumer}=chain.traversal;
+    const first=steps[0],second=steps[1];
+    return {
+        producerEntry:chain.producerEntry,
+        ownerRegister:chain.traversal.owner,
+        headLoad:first.load,
+        path:second
+            ?{kind:"owner-sentinel",guard:second.guard,payloadLoad:consumer.loads[0]}
+            :{kind:"local-widget",call:consumer.call,slot24:consumer.slot24},
+        requires:["live-writable-disjoint-owner-widget-node","allocator-returns-and-preserves-state",
+            "execution-enters-through-producer"]
+    };
+}
+
+module.exports={inspectLocalChain,describeFreshListPath};

@@ -22,7 +22,18 @@ const writes=[
     [0,1,0xa0],[0,3,0xa0],[1,0,0x12b1],[1,2,0x129e],
     [2,0,0x10101234],[2,0,0xffffffff],
 ];
-const cases=pairs.flatMap((pair,i)=>writes.map(w=>({pair,i,w})));
+// Walk every bit across both halfwords of each BGCNT pair. An
+// isolated set and isolated clear distinguish wrong masks from stale
+// storage, including the BG0/1 reserved bit versus BG2/3 affine overflow.
+const bgWalking=[];
+for(let bit=0;bit<16;bit++){
+    const stripe=(1<<bit)|(1<<(16+((bit+7)&15)));
+    bgWalking.push([2,0,stripe>>>0],[2,0,(~stripe)>>>0]);
+}
+bgWalking.push([2,0,0xffffffff]); // Restore the all-ones backing-mask witness.
+const cases=pairs.flatMap((pair,i)=>(
+    i===1||i===2 ? writes.concat(bgWalking) : writes
+).map(w=>({pair,i,w})));
 const reads=[[0,0],[0,1],[0,2],[0,3],[1,0],[1,2],[2,0],[1,-1]];
 
 function run(cmd,args){
@@ -31,7 +42,7 @@ function run(cmd,args){
     assert.equal(p.status,0,p.stdout+p.stderr);return p.stdout.trim();
 }
 function fixture(thumb,layout){
-    const rom=Buffer.alloc(0x4000), boot=layout?0x1c0:0xc0,
+    const rom=Buffer.alloc(0x8000), boot=layout?0x1c0:0xc0,
         entry=layout?(thumb?0x512:0x510):0x400, step=0xc0;
     const regs=layout?[6,3,4]:[0,1,2], [io,val,out]=regs;
     const w=(at,v)=>rom.writeUInt32LE(v>>>0,at);
@@ -101,7 +112,7 @@ final class DisplayControlMasks {
     public static void main(String[] args) {
         if(!Program.NO_CARTRIDGE)throw new AssertionError("cartridge still present");
         Game g=new Game(new byte[0]);
-        g.stepLogicFrame(20000);
+        g.stepLogicFrame(50000);
         for(int i=0;i<${cases.length*reads.length+1};i++)System.out.printf("%08x ",g.rw(0x02000400+i*4));
         final int[] ranges={0x00,0x08,0x0c,0x48,0x50};
         final int[] masks={0xfffffff7,0xdfffdfff,0xffffffff,0x3f3f3f3f,0x1f1f3fff};
@@ -152,8 +163,12 @@ try {
             assert.deepEqual(decode(reference),f.result,"mGBA "+label);
             console.log("mGBA matches: "+label);
         }
-        run(process.execPath,["tools/recompiler.js",cart,"320","--profile","tools/profile-empty.json",
+        run(process.execPath,["tools/recompiler.js",cart,"480","--profile","tools/profile-empty.json",
             "--java-dir",gen,"--no-cartridge","--audit",path.join(d,"audit.json")]);
+        const audit=JSON.parse(fs.readFileSync(path.join(d,"audit.json"),"utf8"));
+        assert.equal(audit.budgetReached,false,label+" audit budget");
+        for(const field of ["missingStaticEdges","unresolvedIndirect","externalDirectEdges","unloweredSites"])
+            assert.equal(audit.findings[field],0,label+" audit "+field);
         fs.unlinkSync(cart);
         run(java,["-XX:-UsePerfData","-Xmx320m","-XX:ActiveProcessorCount=1",
             "-m","jdk.compiler/com.sun.tools.javac.Main","-source","8","-target","8","-d",classes,
