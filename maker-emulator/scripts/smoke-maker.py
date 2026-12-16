@@ -63,17 +63,35 @@ def guest_downloads_observation():
         return "user state unavailable"
     if unlocked!="RUNNING_UNLOCKED": return "test user not unlocked"
     try:
-        # Create only the standard directory in the freshly allocated AVD.
-        # Round-trip a nonce via ordinary file I/O, then clean it up.
+        # Match the visible ROM-shaped Downloads file used by the API 35
+        # retail-cover lab. Toybox mktemp was only needed in private storage
+        # there; a hidden extensionless probe is a different FUSE operation.
         probe=uuid.uuid4().hex
-        command=("set -e; umask 077; mkdir -p /sdcard/Download; "
-                 "p=$(mktemp /sdcard/Download/.maker-qa.XXXXXXXX); "
-                 """trap 'rm -f "$p"' EXIT; """
-                 f"""printf '%s' {probe} > "$p"; cat "$p" """)
-        result=adb("shell",command,timeout=10)
+        p=f"/sdcard/Download/MakerStorage{probe}.gba"
+        command=(
+            f"umask 077; p={p}; "
+            "if ! mkdir -p /sdcard/Download; then echo DIRECTORY; exit; fi; "
+            'if ! (set -C; : > "$p"); then echo CREATE; exit; fi; '
+            """trap 'rm -f "$p"' EXIT; """
+            f"""if ! printf '%s' {probe} > "$p"; then echo WRITE; exit; fi; """
+            'if ! observed=$(cat "$p"); then echo READ; exit; fi; '
+            'if ! rm -f "$p"; then echo CLEANUP; exit; fi; '
+            """trap - EXIT; printf '%s' "$observed" """
+        )
+        result=adb("shell",command,timeout=10).strip()
+    except subprocess.TimeoutExpired:
+        return "Downloads shell operation timed out"
     except UI_ERRORS:
-        return "Downloads write/read unavailable"
-    return "ready" if result==probe else "Downloads round-trip mismatch"
+        return "Downloads shell unavailable"
+    if result==probe:
+        return "ready"
+    return {
+        "DIRECTORY":"Downloads directory unavailable",
+        "CREATE":"Downloads no-clobber creation unavailable",
+        "WRITE":"Downloads write unavailable",
+        "READ":"Downloads read unavailable",
+        "CLEANUP":"Downloads probe cleanup unavailable",
+    }.get(result,"Downloads round-trip mismatch")
 
 def require_guest_phase(label, probe, wanted, seconds):
     end=time.monotonic()+seconds

@@ -5,7 +5,9 @@ import hashlib
 import importlib.util
 import io
 from pathlib import Path
+import shlex
 import subprocess
+import tempfile
 import sys
 from types import SimpleNamespace
 from unittest.mock import patch
@@ -103,13 +105,36 @@ with patch.object(m.uuid,"uuid4",return_value=SimpleNamespace(hex="a"*32)):
     with patch.object(m,"adb",side_effect=["2000","0","RUNNING_UNLOCKED","a"*32]) as adb:
         assert m.guest_downloads_observation()=="ready"
         shell=adb.call_args.args[-1]
-        assert "mkdir -p /sdcard/Download" in shell and "trap " in shell and "EXIT" in shell
+        assert "mkdir -p /sdcard/Download" in shell
+        assert "MakerStorage" + "a"*32 + ".gba" in shell
+        assert "mktemp" not in shell and "set -C" in shell and "trap " in shell
+        # Run the exact generated command against an ordinary local shell;
+        # substitute only the test root, without requiring ADB or the guest.
+        with tempfile.TemporaryDirectory() as storage:
+            target=Path(storage)/("MakerStorage"+"a"*32+".gba")
+            probe_command=shell.replace("/sdcard/Download",shlex.quote(storage))
+            subprocess.run(["sh","-c",probe_command],check=True,capture_output=True)
+            assert not target.exists()
+            target.write_text("untouched")
+            refused=subprocess.run(["sh","-c",probe_command],check=True,capture_output=True,text=True)
+            assert refused.stdout.strip()=="CREATE" and target.read_text()=="untouched"
     with patch.object(m,"adb",side_effect=["2000","0","RUNNING_LOCKED"]) as adb:
         assert m.guest_downloads_observation()=="test user not unlocked" and adb.call_count==3
     with patch.object(m,"adb",side_effect=["2000","0","RUNNING_UNLOCKED","wrong"]):
         assert m.guest_downloads_observation()=="Downloads round-trip mismatch"
     with patch.object(m,"adb",side_effect=["2000","0","RUNNING_UNLOCKED",RuntimeError("read-only mount")]):
-        assert m.guest_downloads_observation()=="Downloads write/read unavailable"
+        assert m.guest_downloads_observation()=="Downloads shell unavailable"
+    with patch.object(m,"adb",side_effect=["2000","0","RUNNING_UNLOCKED",subprocess.TimeoutExpired("storage",10)]):
+        assert m.guest_downloads_observation()=="Downloads shell operation timed out"
+    for output,diagnostic in [
+        ("DIRECTORY","Downloads directory unavailable"),
+        ("CREATE","Downloads no-clobber creation unavailable"),
+        ("WRITE","Downloads write unavailable"),
+        ("READ","Downloads read unavailable"),
+        ("CLEANUP","Downloads probe cleanup unavailable"),
+    ]:
+        with patch.object(m,"adb",side_effect=["2000","0","RUNNING_UNLOCKED",output+"\r\n"]):
+            assert m.guest_downloads_observation()==diagnostic
 
 dest="/sdcard/Download/MakerBattery0123456789.gba"
 data=m.rom()

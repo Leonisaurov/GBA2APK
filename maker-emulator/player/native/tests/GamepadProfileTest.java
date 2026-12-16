@@ -62,14 +62,21 @@ public final class GamepadProfileTest {
         System.out.println("PASS "+checks+" gamepad checks");
     }
     private static void digitalPadRecognition(){
-        expect(!GamepadProfile.directionalPad(false,()->{throw new AssertionError("not a candidate");}));
-        expect(!GamepadProfile.directionalPad(true,()->new boolean[6]));
-        expect(!GamepadProfile.directionalPad(true,()->new boolean[]{true,false,false,false,false,false}));
-        expect(GamepadProfile.directionalPad(true,()->new boolean[]{true,true,false,false,false,false}));
-        expect(GamepadProfile.directionalPad(true,()->new boolean[]{false,false,false,true,false,true}));
-        expect(!GamepadProfile.directionalPad(true,()->new boolean[]{true,true}));
-        expect(!GamepadProfile.directionalPad(true,()->null));
-        expect(!GamepadProfile.directionalPad(true,()->{throw new IllegalStateException("device removed");}));
+        expect(!GamepadProfile.directionalPad(false,6,()->{throw new AssertionError("not a candidate");}));
+        expect(!GamepadProfile.directionalPad(true,6,()->new boolean[6]));
+        expect(!GamepadProfile.directionalPad(true,6,()->new boolean[]{true,false,false,false,false,false}));
+        expect(GamepadProfile.directionalPad(true,6,()->new boolean[]{true,true,false,false,false,false}));
+        expect(GamepadProfile.directionalPad(true,6,()->new boolean[]{false,false,false,true,false,true}));
+        expect(!GamepadProfile.directionalPad(true,6,()->new boolean[]{true,true}));
+        expect(!GamepadProfile.directionalPad(true,6,()->null));
+        expect(!GamepadProfile.directionalPad(true,6,()->{throw new IllegalStateException("device removed");}));
+        boolean[] numbered=new boolean[22];
+        numbered[6]=true;
+        expect(!GamepadProfile.directionalPad(true,22,()->numbered));
+        numbered[21]=true;
+        expect(GamepadProfile.directionalPad(true,22,()->numbered));
+        expect(!GamepadProfile.directionalPad(true,6,()->numbered));
+        expect(!GamepadProfile.directionalPad(true,1,()->{throw new AssertionError("impossible probe");}));
         System.out.println("PASS digital pad recognition requires two independent Android button capabilities");
     }
     private static void directionalCalibrationPrecision(){

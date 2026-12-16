@@ -699,7 +699,7 @@ public final class DirectLinkTlsReconnectProbe {
     /** Use the supplied owner clock, not a wall-clock sleep, to hit the exact deadline. */
     private static void silentPeerDeadline(KeyManagerFactory keys,X509Certificate cert,
                                             ExecutorService workers,AtomicInteger approvals,
-                                            String left,String right)throws Exception{
+                                            String left,String right,boolean wrongRound)throws Exception{
         int initial=approvals.get();
         long[] cores={open(left),open(right)};
         DirectLinkOwner[] owners={new DirectLinkOwner(),new DirectLinkOwner()};
@@ -726,9 +726,25 @@ public final class DirectLinkTlsReconnectProbe {
                 long frozen=cycles(cores[0]);
                 check(!host.isClosed()&&!guest.isClosed()&&(read(cores[0],SIOCNT,2)&0x80)!=0,
                         "the transport and native pending clock remain live before the deadline");
+                if(wrongRound){
+                    Field incoming=DirectLanWire.class.getDeclaredField("incoming");
+                    incoming.setAccessible(true);
+                    BlockingQueue<?> queue=(BlockingQueue<?>)incoming.get(host);
+                    check(queue.isEmpty(),"no unread real answers");
+                    check(guest.send(new DirectLanWire.Event(DirectLinkOwner.ANSWER,1,2,0x2468,0)),
+                            "send the wrong-round answer over authenticated TLS");
+                    until=System.nanoTime()+TimeUnit.SECONDS.toNanos(3);
+                    while(queue.isEmpty()&&System.nanoTime()<until)Thread.sleep(1);
+                    check(queue.size()==1,"wrong-round answer delivered before timeout");
+                }
                 check(owners[0].render(cores[0],1,pixels[0],offeredAt+1499)==DirectLinkOwner.PENDING
                         &&cycles(cores[0])==frozen&&stateSave(cores[0])==5,
                         "at 1499 ms the native CPU and save lock must still be parked");
+                if(wrongRound){
+                    Field incoming=DirectLanWire.class.getDeclaredField("incoming");
+                    incoming.setAccessible(true);
+                    check(((BlockingQueue<?>)incoming.get(host)).isEmpty(),"wrong round was consumed, not left queued");
+                }
                 check(owners[0].render(cores[0],1,pixels[0],offeredAt+1500)==DirectLinkOwner.SOLO
                         &&owners[0].status().startsWith("El cable no respondió"),
                         "the exact 1500 ms deadline must report a silent cable, not peer EOF");
@@ -749,7 +765,8 @@ public final class DirectLinkTlsReconnectProbe {
                 check(approvals.get()==initial+2&&!host.isClosed()&&!guest.isClosed(),
                         "a fresh transfer needed independent consent and stayed connected");
             }
-            System.out.println("PASS exact TLS+JNI silent peer deadline: parked through 1499 ms, canceled at 1500 ms, fresh transfer succeeds");
+            System.out.println(wrongRound ? "PASS exact TLS+JNI wrong-round answer does not advance or extend the native clock"
+                    : "PASS exact TLS+JNI silent peer deadline: parked through 1499 ms, canceled at 1500 ms, fresh transfer succeeds");
         }finally{
             for(int side=0;side<2;side++){
                 owners[side].stop();if(cores[side]!=0)close(cores[side]);
@@ -1042,7 +1059,8 @@ public final class DirectLinkTlsReconnectProbe {
             classicReadyHalfClose(keys,cert,workers,approvals,args[16],args[17]);
             classicCutThenFreshLan(keys,cert,workers,approvals,args[16],args[17]);
             slotFilesSurviveLiveLink(keys,cert,workers,approvals,args[14],args[15]);
-            silentPeerDeadline(keys,cert,workers,approvals,args[18],args[19]);
+            silentPeerDeadline(keys,cert,workers,approvals,args[18],args[19],false);
+            silentPeerDeadline(keys,cert,workers,approvals,args[18],args[19],true);
             queuedAnswerAtDeadline(keys,cert,workers,approvals,args[20],args[21]);
             orderedExitAfterAnswer(keys,cert,workers,approvals,args[22],args[23]);
             refuseSecondWireWhileClockParked(keys,cert,workers,approvals,args[24],args[25]);

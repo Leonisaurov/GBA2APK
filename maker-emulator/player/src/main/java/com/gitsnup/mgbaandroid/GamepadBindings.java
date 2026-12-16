@@ -34,7 +34,13 @@ final class GamepadBindings {
     }
     private static final int[] DIGITAL_PAD_BUTTONS={
         KeyEvent.KEYCODE_BUTTON_A,KeyEvent.KEYCODE_BUTTON_B,KeyEvent.KEYCODE_BUTTON_X,
-        KeyEvent.KEYCODE_BUTTON_Y,KeyEvent.KEYCODE_BUTTON_L1,KeyEvent.KEYCODE_BUTTON_R1
+        KeyEvent.KEYCODE_BUTTON_Y,KeyEvent.KEYCODE_BUTTON_L1,KeyEvent.KEYCODE_BUTTON_R1,
+        // Generic HID buttons are explicit controller keys too, but do not
+        // imply any default GBA layout. Users can remap them in the editor.
+        KeyEvent.KEYCODE_BUTTON_1,KeyEvent.KEYCODE_BUTTON_2,KeyEvent.KEYCODE_BUTTON_3,KeyEvent.KEYCODE_BUTTON_4,
+        KeyEvent.KEYCODE_BUTTON_5,KeyEvent.KEYCODE_BUTTON_6,KeyEvent.KEYCODE_BUTTON_7,KeyEvent.KEYCODE_BUTTON_8,
+        KeyEvent.KEYCODE_BUTTON_9,KeyEvent.KEYCODE_BUTTON_10,KeyEvent.KEYCODE_BUTTON_11,KeyEvent.KEYCODE_BUTTON_12,
+        KeyEvent.KEYCODE_BUTTON_13,KeyEvent.KEYCODE_BUTTON_14,KeyEvent.KEYCODE_BUTTON_15,KeyEvent.KEYCODE_BUTTON_16
     };
     static boolean isPad(InputDevice device) {
         if(device==null)return false;
@@ -44,7 +50,7 @@ final class GamepadBindings {
         // source bit. Do not treat plain arrows/center as a physical pad.
         return GamepadProfile.directionalPad(device.supportsSource(InputDevice.SOURCE_DPAD)
             && !device.isVirtual() && !device.supportsSource(InputDevice.SOURCE_HDMI),
-            ()->device.hasKeys(DIGITAL_PAD_BUTTONS));
+            DIGITAL_PAD_BUTTONS.length,()->device.hasKeys(DIGITAL_PAD_BUTTONS));
     }
     static boolean eligible(KeyEvent e) {
         int key=e.getKeyCode();

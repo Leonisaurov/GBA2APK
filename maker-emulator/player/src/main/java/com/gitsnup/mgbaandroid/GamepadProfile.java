@@ -44,12 +44,12 @@ final class GamepadProfile {
         return fallback;
     }
     /** A physical D-pad-only HID is a pad only with independent gamepad button capabilities. */
-    static boolean directionalPad(boolean candidate,java.util.function.Supplier<boolean[]> inspectButtons){
-        if(!candidate)return false;
+    static boolean directionalPad(boolean candidate,int expectedButtons,java.util.function.Supplier<boolean[]> inspectButtons){
+        if(!candidate||expectedButtons<2)return false;
         final boolean[] buttons;
         try{buttons=inspectButtons.get();}
         catch(RuntimeException vanished){return false;} // Android can retire the handle during the query.
-        if(buttons==null||buttons.length!=6)return false;
+        if(buttons==null||buttons.length!=expectedButtons)return false;
         int found=0;
         for(boolean button:buttons)if(button&&++found==2)return true;
         return false;

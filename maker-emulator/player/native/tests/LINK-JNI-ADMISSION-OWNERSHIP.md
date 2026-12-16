@@ -73,3 +73,10 @@ locks, and no contender callback fires. The original exchange still
 completes with its exact words and serial IRQ on each core. Closing it
 voluntarily restores save/state access. This simulates competing local
 admission attempts, not physical Wi-Fi, Bluetooth or USB detection.
+
+The silent deadline control also runs with one authenticated TLS ANSWER for
+the wrong round arriving at 1499 ms. The real transport queues it, the owner
+consumes it, and neither the native cycle counter nor save lock moves. At
+1500 ms the pending transfer is canceled normally, without word or IRQ;
+a separately approved fresh wire then exchanges words on the same cores.
+This is a protocol-level host test, not a radio recovery claim.
