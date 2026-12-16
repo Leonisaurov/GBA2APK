@@ -169,4 +169,50 @@ function proveOwnedTailDispatch(rom, start, end, {
     return null;
 }
 
-module.exports = { proveOwnedReturn, proveOwnedInitialization, proveOwnedTailDispatch };
+// Join a validated factory return to a validated tail consumer. This local
+// proof is scoped to the exact BL entry and return continuation: callers must
+// still demonstrate how that entry is reached and account for other entries
+// and asynchronous effects before lowering a real dispatch site.
+function proveOwnedCallToTailDispatch(rom, start, end, {
+    consumer, consumerEnd, proveFactory, slot, allowAddressPoint, allowTarget,
+}) {
+    if (![start, end, consumer, consumerEnd].every(Number.isInteger) ||
+        start < 0xc0 || ((start | end | consumer | consumerEnd) & 1) ||
+        end - start < 4 || end - start > 32 || end > rom.length ||
+        consumer < 0xc0 || consumerEnd <= consumer || consumerEnd > rom.length ||
+        consumer < end && consumerEnd > start || typeof proveFactory !== "function") return null;
+
+    const hi = rom.readUInt16LE(start), lo = rom.readUInt16LE(start + 2);
+    if ((hi & 0xf800) !== 0xf000 || (lo & 0xf800) !== 0xf800) return null;
+    const continuation = start + 4;
+    const factory = continuation + ((hi << 21) >> 9) + 2 * (lo & 2047);
+    if (factory < 0xc0 || factory + 2 > rom.length ||
+        factory >= start && factory < end ||
+        factory >= consumer && factory < consumerEnd) return null;
+    // After BL only r0 carries the newly returned receiver. MOV/LSL #0 are
+    // allowed as value copies; all memory access, unknown operations and
+    // conditional control flow (which could use updated flags) are refused.
+    const r = Array(13).fill(false);
+    r[0] = true;
+    let destination = end;
+    for (let p = continuation; p < end; p += 2) {
+        const op = rom.readUInt16LE(p), rd = op & 7, rs = (op >> 3) & 7;
+        if ((op & 0xffc0) === 0) {
+            r[rd] = r[rs];
+        } else if ((op & 0xff00) === 0x4600) {
+            const d = rd | ((op >> 4) & 8), a = (op >> 3) & 15;
+            if (d >= 13 || a >= 13) return null;
+            r[d] = r[a];
+        } else if ((op & 0xf800) === 0xe000 && p + 2 === end) {
+            destination = p + 4 + ((op << 21) >> 20);
+        } else return null;
+    }
+    if (!r[0] || destination !== consumer) return null;
+    const publication = proveFactory({ factory, call: start, continuation });
+    const dispatch = proveOwnedTailDispatch(rom, consumer, consumerEnd, {
+        publication, slot, allowAddressPoint, allowTarget,
+    });
+    return dispatch ? { factory, continuation, consumer, ...dispatch } : null;
+}
+
+module.exports = { proveOwnedReturn, proveOwnedInitialization, proveOwnedTailDispatch, proveOwnedCallToTailDispatch };

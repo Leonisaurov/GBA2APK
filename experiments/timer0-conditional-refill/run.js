@@ -10,7 +10,8 @@ const extraLandingNop=process.env.EXTRA_LANDING_NOP==="1";
 const badSuffix=process.env.PARTIAL_SUFFIX_CONTROL||"";
 const probeBoundary=process.env.PROBE_BOUNDARY_REFILL==="1";
 const fetchBoundary=process.env.FETCH_BOUNDARY_CONTROL||"";
-assert(!fetchBoundary||(["interior","aligned","crossing"].includes(fetchBoundary)
+const straddle=fetchBoundary==="straddle";
+assert(!fetchBoundary||(["interior","aligned","crossing","straddle"].includes(fetchBoundary)
     &&backward&&!wide&&!extraLandingNop&&!badSuffix),"fetch boundary needs a bounded backward witness");
 assert(!probeBoundary||fetchBoundary,"probe requires a boundary witness");
 assert(!badSuffix||((badSuffix==="arm"||badSuffix==="thumb")&&backward&&!wide&&!extraLandingNop),
@@ -32,7 +33,7 @@ for(const condition of conditions)for(const work of [2,10]){
     const width=thumb?2:4;
     if(fetchBoundary){
         const page=(vectors.length/2+1)*0x20000;
-        p=page+(fetchBoundary==="interior"?0x400:fetchBoundary==="crossing"?-4*width:0);
+        p=page+(fetchBoundary==="interior"?0x400:fetchBoundary==="crossing"?-4*width:straddle?-width:0);
     }
     const before=p;
     if(backward)p+=4*width;
@@ -138,8 +139,14 @@ if(fetchBoundary){
         fs.readFileSync(file,"utf8").matchAll(/g\.observed(Arm|Thumb)Branch\((0x[0-9a-f]+), (0x[0-9a-f]+)\);/g),
         ([,isa,source,target])=>[isa,Number(source),Number(target)].join(":"))));
     assert.equal(boundaryBranches.length,32,"two branch witnesses at each of 16 locations");
-    for(const {isa,source,target} of boundaryBranches)
+    for(const {isa,source,target} of boundaryBranches){
         assert(emitted.has([isa,source,target].join(":")),"the compiler emitted the hook; only runtime can fence it");
+        if(straddle){
+            const w=isa==="Arm"?4:2, align=0x1ffff;
+            assert(source>target?(target&align)===0x20000-w:(source&align)===0&&(target&align)!==0);
+            assert.equal(((target^(target+w))&~align)!==0,source>target,"only conditional target fetch slots straddle");
+        }
+    }
 }
 const report=JSON.parse(fs.readFileSync(audit,"utf8"));
 assert.equal(report.findings.missingStaticEdges,0,"fixture has no missing static edges");
@@ -199,9 +206,13 @@ for(const {wait,bank,args,stock} of runs){
             // landing's nonsequential fee (first - next), not the fee for
             // fetching that upcoming read. At an aligned landing only the
             // conditional charge is fenced; crossing fences both charges.
-            const missing=fetchBoundary==="aligned"?refill-(first-next):
+            // A straddling conditional's second slot is on the next page.
+            // Stock still aggregates from the first target region. The fenced
+            // Java execution credits the page-entry accounting at the rejoin;
+            // keep this as a differential, not an admitted timing rule.
+            const missing=straddle?refill-2*(first-next):fetchBoundary==="aligned"?refill-(first-next):
                 fetchBoundary==="crossing"?2*refill-(first-next):0;
-            assert.equal(diff,v.taken&&!probeBoundary?missing:0,"exact boundary charge "+JSON.stringify({...v,wait,bank}));
+            assert.equal(diff,v.taken&&(straddle||!probeBoundary)?missing:0,"exact boundary charge "+JSON.stringify({...v,wait,bank}));
             assert(y>x,"the boundary fence does not collapse observations");
         }
         const k=[v.thumb?"Thumb":"ARM",v.taken?"taken":"not-taken"].join("/");
@@ -211,7 +222,7 @@ for(const {wait,bank,args,stock} of runs){
     }
 }
 if(fetchBoundary){
-    assert.equal(mismatch,fetchBoundary==="interior"||probeBoundary?0:backwardPairs);
+    assert.equal(mismatch,fetchBoundary==="interior"||probeBoundary&&!straddle?0:backwardPairs);
     console.log("GBA_TIMER_FETCH_BOUNDARY_CONTROL_OK",fetchBoundary,vectors.length*runs.length,
         "guarded taken intervals:",mismatch);
 }
