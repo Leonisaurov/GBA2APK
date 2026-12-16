@@ -22,7 +22,7 @@ inject("const conditionalBlocks=new Set(), conditionalTargets=new Set();",`
     traceCount.n++;
   };
   const conditionalBlocks=new Set(), conditionalTargets=new Set();`);
-inject("if(!branch||branch.dest<=pc||!owners.has(branch.dest|isa))continue;",`
+inject("if(!branch||branch.dest===pc||!owners.has(branch.dest|isa))continue;",`
       if(branch&&branch.dest<pc){
         const owner=owners.get(branch.dest|isa);
         const actual=lower(b.lines[i+(isa?1:2)]||"",b.key).trim();
@@ -31,7 +31,7 @@ inject("if(!branch||branch.dest<=pc||!owners.has(branch.dest|isa))continue;",`
           exactLowering:actual===branch.code,backwardBranches:1,refillGate:"forward-only"});
         else existing.backwardBranches++;
       }
-      if(!branch||branch.dest<=pc||!owners.has(branch.dest|isa))continue;`);
+      if(!branch||branch.dest===pc||!owners.has(branch.dest|isa))continue;`);
 inject("if(!ok||parts.length<3||parts.length>40){out.push(b);continue;}",`
     if(!ok||parts.length<3||parts.length>40){
       traceRow(b,{cut:"block-shape",parts:parts.length});out.push(b);continue;
@@ -41,14 +41,13 @@ inject("const bounds=new Set([0,parts.length]);\n    for(let j=0;j<parts.length&
     for(let j=0;j<parts.length&&ok;j++){
       lastPart=parts[j].at;
       const p=parts[j],off=p.at-ROM`);
-inject("    if(!ok||cuts.length<3||cuts.slice(1,-1).some(j=>keys.has(parts[j].at|isa))){\n      out.push(b);continue;\n    }\n    for(let i=1;i<cuts.length;i++){\n      const begin=",`
+inject("    if(!ok||cuts.length<3||cuts.slice(1,-1).some(j=>keys.has(parts[j].at|isa))){\n      out.push(b);continue;\n    }\n    for(const part of parts){",`
     if(!ok||cuts.length<3||cuts.slice(1,-1).some(j=>keys.has(parts[j].at|isa))){
       traceRow(b,{cut:!ok?"instruction-shape":cuts.length<3?"no-read-cut":"owned-cut",
         at:lastPart,overlap:join>0?parts[join]?.at??null:null,conditionalRefill});
       out.push(b);continue;
     }
     traceRow(b,{cut:"admitted",conditionalRefill});
-    for(let i=1;i<cuts.length;i++){
-      const begin=`);
+    for(const part of parts){`);
 mod._compile(source,file);
 require.cache[file]=mod;

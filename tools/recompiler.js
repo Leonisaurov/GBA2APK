@@ -386,6 +386,7 @@ const irqScalarBoundaries=process.argv.includes("--irq-scalar-boundaries");
 const irqTimerMmioBoundaries=process.argv.includes("--irq-timer-mmio-boundaries");
 const observeArmCallRefill=process.argv.includes("--observe-arm-call-refill");
 const observeArmBranchRefill=process.argv.includes("--observe-arm-branch-refill");
+const observeBackwardBranchRefill=process.argv.includes("--observe-backward-branch-refill");
 const observeThumbBranchRefill=process.argv.includes("--observe-thumb-branch-refill");
 const observeHalfwordBusTiming=process.argv.includes("--observe-halfword-bus-timing");
 const observeHalfwordBoundaries=process.argv.includes("--observe-halfword-boundaries");
@@ -394,6 +395,8 @@ if(mixedTimerPrefix&&!irqTimerMmioBoundaries)
   throw Error("--irq-mixed-timer-prefix requiere --irq-timer-mmio-boundaries");
 const scopeArg=process.argv.indexOf("--experimental-scoped-leaf");
 const iwramByteCopyTiming=process.argv.includes("--iwram-byte-copy-timing");
+if(observeBackwardBranchRefill&&!(observeArmBranchRefill||observeThumbBranchRefill))
+  throw Error("--observe-backward-branch-refill requiere refill de rama ARM o Thumb");
 if(observeArmCallRefill&&!observeArmBranchRefill)
   throw new Error("--observe-arm-call-refill requiere --observe-arm-branch-refill");
 if((observeThumbBranchRefill||observeArmBranchRefill)&&!observeHalfwordBusTiming)
@@ -6175,7 +6178,7 @@ ${musicSource}
   if(wramAdmitted)blocks.splice(0,blocks.length,...wramPlan.blocks);
   const rootedFastSetStage=rootedFastSetCli?.stage(rom,blocks);
   require("./java_backend")(javaDir, rom, entryTarget, blocks, noCartridge, cartFetchTiming,
-    !!(stackFlashLoops&&stackFlashLoops.kinds.size),stringResources,scopedStrings.copies,cpuCheckpoints,irqScalarBoundaries,irqTimerMmioBoundaries,experimentalLeaf,mixedTimerPrefix,wramAdmitted,workramBeatAccounting,strictHighCpuReads,observeHalfwordBoundaries,observeHalfwordBusTiming,observeThumbBranchRefill,observeArmBranchRefill,observeArmCallRefill,sram32);
+    !!(stackFlashLoops&&stackFlashLoops.kinds.size),stringResources,scopedStrings.copies,cpuCheckpoints,irqScalarBoundaries,irqTimerMmioBoundaries,experimentalLeaf,mixedTimerPrefix,wramAdmitted,workramBeatAccounting,strictHighCpuReads,observeHalfwordBoundaries,observeHalfwordBusTiming,observeThumbBranchRefill,observeArmBranchRefill,observeArmCallRefill,sram32,observeBackwardBranchRefill);
   if(wramAdmitted)rootedWram.emitRegistration(javaDir,wramPlan);
   if(quietModule){
     const programFile=path.join(javaDir,"Program.java");

@@ -6,6 +6,8 @@ const run=(bin,args)=>execFileSync(bin,args,{encoding:"utf8",cwd:root,timeout:90
 const java=process.env.JAVA_HOME?path.join(process.env.JAVA_HOME,"bin/java"):"java";
 const wide=process.env.ALL_CONDITIONS==="1",backward=process.env.BACKWARD==="1";
 const skip=Number(process.env.SKIP_INSTRUCTIONS||"1");
+const extraLandingNop=process.env.EXTRA_LANDING_NOP==="1";
+assert(!extraLandingNop||(backward&&!wide),"extra landing instruction is a bounded rejection fixture");
 assert([1,3,7].includes(skip)&&(!backward||skip===1),"unsupported skip width");
 const rom=Buffer.alloc(wide?0x10000:0x4000,255),vectors=[],cart=path.join(tmp,"synth.gba"),list=path.join(tmp,"vectors");
 rom[0xb2]=0x96;rom.writeUInt32LE(0xea00002e,0);rom.writeUInt32LE(0xeafffffe,0xc0);
@@ -37,6 +39,7 @@ for(const condition of conditions)for(const work of [2,10]){
         // The earlier target is visited once, then jumps to the observation.
         p=before;
         emit(0xe3a0405a,0x245a);
+        if(extraLandingNop)nop();
         const skip=signedWords(readAgain,p);
         emit((0xea000000|(skip&0xffffff))>>>0,0xe000+(skip&0x7ff));
         p=readAgain;
@@ -57,10 +60,13 @@ const runs=[0,4,16].flatMap(wait=>[0x02000000,0x03000000].map(bank=>{
 }));
 const opts=["--cart-fetch-timing","--observe-halfword-boundaries","--observe-halfword-bus-timing",
     ...(process.env.DISABLE_REFILL==="1"?[]:["--observe-thumb-branch-refill","--observe-arm-branch-refill","--observe-arm-call-refill"])];
+const admitBackward=process.env.ADMIT_BACKWARD_REFILL==="1";
+assert(!admitBackward||(backward&&process.env.DISABLE_REFILL!=="1"),"backward admission requires backward witness/refill");
+if(admitBackward)opts.push("--observe-backward-branch-refill");
 const generated=path.join(tmp,"gen"),classes=path.join(tmp,"classes");
 const audit=path.join(tmp,"audit.json");
 const traceGates=process.env.TRACE_BACKWARD_GATES==="1";
-assert(!traceGates||(backward&&!wide&&process.env.DISABLE_REFILL!=="1"),"trace requires the bounded backward witness");
+assert(!traceGates||(backward&&!wide&&!admitBackward&&process.env.DISABLE_REFILL!=="1"),"trace requires the bounded backward witness");
 const translation=run(process.execPath,[...(traceGates?["--require",path.join(__dirname,"trace-gates.js")]:[]),
     "tools/recompiler.js",cart,"2048","--profile",profile,"--audit",audit,
     "--java-dir",generated,"--no-cartridge",...opts]);
@@ -80,17 +86,21 @@ if(traceGates){
         assert(row.overlap>row.branch,"a canonical owner overlaps the fallthrough suffix");
         console.log(prefix+JSON.stringify(row));
     }
+}
+if(traceGates||extraLandingNop&&admitBackward){
     const plain=path.join(tmp,"gen-plain"),plainAudit=path.join(tmp,"audit-plain.json");
     const defaultOutput=run(process.execPath,["tools/recompiler.js",cart,"2048","--profile",profile,
-        "--audit",plainAudit,"--java-dir",plain,"--no-cartridge",...opts]);
-    assert(!defaultOutput.includes(prefix),"default output has no gate trace");
+        "--audit",plainAudit,"--java-dir",plain,"--no-cartridge",
+        ...opts.filter(flag=>flag!=="--observe-backward-branch-refill")]);
+    assert(!defaultOutput.includes("GBA_TIMER_CUT_GATE "),"default output has no gate trace");
     assert.deepEqual(fs.readFileSync(plainAudit),fs.readFileSync(audit),"trace preserves audit bytes");
     const files=fs.readdirSync(generated).sort();
     assert.deepEqual(fs.readdirSync(plain).sort(),files,"trace preserves Java file list");
     for(const file of files)
         assert.deepEqual(fs.readFileSync(path.join(plain,file)),fs.readFileSync(path.join(generated,file)),
             "trace preserves generated Java bytes: "+file);
-    console.log("GBA_TIMER_CUT_TRACE_NONINTERFERENCE_OK",rows.length);
+    if(traceGates)console.log("GBA_TIMER_CUT_TRACE_NONINTERFERENCE_OK",new Set(vectors.map(v=>v.key)).size);
+    else console.log("GBA_TIMER_BACKWARD_LONG_LANDING_REFUSED_OK",new Set(vectors.map(v=>v.key)).size);
 }
 const report=JSON.parse(fs.readFileSync(audit,"utf8"));
 assert.equal(report.findings.missingStaticEdges,0,"fixture has no missing static edges");
@@ -135,7 +145,7 @@ for(const {wait,bank,args,stock} of runs){
             const peer=wide?group+takenFlags:i^1;
             assert(peer>=0&&vectors[peer].taken&&vectors[peer].key===v.key,"paired backward flags");
             const [sa,sb]=stock[peer],[ja,jb]=guest[peer];
-            const expected=seq+2*refill;
+            const expected=seq+2*refill+(extraLandingNop?seq:0);
             assert.equal((sb-sa)-(b-a),expected,"stock backward taken-path overhead");
             backwardPairs++;
             if((jb-ja)-(y-x)!==expected)backwardPairMismatches++;

@@ -319,12 +319,45 @@ function observedConditional(rom,pc,thumb) {
 // Opt-in cuts around ordinary immediate LDRH, where a live base may resolve
 // to the timer bank. No address speculation: the original read still uses
 // its guest register. Restrict the whole block to recognized scalar forms.
-function observedHalfwordCuts(blocks,rom,observeArmCallRefill,thumbRefill,armRefill){
+function observedHalfwordCuts(blocks,rom,observeArmCallRefill,thumbRefill,armRefill,backwardRefill){
   const owners=new Map(blocks.map(b=>[b.key,b])), keys=new Set(owners.keys()),out=[],ROM=0x08000000;
   if(owners.size!==blocks.length)return blocks.slice();
-  // Limit the additional eligibility rules to exact forward conditionals
-  // and their existing canonical entry. The legacy direct B/BL rules remain.
+  // The legacy direct B/BL rules remain. Backward conditionals additionally
+  // need a separately proved, single-marker landing stub and canonical merge.
   const conditionalBlocks=new Set(), conditionalTargets=new Set();
+  const backwardRejoins=new Map(), admittedLandings=new Set(), admittedSites=new Set();
+  function backwardRejoin(isa,branch,pc){
+    if(!backwardRefill||branch.dest>=pc)return null;
+    const owner=owners.get(branch.dest|isa),width=isa?2:4,off=branch.dest-ROM;
+    if(!owner||owner.aliasOf!==undefined||owner.byteCopyCycles!==undefined||off<0||off+2*width>rom.length)return null;
+    const groups=[];
+    for(const line of owner.lines){
+      const match=/^\s*\/\* (0x[0-9a-f]+):/i.exec(line);
+      if(match)groups.push({pc:Number(match[1]),code:[]});
+      else if(line.trim()){
+        if(groups.length===0)return null;
+        groups.at(-1).code.push(lower(line,owner.key).trim());
+      }
+    }
+    const at=branch.dest+width;
+    if(groups.length!==2||groups[0].pc!==branch.dest||groups[1].pc!==at)return null;
+    const marker=isa?rom.readUInt16LE(off):rom.readUInt32LE(off);
+    const code=groups[0].code.slice();
+    if(!isa&&!isPcSet(code.shift()||"",branch.dest+8))return null;
+    const rd=isa?(marker>>>8)&7:(marker>>>12)&15;
+    if(isa?(marker&0xf800)!==0x2000:((marker&0xffff0f00)>>>0)!==0xe3a00000||rd>=13)return null;
+    const mov=isa?`g.alu(13,${rd},${rd},g.imm(${marker&255},0),true,false,false);`:
+                  `g.alu(13,0,${rd},g.imm(${marker&255},0),false,false,false);`;
+    if(code.length!==1||code[0]!==mov)return null;
+    const jump=groups[1].code.slice();
+    if(!isa&&!isPcSet(jump.shift()||"",at+8))return null;
+    const w=isa?rom.readUInt16LE(off+width):rom.readUInt32LE(off+width);
+    if(isa?(w&0xf800)!==0xe000:(w>>>24)!==0xea)return null;
+    const merge=at+(isa?4+((w<<21)>>20):8+((w<<8)>>6));
+    const target=/^R\[15\] = (0x[0-9a-f]+); if\(g\.endBlock\(\)\)return;$/.exec(jump[0]||"");
+    if(merge<=pc||!owners.has(merge|isa)||jump.length!==1||Number(target?.[1])!==merge)return null;
+    return {merge,landing:owner.key};
+  }
   for(const b of blocks){
     const isa=b.key&1;
     if(!(isa?thumbRefill:armRefill)||b.aliasOf!==undefined||b.byteCopyCycles!==undefined)continue;
@@ -332,11 +365,14 @@ function observedHalfwordCuts(blocks,rom,observeArmCallRefill,thumbRefill,armRef
       const match=/^\s*\/\* (0x[0-9a-f]+):/i.exec(b.lines[i]);
       if(!match)continue;
       const pc=Number(match[1]), branch=observedConditional(rom,pc,isa);
-      if(!branch||branch.dest<=pc||!owners.has(branch.dest|isa))continue;
+      if(!branch||branch.dest===pc||!owners.has(branch.dest|isa))continue;
+      const rejoin=branch.dest<pc?backwardRejoin(isa,branch,pc):null;
+      if(branch.dest<pc&&rejoin===null)continue;
       const actual=lower(b.lines[i+(isa?1:2)]||"",b.key).trim();
       if(actual===branch.code){
         conditionalBlocks.add(b.key);
         conditionalTargets.add(branch.dest|isa);
+        if(rejoin!==null){conditionalTargets.add(rejoin.merge|isa);backwardRejoins.set(pc|isa,rejoin);}
       }
     }
   }
@@ -379,7 +415,7 @@ function observedHalfwordCuts(blocks,rom,observeArmCallRefill,thumbRefill,armRef
           canonicalBytes(b,last.lines).join("\n")!==canonicalBytes(terminal,terminal.lines).join("\n")||owner.aliasOf!==undefined||owner.byteCopyCycles!==undefined||end<=join||
           !isPcSet(a.at(-2)||"",parts[end].at)||a.at(-1)!=="if(g.endBlock())return;"||
           a.slice(0,-2).join("\n")!==suffix.flatMap(part=>canonicalBytes(b,part.lines)).join("\n")||
-          !parts.slice(0,join).some(part=>observedConditional(rom,part.at,isa)?.dest===(owner.key&~1))){out.push(b);continue;}
+          !parts.slice(0,join).some(part=>(observedConditional(rom,part.at,isa)?.dest===(owner.key&~1)||backwardRejoins.get(part.at|isa)?.merge===(owner.key&~1)))){out.push(b);continue;}
       parts.splice(join);
       parts.at(-1).nextCanonical=owner.key&~1;
       canonicalEnd=true;
@@ -400,7 +436,9 @@ function observedHalfwordCuts(blocks,rom,observeArmCallRefill,thumbRefill,armRef
             (linked?Number(branch[1])===p.at+4:branch[1]===undefined);
       }else if(conditionalRefill&&observedConditional(rom,p.at,isa)){
         const branch=observedConditional(rom,p.at,isa);
-        ok=actual===branch.code&&branch.dest>p.at&&keys.has(branch.dest|isa);
+        const backward=backwardRejoins.get(p.at|isa);
+        ok=actual===branch.code&&keys.has(branch.dest|isa)&&
+           (branch.dest>p.at||(backward&&backward.merge===parts.at(-1).nextCanonical));
       }else if(isa){
         if(w===0x46c0){ok=actual==="R[8] = R[8];";continue;}
         if(conditionalRefill&&(w&0xf800)===0x2000){
@@ -435,6 +473,13 @@ function observedHalfwordCuts(blocks,rom,observeArmCallRefill,thumbRefill,armRef
     if(!ok||cuts.length<3||cuts.slice(1,-1).some(j=>keys.has(parts[j].at|isa))){
       out.push(b);continue;
     }
+    for(const part of parts){
+      const backward=backwardRejoins.get(part.at|isa);
+      if(backward&&backward.merge===parts.at(-1).nextCanonical){
+        admittedSites.add(part.at|isa);
+        admittedLandings.add(backward.landing);
+      }
+    }
     for(let i=1;i<cuts.length;i++){
       const begin=cuts[i-1],end=cuts[i],key=parts[begin].at|isa;
       const lines=parts.slice(begin,end).flatMap(p=>p.lines);
@@ -442,6 +487,18 @@ function observedHalfwordCuts(blocks,rom,observeArmCallRefill,thumbRefill,armRef
       else if(canonicalEnd)lines.push(`R[15] = ${hex(parts.at(-1).nextCanonical??next)};`);
       keys.add(key);out.push({...b,key,lines,ninstr:end-begin,observedHalfwordSlice:true});
     }
+  }
+  if(backwardRejoins.size){
+    // No partial timing model: if any discovered path failed the ordinary
+    // scalar/overlap proof, or either shared block was not instrumented,
+    // retain exactly the forward-only emitter for this compilation.
+    const emitted=new Map(out.map(b=>[b.key,b]));
+    for(const [site,{merge,landing}] of backwardRejoins){
+      const key=merge|(landing&1);
+      if(!admittedSites.has(site)||!emitted.get(key)?.observedHalfwordSlice)
+        return observedHalfwordCuts(blocks,rom,observeArmCallRefill,thumbRefill,armRefill,false);
+    }
+    return out.map(b=>admittedLandings.has(b.key)?{...b,observedHalfwordSlice:true}:b);
   }
   return out;
 }
@@ -457,7 +514,7 @@ function workramBeatOperation(rom,off,thumb){
   return kind&&((op>>>16)&15)<13&&((op>>>12)&15)<13&&(op&15)<13?kind:null;
 }
 
-module.exports = function emit(dir, rom, entry, blocks, noCartridge, cartFetchTiming, stackFlashLoops=false,strings=[],stringCopies=[],cpuCheckpoints=false,irqScalarBoundaries=false,irqTimerMmioBoundaries=false,experimentalLeaf=null,mixedTimerPrefix=false,fragmentedThumbEntry=false,workramBeatAccounting=false,strictHighCpuReads=false,observeHalfwordBoundaries=false,observeHalfwordBusTiming=false,observeThumbBranchRefill=false,observeArmBranchRefill=false,observeArmCallRefill=false,sram32=false) {
+module.exports = function emit(dir, rom, entry, blocks, noCartridge, cartFetchTiming, stackFlashLoops=false,strings=[],stringCopies=[],cpuCheckpoints=false,irqScalarBoundaries=false,irqTimerMmioBoundaries=false,experimentalLeaf=null,mixedTimerPrefix=false,fragmentedThumbEntry=false,workramBeatAccounting=false,strictHighCpuReads=false,observeHalfwordBoundaries=false,observeHalfwordBusTiming=false,observeThumbBranchRefill=false,observeArmBranchRefill=false,observeArmCallRefill=false,sram32=false,observeBackwardBranchRefill=false) {
   if(fragmentedThumbEntry&&(!noCartridge||experimentalLeaf))throw Error("Registro WRAM requiere Java ordinario sin cartucho");
   if(mixedTimerPrefix&&!irqTimerMmioBoundaries)throw Error("Prefijo mixto requiere límites de temporizador");
   if(experimentalLeaf&&irqTimerMmioBoundaries)throw Error("No se pueden combinar ambos modos experimentales");
@@ -467,6 +524,8 @@ module.exports = function emit(dir, rom, entry, blocks, noCartridge, cartFetchTi
     throw Error("Límites de media palabra requieren Java sin cartucho y una partición independiente");
   if(observeHalfwordBusTiming&&(!observeHalfwordBoundaries||workramBeatAccounting||strictHighCpuReads))
     throw Error("Costo observado requiere límites de media palabra, sin otro modelo de bus");
+  if(observeBackwardBranchRefill&&!(observeArmBranchRefill||observeThumbBranchRefill))
+    throw Error("Refill condicional hacia atrás requiere refill ARM o Thumb");
   if(observeArmCallRefill&&!observeArmBranchRefill)
     throw Error("Refill BL requiere refill de rama ARM");
   if((observeThumbBranchRefill||observeArmBranchRefill)&&!observeHalfwordBusTiming)
@@ -474,7 +533,7 @@ module.exports = function emit(dir, rom, entry, blocks, noCartridge, cartFetchTi
   fs.mkdirSync(dir, {recursive:true});
   if (fs.readdirSync(dir).some(n => n === "Program.java" || /^JavaBlock\d+\.java$/.test(n)))
     throw Error("Use an empty directory for --java-dir");
-  const sorted = (observeHalfwordBoundaries?observedHalfwordCuts(blocks,rom,observeArmCallRefill,observeThumbBranchRefill,observeArmBranchRefill):irqTimerMmioBoundaries?irqTimerMmioCuts(blocks,rom,mixedTimerPrefix):irqScalarBoundaries?irqScalarCuts(blocks,rom):blocks.slice()).sort((a,b) => (a.key>>>0) - (b.key>>>0));
+  const sorted = (observeHalfwordBoundaries?observedHalfwordCuts(blocks,rom,observeArmCallRefill,observeThumbBranchRefill,observeArmBranchRefill,observeBackwardBranchRefill):irqTimerMmioBoundaries?irqTimerMmioCuts(blocks,rom,mixedTimerPrefix):irqScalarBoundaries?irqScalarCuts(blocks,rom):blocks.slice()).sort((a,b) => (a.key>>>0) - (b.key>>>0));
   const groups = [];
   for (let i=0;i<sorted.length;i+=128) groups.push(sorted.slice(i,i+128));
   let privateShard=null;

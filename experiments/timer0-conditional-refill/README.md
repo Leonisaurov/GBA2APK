@@ -97,3 +97,25 @@ branch before splitting the reads. In all 16 blocks a separate canonical owner
 also begins in the fallthrough suffix. A future experimental admission rule
 must verify how that suffix is reused, not just enable backward directions or
 change cycle constants. This trace does not claim Timer0 timing parity.
+
+### Opt-in backward rejoin subset
+
+`BACKWARD=1 ADMIT_BACKWARD_REFILL=1 ALL_CONDITIONS=1 EXPECT_EXACT=1 bash check.sh MGBA_SRC MGBA_STATIC_BUILD`
+exercises the explicitly experimental `--observe-backward-branch-refill`
+flag. This flag is off by default. It recognizes a backward conditional with an
+exact immediate-marker landing instruction, a plain direct forward jump to
+the shared read, and an independently verified canonical fallthrough suffix.
+Both taken branches charge their refill using the existing quiet-ROM timing
+guards. No ordinary CPU timing mode is changed.
+
+The lifter count excludes a terminating direct jump, so the landing proof
+counts and verifies actual instruction annotations and lowered bodies, not
+the lifter's accounting count. ARM/Thumb spelling of the same target address
+is normalized numerically. A missing shared slice causes fallback to the
+existing forward-only path rather than a partial backward timing model.
+
+`BACKWARD=1 ADMIT_BACKWARD_REFILL=1 EXTRA_LANDING_NOP=1 bash check.sh MGBA_SRC MGBA_STATIC_BUILD`
+verifies that a different landing shape is rejected: generated Java and
+audit bytes match the no-flag translation, and the stock oracle still sees
+the extra taken-path fetch. Remaining shapes, real loops, interrupts,
+contention and physical hardware are outside this proof.
