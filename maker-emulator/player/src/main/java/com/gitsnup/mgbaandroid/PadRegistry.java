@@ -51,14 +51,14 @@ final class PadRegistry {
         return true;
     }
     boolean used(Pad p){return p!=null&&p==used;}
-    boolean note(int id,String descriptor,Runnable reconcile){
+    boolean note(int id,String descriptor,String name,Runnable reconcile){
         Pad current=connected.get(id);
-        if(current==null||!current.descriptor.equals(descriptor))reconcile.run();
-        return note(id,descriptor);
+        if(current==null||!current.matchesCurrent(descriptor,name))reconcile.run();
+        return note(id,descriptor,name);
     }
-    boolean note(int id,String descriptor){
+    boolean note(int id,String descriptor,String name){
         Pad p=connected.get(id);
-        if(p==null||!p.descriptor.equals(descriptor)||p==used)return false;
+        if(p==null||!p.matchesCurrent(descriptor,name)||p==used)return false;
         used=p;return true;
     }
 }

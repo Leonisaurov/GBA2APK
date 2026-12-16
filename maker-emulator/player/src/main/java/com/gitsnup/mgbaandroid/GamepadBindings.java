@@ -79,13 +79,13 @@ final class GamepadBindings {
         }else if(list!=null&&list.isShowing())drawList();
     }
     void used(InputDevice d){
-        if(!foreground||!visible(d))return;
-        boolean changed=registry.note(d.getId(),d.getDescriptor(),()->{
-            // First input can beat a listener callback. Trust the manager's
-            // current snapshot, never add solely from the input event.
-            InputDevice live=manager==null?null:manager.getInputDevice(d.getId());
-            if(visible(live)&&d.getDescriptor().equals(live.getDescriptor()))refresh(-1);
-        });
+        if(!foreground||!visible(d)||manager==null)return;
+        // The queued event can predate Android's current device record.
+        // Verify the current record even if the old chooser row still exists.
+        InputDevice live=manager.getInputDevice(d.getId());
+        PadRegistry.Pad reported=new PadRegistry.Pad(d.getId(),d.getDescriptor(),d.getName());
+        if(!ownsEvent(reported,live,d.getId()))return;
+        boolean changed=registry.note(d.getId(),d.getDescriptor(),d.getName(),()->refresh(-1));
         if(changed&&list!=null&&list.isShowing())drawList();
     }
     String summary(){

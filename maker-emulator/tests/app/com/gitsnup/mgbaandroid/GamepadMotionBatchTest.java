@@ -197,31 +197,31 @@ public final class GamepadMotionBatchTest {
         PadRegistry.Pad digital=new PadRegistry.Pad(8,"buttons","Buttons");
         registry.refresh(java.util.Arrays.asList(analog,digital),-1);
 
-        check(s.motionBatch(7,1,i->20,(i,ch)->1,17,L,R)&&registry.note(7,"stick"),
+        check(s.motionBatch(7,1,i->20,(i,ch)->1,17,L,R)&&registry.note(7,"stick","Stick"),
             "first stick and trigger activation marks the pad used");
         check(s.frame()==(RIGHT|L)&&registry.used(analog),"active pad initially owns last used");
-        check(s.hidKey(8,96,21,true,0,false,A)&&registry.note(8,"buttons"),
+        check(s.hidKey(8,96,21,true,0,false,A)&&registry.note(8,"buttons","Buttons"),
             "the other controller actually performs a newer gesture");
         boolean active=s.motionBatch(7,2,i->22+i,(i,ch)->i==0?.94f:.88f,17,L,R);
-        if(active)registry.note(7,"stick");
+        if(active)registry.note(7,"stick","Stick");
         check(!active&&registry.used(digital)&&s.frame()==(RIGHT|L|A),
             "held analog samples do not steal last-used or stop delivering held controls");
 
-        check(s.motionBatch(7,1,i->24,(i,ch)->-1,1,L,R)&&registry.note(7,"stick"),
+        check(s.motionBatch(7,1,i->24,(i,ch)->-1,1,L,R)&&registry.note(7,"stick","Stick"),
             "real stick reversal counts even with another stream held");
         check(s.frame()==(LEFT|L|A),"reversal changes the next guest frame");
-        check(registry.note(8,"buttons"),"return to the separate digital owner");
+        check(registry.note(8,"buttons","Buttons"),"return to the separate digital owner");
         check(!s.motionBatch(7,1,i->25,(i,ch)->0,17,L,R)&&registry.used(digital)&&s.frame()==A,
             "release is not a new usage and clears the old held directions");
-        check(s.motionBatch(7,2,i->26+i,(i,ch)->i==0?1:0,16,L,R)&&registry.note(7,"stick")
+        check(s.motionBatch(7,2,i->26+i,(i,ch)->i==0?1:0,16,L,R)&&registry.note(7,"stick","Stick")
             &&s.frame()==(A|L)&&s.frame()==A,
             "a new historical trigger tap still recognizes the pad and lives for one frame");
 
-        check(registry.note(8,"buttons"),"digital owner can be chosen again");
+        check(registry.note(8,"buttons","Buttons"),"digital owner can be chosen again");
         s.disconnect(7,29);
         check(!s.motionBatch(7,1,i->28,(i,ch)->1,16,L,R)&&registry.used(digital),
             "a stale report does not recognize the retired controller");
-        check(s.motionBatch(7,1,i->30,(i,ch)->1,16,L,R)&&registry.note(7,"stick"),
+        check(s.motionBatch(7,1,i->30,(i,ch)->1,16,L,R)&&registry.note(7,"stick","Stick"),
             "fresh initial motion is recognized after its previous streams were retired");
     }
 

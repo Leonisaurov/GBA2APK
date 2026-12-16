@@ -756,6 +756,37 @@ public final class DirectLanTest {
         System.out.println("PASS manual localhost TLS withdrawal retires consent and cannot cross handoff; live replacement sends");
     }
 
+    private static void manualTlsConsentStartsBeforeQueuedPrompt(InetAddress loop,KeyManager[] keys,
+                                                                    X509Certificate certificate)throws Exception{
+        ExecutorService peers=Executors.newCachedThreadPool();
+        try{
+            for(boolean late:new boolean[]{true,false}){
+                java.util.concurrent.atomic.AtomicLong clock=new java.util.concurrent.atomic.AtomicLong(100);
+                DirectLanInvitationActions.Approval approval=new DirectLanInvitationActions.Approval(clock::get);
+                try(DirectLanTls.Host host=new DirectLanTls.Host(loop,keys,certificate,true)){
+                    Future<Boolean> hostAccepted=peers.submit(()->{
+                        try(DirectLanTls.AuthorizedStream ignored=host.acceptChannelWhileConnected(loop::equals,peer->{
+                            ok(approval.beginWindow(20,TimeUnit.SECONDS));
+                            clock.addAndGet(TimeUnit.SECONDS.toNanos(20)-(late?0:1));
+                            // Model the owner's delayed dispatch before the waiter starts.
+                            ok(approval.pending()!=late);
+                            approval.respond(true,true,true);
+                            try{return approval.awaitWhileConnected(20,TimeUnit.SECONDS,peer);}
+                            catch(InterruptedException interrupted){Thread.currentThread().interrupt();throw new InterruptedIOException();}
+                        })){return true;}
+                        catch(DirectLanTls.NotApproved refused){return false;}
+                    });
+                    Future<Boolean> guestAccepted=peers.submit(()->{
+                        try(DirectLanTls.AuthorizedStream ignored=DirectLanTls.joinChannel(host.invite)){return true;}
+                        catch(DirectLanTls.NotApproved refused){return false;}
+                    });
+                    ok(hostAccepted.get(8,TimeUnit.SECONDS)!=late&&guestAccepted.get(8,TimeUnit.SECONDS)!=late);
+                }
+            }
+        }finally{peers.shutdownNow();}
+        System.out.println("PASS manual localhost TLS retains its original prompt deadline before dispatch");
+    }
+
     private static void expiredOutgoingSearchCannotWriteKnock(InetAddress loop)throws Exception{
         String id="0123456789abcdef0123456789abcdef";
         AtomicInteger creates=new AtomicInteger();
@@ -948,6 +979,7 @@ public final class DirectLanTest {
         duplicateDiscoverySendCannotReleaseFirstSocket(localhost);
         cancelAndRetry(localhost,km.getKeyManagers(),cert);
         manualTlsConsentTracksWaitingGuest(localhost,km.getKeyManagers(),cert);
+        manualTlsConsentStartsBeforeQueuedPrompt(localhost,km.getKeyManagers(),cert);
         ExecutorService e=Executors.newSingleThreadExecutor();
         try{
             manualTlsReportsApprovalSeparatelyFromNetworkFailure(localhost,km.getKeyManagers(),cert,e);

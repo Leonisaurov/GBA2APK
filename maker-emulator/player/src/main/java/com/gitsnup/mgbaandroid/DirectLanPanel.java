@@ -290,8 +290,9 @@ final class DirectLanPanel {
                 }
             });
             return host.acceptChannelWhileConnected(local::reaches,waitingGuest->{
+                if(!p.approval.beginWindow(20,TimeUnit.SECONDS))return false;
                 activity.runOnUiThread(()->{
-                    if(!currentOnNetwork(p,local)){p.approval.cancel();return;}
+                    if(!p.approval.pending()||!currentOnNetwork(p,local)){p.approval.cancel();return;}
                     show(new AlertDialog.Builder(activity).setTitle("¿Aceptar al invitado?")
                         .setMessage("Tiene tu invitación de esta sesión. Acepta solo si esperabas a esta persona.")
                         .setNegativeButton("Rechazar",(d,w)->p.approval.respond(dialog==d,current(p),false))

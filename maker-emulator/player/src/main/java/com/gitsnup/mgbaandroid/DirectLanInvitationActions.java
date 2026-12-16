@@ -1,6 +1,7 @@
 package com.gitsnup.mgbaandroid;
 
 import java.util.function.BooleanSupplier;
+import java.util.function.LongSupplier;
 
 /** A one-use Wi-Fi invitation's callbacks belong to its original UI and attempt. */
 final class DirectLanInvitationActions {
@@ -47,13 +48,26 @@ final class DirectLanInvitationActions {
     }
     static final class Approval {
         private final java.util.concurrent.CountDownLatch done=new java.util.concurrent.CountDownLatch(1);
-        private boolean accepted;
+        private final LongSupplier nanoTime;
+        private boolean accepted,armed;
+        private long deadline;
+        Approval(){this(System::nanoTime);}
+        Approval(LongSupplier nanoTime){this.nanoTime=nanoTime;}
+        synchronized boolean beginWindow(long timeout,java.util.concurrent.TimeUnit unit){
+            if(armed||done.getCount()==0)return false;
+            deadline=nanoTime.getAsLong()+unit.toNanos(timeout);
+            armed=true;
+            return true;
+        }
+        synchronized boolean pending(){
+            return done.getCount()!=0&&(!armed||deadline-nanoTime.getAsLong()>0);
+        }
         void respond(boolean currentDialog,boolean currentAttempt,boolean allow){
             if(currentDialog&&currentAttempt)decide(allow);
         }
         private synchronized void decide(boolean allow){
             if(done.getCount()==0)return;
-            accepted=allow;
+            accepted=allow&&(!armed||deadline-nanoTime.getAsLong()>0);
             done.countDown();
         }
         void cancel(){decide(false);}
@@ -63,17 +77,18 @@ final class DirectLanInvitationActions {
         }
         boolean awaitWhileConnected(long timeout,java.util.concurrent.TimeUnit unit,
                                     DirectLanTls.PendingPeer peer)throws InterruptedException,java.io.IOException {
-            long deadline=System.nanoTime()+unit.toNanos(timeout);
+            final long cutoff;
+            synchronized(this){cutoff=armed?deadline:nanoTime.getAsLong()+unit.toNanos(timeout);}
             try{
                 while(done.getCount()!=0){
-                    if(deadline-System.nanoTime()<=0)return false;
+                    if(cutoff-nanoTime.getAsLong()<=0)return false;
                     peer.check();
-                    long left=deadline-System.nanoTime();
+                    long left=cutoff-nanoTime.getAsLong();
                     if(left<=0)return false;
                     done.await(Math.min(left,java.util.concurrent.TimeUnit.MILLISECONDS.toNanos(100)),
                                java.util.concurrent.TimeUnit.NANOSECONDS);
                 }
-                return deadline-System.nanoTime()>0&&accepted;
+                return cutoff-nanoTime.getAsLong()>0&&accepted;
             }finally{cancel();}
         }
     }

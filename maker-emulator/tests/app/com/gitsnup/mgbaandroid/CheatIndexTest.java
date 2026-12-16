@@ -38,6 +38,20 @@ public final class CheatIndexTest {
         List<CheatCatalog.Entry> c=CheatIndex.contribution(in("\uFEFF"+header+"# test\n"+spanish+"\n"+english+"\n"+spanish),es);
         ok(c.size()==1&&c.get(0).name.equals("Prueba ES")&&c.get(0).codes.equals("8203F000 0001\n8203F002 0002"));
         ok(c.get(0).source.equals("Prueba sintética, CC0"));
+        String otherSource=spanish.replace("Prueba sintética, CC0","Otro catálogo, CC0");
+        String otherLabel=spanish.replace("Prueba ES","Puntos extra");
+        String differentImplementation=spanish.replace("8203F002 0002","8203F002 0003");
+        String normalizedDuplicate=spanish.replace("8203F000","8203f000");
+        String wrongRevision=spanish.replace("\t0\t16777216","\t1\t16777216");
+        c=CheatIndex.contribution(in(header+String.join("\n",spanish,otherSource,
+            normalizedDuplicate,otherLabel,differentImplementation,wrongRevision,english)),es);
+        if(c.size()!=4)throw new AssertionError("catalog discarded exact-edition provenance or admitted another edition");
+        ok(c.get(0).codes.equals(c.get(1).codes)&&c.get(0).codes.equals(c.get(2).codes)
+            &&c.get(1).source.equals("Otro catálogo, CC0")&&c.get(2).name.equals("Puntos extra")
+            &&c.get(3).codes.endsWith("0003"));
+        StoredCheats library=new StoredCheats();
+        for(CheatCatalog.Entry row:c)library.add(row.format,row.name,row.codes,row.source);
+        ok(library.entries().size()==2&&library.entries().get(0).source.equals("Prueba sintética, CC0"));
         c=CheatIndex.contribution(in(header+spanish+"\n"+english),us);
         ok(c.size()==1&&c.get(0).name.equals("Prueba US")&&c.get(0).codes.equals("0203F000:A1"));
         ok(CheatIndex.contribution(in(header+spanish),null).isEmpty());

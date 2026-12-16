@@ -11,17 +11,26 @@ public final class PadRegistryTest {
         PadRegistry.Pad b=new PadRegistry.Pad(9,"beta","Game Pad");
         check(r.refresh(Arrays.asList(b,a),-1));
         check(a.name.equals("Game Pad")&&r.snapshot().get(0)==a&&r.snapshot().get(1)==b);
-        check(!r.note(7,"beta")&&r.note(7,"alpha")&&r.used(a)&&!r.used(b));
+        check(!r.note(7,"beta","Game Pad")&&r.note(7,"alpha","Game Pad")&&r.used(a)&&!r.used(b));
         check(!r.refresh(Arrays.asList(b,new PadRegistry.Pad(7,"alpha","Game Pad")),-1));
         check(r.owns(a)&&r.used(a));
         PadRegistry.Pad changed=new PadRegistry.Pad(7,"alpha","Game Pad");
         check(r.refresh(Arrays.asList(changed,b),7)&&!r.owns(a)&&r.owns(changed)&&!r.used(changed));
-        check(r.note(9,"beta")&&r.used(b));
+        check(r.note(9,"beta","Game Pad")&&r.used(b));
         check(r.refresh(Collections.singletonList(changed),9)&&!r.owns(b)&&!r.used(b));
         PadRegistry.Pad replacement=new PadRegistry.Pad(9,"other","\u202e\t");
         check(r.refresh(Arrays.asList(replacement,changed),9)&&replacement.name.equals("Mando"));
-        check(!r.note(9,"beta")&&r.note(9,"other")&&r.used(replacement));
-        check(r.refresh(Collections.emptyList(),-1)&&!r.owns(replacement)&&!r.note(9,"other"));
+        check(!r.note(9,"beta","Game Pad")&&r.note(9,"other","Mando")&&r.used(replacement));
+        check(r.refresh(Collections.emptyList(),-1)&&!r.owns(replacement)&&!r.note(9,"other","Mando"));
+        // Identical descriptors persist across replacement, but an old label
+        // must not move “Último usado” to the new physical chooser row.
+        r.refresh(Arrays.asList(a,b),-1);
+        r.note(9,"beta","Game Pad");
+        check(!r.note(7,"alpha","Retired Pad")&&r.used(b)&&!r.used(a));
+        check(r.note(7,"alpha","Game\nPad")&&r.used(a));
+        PadRegistry.Pad renamed=new PadRegistry.Pad(7,"alpha","Current Pad");
+        check(r.note(7,"alpha","Current Pad",()->r.refresh(Arrays.asList(renamed,b),-1))
+            &&r.used(renamed)&&!r.owns(a));
         profileReconnect();
         inputBeforeAddCallback();
         check(a.matchesCurrent("alpha","Game Pad"));
@@ -80,11 +89,11 @@ public final class PadRegistryTest {
         PadRegistry.Pad retired=new PadRegistry.Pad(3,"old","Pad");
         int[] scans={0};
         Runnable reconcile=()->{scans[0]++;r.refresh(Collections.singletonList(fresh),-1);};
-        check(r.note(fresh.id,fresh.descriptor,reconcile)&&r.used(fresh));
+        check(r.note(fresh.id,fresh.descriptor,fresh.name,reconcile)&&r.used(fresh));
         check(scans[0]==1);
-        check(!r.note(fresh.id,fresh.descriptor,reconcile)&&scans[0]==1);
+        check(!r.note(fresh.id,fresh.descriptor,fresh.name,reconcile)&&scans[0]==1);
         check(!r.refresh(Collections.singletonList(new PadRegistry.Pad(3,"controller","Pad")),-1));
         check(r.used(fresh)); // Late add callback sees the same snapshot, not a new lease.
-        check(!r.note(retired.id,retired.descriptor,reconcile)&&r.used(fresh));
+        check(!r.note(retired.id,retired.descriptor,retired.name,reconcile)&&r.used(fresh));
     }
 }
