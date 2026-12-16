@@ -143,3 +143,15 @@ fenced. Both controls retain exact untaken timing and every branch marker
 and leave no collapsed reads; the known taken-path timing gaps are checked
 against the independent first/sequential fetch formula. Neither control
 claims cycle parity for boundary-crossing code.
+
+### Probe-only refill at aligned and cross-window landings
+
+Add `PROBE_BOUNDARY_REFILL=1` to the preceding command to test an
+independent opt-in confined to the headless probe. Generated Java is
+unchanged; only the probe opts its Game instance in. The two prepaid target
+slots use the existing nonsequential/sequential Game Pak costs. At an
+aligned landing the ensuing generic fetch still charges the first-halfword
+premium, so subtract that premium from the prepaid refill to avoid counting
+it twice. A refill whose two target slots straddle a window remains fenced,
+as do the existing wait, DMA, IRQ, ISA, and read-hook restrictions. This
+fixture is not an assertion of global or hardware Timer0 parity.

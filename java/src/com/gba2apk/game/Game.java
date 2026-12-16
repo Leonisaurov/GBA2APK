@@ -686,14 +686,18 @@ public final class Game {
     // both target slots now, then do not charge the next first fetch twice.
     void observedThumbBranch(int source,int target){observedBranch(source,target,2);}
     void observedArmBranch(int source,int target){observedBranch(source,target,4);}
+    boolean probeBranchFetchBoundary; // Headless Timer0 experiment only.
     private void observedBranch(int source,int target,int width){
         if(((CPSR&CPSR_T)!=0)!=(width==2)||fetchWidth!=width||fetchNext!=source+width||
-            (target&(width-1))!=0||target<0x08000000||target>=0x0a000000||(target&0x1ffff)==0||
-            ((source^target)&~0x1ffff)!=0||((target^(target+width))&~0x1ffff)!=0||
+            (target&(width-1))!=0||target<0x08000000||target>=0x0a000000||
+            (!probeBranchFetchBoundary&&((target&0x1ffff)==0||((source^target)&~0x1ffff)!=0))||((target^(target+width))&~0x1ffff)!=0||
             !observedHalfwordBus(target))return;
         int wait=raw16(io,0x204);
-        fetchCycles+=unbufferedCartCycles(target,width,false,wait)+
-                     unbufferedCartCycles(target+width,width,true,wait);
+        int first=unbufferedCartCycles(target,width,false,wait),
+            next=unbufferedCartCycles(target+width,width,true,wait);
+        fetchCycles+=first+next;
+        // An aligned landing still pays the nonsequential premium in its first generic fetch.
+        if(probeBranchFetchBoundary&&(target&0x1ffff)==0)fetchCycles-=first-next;
         fetchNext=target;
     }
     boolean endBlock(){return true;}

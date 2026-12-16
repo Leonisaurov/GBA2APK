@@ -8,9 +8,11 @@ const wide=process.env.ALL_CONDITIONS==="1",backward=process.env.BACKWARD==="1";
 const skip=Number(process.env.SKIP_INSTRUCTIONS||"1");
 const extraLandingNop=process.env.EXTRA_LANDING_NOP==="1";
 const badSuffix=process.env.PARTIAL_SUFFIX_CONTROL||"";
+const probeBoundary=process.env.PROBE_BOUNDARY_REFILL==="1";
 const fetchBoundary=process.env.FETCH_BOUNDARY_CONTROL||"";
 assert(!fetchBoundary||(["interior","aligned","crossing"].includes(fetchBoundary)
     &&backward&&!wide&&!extraLandingNop&&!badSuffix),"fetch boundary needs a bounded backward witness");
+assert(!probeBoundary||fetchBoundary,"probe requires a boundary witness");
 assert(!badSuffix||((badSuffix==="arm"||badSuffix==="thumb")&&backward&&!wide&&!extraLandingNop),
     "partial suffix control needs one ISA in the bounded backward witness");
 let changedSuffixes=0;
@@ -150,7 +152,7 @@ run(java,["-Xmx260m","-XX:ActiveProcessorCount=2","-m","jdk.compiler/com.sun.too
 let mismatch=0,collapsed=0,untaken=0,backwardPairs=0,backwardPairMismatches=0;const discrepancies=new Map();
 for(const {wait,bank,args,stock} of runs){
     const guest=p(run(java,["-Xmx96m","-XX:ActiveProcessorCount=2","-XX:-UsePerfData",
-        "-cp",classes,"com.gba2apk.game.ConditionalTimerRefillProbe",list,...args]));
+        "-cp",classes,"com.gba2apk.game.ConditionalTimerRefillProbe",list,...args,...(probeBoundary?["boundary-refill"]:[])]));
     assert.equal(stock.length,vectors.length,"stock result count");
     assert.equal(guest.length,vectors.length,
         "detached Java result count, nonnumeric lines: "+JSON.stringify(guest.filter(row=>row.some(Number.isNaN))));
@@ -199,7 +201,7 @@ for(const {wait,bank,args,stock} of runs){
             // conditional charge is fenced; crossing fences both charges.
             const missing=fetchBoundary==="aligned"?refill-(first-next):
                 fetchBoundary==="crossing"?2*refill-(first-next):0;
-            assert.equal(diff,v.taken?missing:0,"exact boundary charge "+JSON.stringify({...v,wait,bank}));
+            assert.equal(diff,v.taken&&!probeBoundary?missing:0,"exact boundary charge "+JSON.stringify({...v,wait,bank}));
             assert(y>x,"the boundary fence does not collapse observations");
         }
         const k=[v.thumb?"Thumb":"ARM",v.taken?"taken":"not-taken"].join("/");
@@ -209,7 +211,7 @@ for(const {wait,bank,args,stock} of runs){
     }
 }
 if(fetchBoundary){
-    assert.equal(mismatch,fetchBoundary==="interior"?0:backwardPairs);
+    assert.equal(mismatch,fetchBoundary==="interior"||probeBoundary?0:backwardPairs);
     console.log("GBA_TIMER_FETCH_BOUNDARY_CONTROL_OK",fetchBoundary,vectors.length*runs.length,
         "guarded taken intervals:",mismatch);
 }

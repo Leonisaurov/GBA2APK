@@ -14,6 +14,7 @@ final class ConditionalTimerRefillProbe {
             String[] fields=line.split(" ");
             int k=Integer.parseUnsignedInt(fields[0],16),flags=Integer.parseInt(fields[1]);
             Game g=new Game(new byte[0]);
+            g.probeBranchFetchBoundary=args.length==4&&args[3].equals("boundary-refill");
             g.R[15]=k&~1;g.CPSR=0xdf|((k&1)<<5)|(flags<<28);
             g.R[0]=out;g.R[1]=timer;g.R[3]=0x1234;g.R[4]=0;
             g.wh(0x04000204,wait);g.wh(timer,0x4000);g.wh(timer+2,0x80);
