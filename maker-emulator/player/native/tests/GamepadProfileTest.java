@@ -164,7 +164,10 @@ public final class GamepadProfileTest {
         expect(GamepadProfile.buttonSourceCarriesMotion(gamepad,gamepad,dpad,true));
         expect(GamepadProfile.buttonSourceCarriesMotion(gamepad|dpad,gamepad,dpad,true));
         expect(!GamepadProfile.buttonSourceCarriesMotion(gamepad,gamepad,dpad,false));
-        expect(!GamepadProfile.buttonSourceCarriesMotion(dpad,gamepad,dpad,true));
+        expect(GamepadProfile.buttonSourceCarriesMotion(dpad,gamepad,dpad,true));
+        expect(!GamepadProfile.buttonSourceCarriesMotion(dpad,gamepad,dpad,false));
+        expect(!GamepadProfile.buttonSourceCarriesMotion(dpad|mouse,gamepad,dpad,true));
+        expect(!GamepadProfile.buttonSourceCarriesMotion(dpad|0x101,gamepad,dpad,true));
         expect(!GamepadProfile.buttonSourceCarriesMotion(mouse,gamepad,dpad,true));
         expect(!GamepadProfile.buttonSourceCarriesMotion(gamepad|mouse,gamepad,dpad,true));
         expect(!GamepadProfile.buttonSourceCarriesMotion(gamepad|touch,gamepad,dpad,true));

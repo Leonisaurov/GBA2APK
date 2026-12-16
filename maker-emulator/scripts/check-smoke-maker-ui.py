@@ -1,9 +1,13 @@
 #!/usr/bin/env python3
 """Host-only tests for the disposable Maker UI observer."""
+from contextlib import redirect_stdout
+import hashlib
 import importlib.util
+import io
 from pathlib import Path
 import subprocess
 import sys
+from types import SimpleNamespace
 from unittest.mock import patch
 import xml.etree.ElementTree as ET
 
@@ -84,3 +88,56 @@ with patch.object(m,"focus_diagnostic",return_value="SystemUI not responding"),p
     m.wait_on_systemui([wait])
     assert adb.call_count==2 and m._systemui_waits==2
 print("PASS Maker host UI observer: private fresh snapshots, genuine scoped controls, bounded exact SystemUI recovery")
+
+offline="Wifi is disabled\r\nScan mode is disabled\r\n"
+with patch.object(m,"adb",side_effect=["enabled\r\n",offline]):
+    assert m.guest_radio_observation()=="off"
+with patch.object(m,"adb",side_effect=["enabled","Wifi is disabled?"]):
+    assert m.guest_radio_observation()=="Wi-Fi off not verified"
+with patch.object(m,"adb",side_effect=["enabled",subprocess.TimeoutExpired("wifi",8)]):
+    assert m.guest_radio_observation()=="Wi-Fi status unavailable"
+with patch.object(m,"adb",return_value="disabled") as adb:
+    assert m.guest_radio_observation()=="airplane mode not verified" and adb.call_count==1
+
+with patch.object(m.uuid,"uuid4",return_value=SimpleNamespace(hex="a"*32)):
+    with patch.object(m,"adb",side_effect=["2000","0","RUNNING_UNLOCKED","a"*32]) as adb:
+        assert m.guest_downloads_observation()=="ready"
+        shell=adb.call_args.args[-1]
+        assert "mkdir -p /sdcard/Download" in shell and "trap " in shell and "EXIT" in shell
+    with patch.object(m,"adb",side_effect=["2000","0","RUNNING_LOCKED"]) as adb:
+        assert m.guest_downloads_observation()=="test user not unlocked" and adb.call_count==3
+    with patch.object(m,"adb",side_effect=["2000","0","RUNNING_UNLOCKED","wrong"]):
+        assert m.guest_downloads_observation()=="Downloads round-trip mismatch"
+    with patch.object(m,"adb",side_effect=["2000","0","RUNNING_UNLOCKED",RuntimeError("read-only mount")]):
+        assert m.guest_downloads_observation()=="Downloads write/read unavailable"
+
+dest="/sdcard/Download/MakerBattery0123456789.gba"
+data=m.rom()
+checksum=hashlib.sha256(data).hexdigest()
+with patch.object(m,"adb",side_effect=["",checksum+"  "+dest]) as adb:
+    with redirect_stdout(io.StringIO()) as marker:
+        m.stage_download(data,dest)
+    assert marker.getvalue()=="MAKER_CANDIDATE_ANDROID_FIXTURE_STAGED_BYTES_OK\n"
+    assert adb.call_args_list[0].args==("shell","-T",f"umask 077; set -C; cat > {dest}")
+    assert adb.call_args_list[0].kwargs["stdin"]==data
+    assert adb.call_args_list[1].args==("shell","sha256sum",dest)
+with patch.object(m,"adb",side_effect=["","0"*64+"  "+dest]):
+    check_raises(RuntimeError,lambda:m.stage_download(data,dest))
+with patch.object(m,"adb") as adb:
+    check_raises(RuntimeError,lambda:m.stage_download(data,dest+"; id"))
+    assert not adb.called
+
+with patch.object(m,"adb",side_effect=["1","1","35","",""]), \
+     patch.object(m,"require_guest_phase") as phases,patch.object(m,"guest_radio_observation",return_value="off"):
+    with redirect_stdout(io.StringIO()) as marker:
+        m.prepare_guest()
+    assert marker.getvalue().splitlines()==[
+        "MAKER_CANDIDATE_GUEST_RADIOS_OFF","MAKER_CANDIDATE_GUEST_DOWNLOADS_READY"]
+    assert [a.args[:3] for a in phases.call_args_list]==[
+        ("Guest radios",m.guest_radio_observation,"off"),("Guest Downloads",m.guest_downloads_observation,"ready")]
+with patch.object(m,"adb",side_effect=["1","1","35","",""]), \
+     patch.object(m,"require_guest_phase"),patch.object(m,"guest_radio_observation",return_value="airplane mode not verified"):
+    with redirect_stdout(io.StringIO()) as marker:
+        check_raises(RuntimeError,m.prepare_guest)
+    assert "DOWNLOADS_READY" not in marker.getvalue()
+print("PASS Maker preflight: radio and unlocked Downloads checks, exact fixture and fail-closed readback")

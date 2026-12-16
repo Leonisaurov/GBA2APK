@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Real no-credentials Android CI smoke. Use only on a fresh dedicated AVD."""
 import os
-import argparse, hashlib, re, struct, subprocess, tempfile, time, uuid
+import argparse, hashlib, re, shlex, struct, subprocess, tempfile, time, uuid
 import xml.etree.ElementTree as ET
 from pathlib import Path
 
@@ -34,11 +34,82 @@ def rom():
     cart[0x130:0x139]=b"SRAM_V113"
     return bytes(cart)
 
-def adb(*args, binary=False, check=True, timeout=35):
-    out=subprocess.run(["adb",*args],capture_output=True,timeout=timeout,check=False)
+def adb(*args, binary=False, check=True, timeout=35, stdin=None):
+    out=subprocess.run(["adb",*args],input=stdin,capture_output=True,timeout=timeout,check=False)
     if check and out.returncode:
         raise RuntimeError(f"adb {args!r}: {out.stderr.decode(errors='replace')}")
     return out.stdout if binary else out.stdout.decode(errors="replace")
+
+def guest_radio_observation():
+    try:
+        airplane=adb("shell","cmd","connectivity","airplane-mode",timeout=8).strip()
+    except UI_ERRORS:
+        return "airplane status unavailable"
+    if airplane!="enabled":
+        return "airplane mode not verified"
+    try:
+        wifi=adb("shell","cmd","wifi","status",timeout=8).splitlines()
+    except UI_ERRORS:
+        return "Wi-Fi status unavailable"
+    return "off" if wifi and wifi[0]=="Wifi is disabled" else "Wi-Fi off not verified"
+
+def guest_downloads_observation():
+    try:
+        uid=adb("shell","id","-u",timeout=5).strip()
+        current=adb("shell","am","get-current-user",timeout=5).strip()
+        if (uid,current)!=("2000","0"): return "ordinary shell / test user not ready"
+        unlocked=adb("shell","am","get-started-user-state","0",timeout=5).strip()
+    except UI_ERRORS:
+        return "user state unavailable"
+    if unlocked!="RUNNING_UNLOCKED": return "test user not unlocked"
+    try:
+        # Create only the standard directory in the freshly allocated AVD.
+        # Round-trip a nonce via ordinary file I/O, then clean it up.
+        probe=uuid.uuid4().hex
+        command=("set -e; umask 077; mkdir -p /sdcard/Download; "
+                 "p=$(mktemp /sdcard/Download/.maker-qa.XXXXXXXX); "
+                 """trap 'rm -f "$p"' EXIT; """
+                 f"""printf '%s' {probe} > "$p"; cat "$p" """)
+        result=adb("shell",command,timeout=10)
+    except UI_ERRORS:
+        return "Downloads write/read unavailable"
+    return "ready" if result==probe else "Downloads round-trip mismatch"
+
+def require_guest_phase(label, probe, wanted, seconds):
+    end=time.monotonic()+seconds
+    observed="not checked"
+    while time.monotonic()<end:
+        observed=probe()
+        if observed==wanted:
+            return
+        time.sleep(3)
+    raise RuntimeError(f"{label}: {observed}")
+
+def prepare_guest():
+    if (adb("shell","getprop","ro.kernel.qemu",timeout=8).strip()!="1"
+        or adb("shell","getprop","sys.boot_completed",timeout=8).strip()!="1"
+        or adb("shell","getprop","ro.build.version.sdk",timeout=8).strip()!="35"):
+        raise RuntimeError("Expected a booted disposable AOSP 35 emulator")
+    adb("shell","cmd","connectivity","airplane-mode","enable",timeout=15)
+    adb("shell","svc","wifi","disable",timeout=15)
+    require_guest_phase("Guest radios",guest_radio_observation,"off",60)
+    print("MAKER_CANDIDATE_GUEST_RADIOS_OFF",flush=True)
+    require_guest_phase("Guest Downloads",guest_downloads_observation,"ready",60)
+    if guest_radio_observation()!="off":
+        raise RuntimeError("Guest radios no longer verified off after storage became ready")
+    print("MAKER_CANDIDATE_GUEST_DOWNLOADS_READY",flush=True)
+
+def stage_download(data, dest):
+    if not re.fullmatch(r"/sdcard/Download/MakerBattery[0-9a-f]{10}\.gba",dest):
+        raise RuntimeError("Unexpected disposable ROM path")
+    # Shell stdin avoids adb-sync permission/mtime operations on emulated
+    # storage. Refuse overwrite; require exact bytes before opening the app.
+    quoted=shlex.quote(dest)
+    adb("shell","-T",f"umask 077; set -C; cat > {quoted}",stdin=data,timeout=12)
+    digest=adb("shell","sha256sum",dest,timeout=8).partition(" ")[0]
+    if digest!=hashlib.sha256(data).hexdigest():
+        raise RuntimeError("Synthetic ROM failed Downloads readback")
+    print("MAKER_CANDIDATE_ANDROID_FIXTURE_STAGED_BYTES_OK",flush=True)
 
 def wait_for(label, probe, seconds=75):
     stop=time.monotonic()+seconds
@@ -248,6 +319,8 @@ def run(args):
         raise RuntimeError("Must run on a disposable AVD, never on a phone")
     if adb("shell","getprop","sys.boot_completed").strip()!="1":
         raise RuntimeError("AVD not booted")
+    if guest_radio_observation()!="off":
+        raise RuntimeError("Guest radios not verified off before staging the ROM")
     # No account, no user ROM, no testing on a device with an existing package.
     with tempfile.TemporaryDirectory(prefix="maker-device-smoke-") as raw:
         tmp=Path(raw)
@@ -261,7 +334,7 @@ def run(args):
         rom_dst=f"/sdcard/Download/{stem}.gba"
         apk_dst=f"/sdcard/Download/{stem}-GBA.apk"
         try:
-            adb("push",str(fixture),rom_dst)
+            stage_download(fixture.read_bytes(),rom_dst)
             adb("install",str(args.maker),timeout=90)
             adb("shell","am","start","-W","-n",f"{MAKER}/{MAKER}.MakerActivity")
             tap(exact("Elegir ROM .gba"),"Maker's input button")
@@ -296,10 +369,13 @@ if __name__=="__main__":
     p.add_argument("--maker",type=Path)
     p.add_argument("--apksigner",type=Path)
     p.add_argument("--fixture",type=Path,help="Fixture-only mode; no device used")
+    p.add_argument("--prepare-guest",action="store_true",help="Verify offline and writable Downloads on a disposable AVD")
     args=p.parse_args()
-    if args.fixture:
+    if args.prepare_guest and not any((args.fixture,args.maker,args.apksigner)):
+        prepare_guest()
+    elif args.fixture and not args.prepare_guest:
         args.fixture.write_bytes(rom())
-    elif args.maker and args.apksigner:
+    elif args.maker and args.apksigner and not args.prepare_guest:
         run(args)
     else:
-        p.error("Specify --fixture or both --maker and --apksigner")
+        p.error("Specify --prepare-guest, --fixture, or both --maker and --apksigner")

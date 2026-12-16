@@ -216,7 +216,13 @@ final class GamepadBindings {
     }
     static boolean calibratedButtonMotion(InputDevice device,int source){
         if(!GamepadProfile.buttonSourceCarriesMotion(source,InputDevice.SOURCE_GAMEPAD,
-                InputDevice.SOURCE_DPAD,enabled(device)&&isPad(device)))return false;
+                InputDevice.SOURCE_DPAD,true))return false;
+        // A standalone D-pad report must belong to a visible physical pad;
+        // TV remotes, virtual devices and keyboard/pointer composites do not qualify.
+        boolean recognized=source==InputDevice.SOURCE_DPAD
+            ?visible(device)&&!device.supportsSource(InputDevice.SOURCE_HDMI)
+            :enabled(device)&&isPad(device);
+        if(!recognized)return false;
         // Button-source MOVE is only real gamepad motion when Android
         // advertises a supported, usable axis for that exact source.
         for(InputDevice.MotionRange range:device.getMotionRanges()){

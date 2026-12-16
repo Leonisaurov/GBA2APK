@@ -60,7 +60,7 @@ final class GamepadProfile {
         return pad&&(gamepadKey||(controllerSource&&directionalKey));
     }
     static boolean buttonSourceCarriesMotion(int source,int gamepad,int dpad,boolean calibrated){
-        return calibrated&&(source&gamepad)==gamepad&&(source&~(gamepad|dpad))==0;
+        return calibrated&&((source&gamepad)==gamepad||source==dpad)&&(source&~(gamepad|dpad))==0;
     }
     static boolean joystickMotionSource(int source,int joystick,int otherPadSources){
         return (source&joystick)==joystick&&(source&~(joystick|otherPadSources))==0;

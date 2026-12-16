@@ -829,6 +829,92 @@ public final class DirectLinkTlsReconnectProbe {
             }
         }
     }
+    /** A delayed, separately approved contender must not replace a live parked clock. */
+    private static void refuseSecondWireWhileClockParked(KeyManagerFactory keys,X509Certificate cert,
+                                                        ExecutorService workers,AtomicInteger approvals,
+                                                        String left,String right)throws Exception{
+        final int initial=approvals.get();
+        long[] cores={open(left),open(right)};
+        DirectLinkOwner[] owners={new DirectLinkOwner(),new DirectLinkOwner()};
+        int[][] pixels={new int[LEN],new int[LEN]};
+        Field field=DirectLanWire.class.getDeclaredField("incoming");
+        field.setAccessible(true);
+        try{
+            check(cores[0]!=0&&cores[1]!=0,"open contender fixtures");
+            int[] solo={frameSolo(cores[0],0,pixels[0]),frameSolo(cores[1],0,pixels[1])};
+            DirectLanWire[] retained=pair(keys,cert,workers,approvals);
+            try(DirectLanWire host=retained[0];DirectLanWire guest=retained[1]){
+                start(owners,cores,retained);
+                readyFrames(owners,cores,pixels,solo);
+                BlockingQueue<?> queue=(BlockingQueue<?>)field.get(guest);
+                long until=System.nanoTime()+TimeUnit.SECONDS.toNanos(3);
+                long offeredAt=now();
+                while(queue.isEmpty()&&System.nanoTime()<until){
+                    check(owners[0].render(cores[0],1,pixels[0],offeredAt)!=DirectLinkOwner.SOLO,
+                            "live wire must produce a clock");
+                    Thread.sleep(1);
+                }
+                Object first=queue.peek();
+                check(first instanceof DirectLanWire.Event,"actual offer is queued");
+                DirectLanWire.Event offer=(DirectLanWire.Event)first;
+                check(offer.kind==DirectLinkOwner.OFFER&&offer.epoch==1&&offer.round==1
+                        &&offer.word==0x1357&&offer.baud==0,"exact retained clock");
+                long[] cyclesBefore={cycles(cores[0]),cycles(cores[1])};
+                int[] registers={SIOCNT,SIOMULTI0,SIOMULTI1,IF};
+                int[][] previous=new int[2][registers.length];
+                for(int side=0;side<2;side++)
+                    for(int i=0;i<registers.length;i++)previous[side][i]=read(cores[side],registers[i],2);
+                check((previous[0][0]&0x80)!=0&&(previous[0][3]&IRQ)==0,"host is parked before any reply");
+
+                AtomicInteger admitted=new AtomicInteger();
+                for(int side=0;side<2;side++){
+                    // Independently authenticate each contender. Closing the
+                    // rejected host's wire must not turn the guest's test into
+                    // the trivial already-closed-transport path.
+                    DirectLanWire[] contender=pair(keys,cert,workers,approvals);
+                    try(DirectLanWire otherHost=contender[0];DirectLanWire otherGuest=contender[1]){
+                        check(approvals.get()==initial+2+side&&!otherHost.isClosed()&&!otherGuest.isClosed(),
+                                "contending sockets were actually authenticated and approved");
+                        check(!owners[side].start(cores[side],side,new DirectLanChannel(contender[side]),admitted::incrementAndGet)
+                                        &&contender[side].isClosed(),
+                                "busy owner must refuse and close only its contender");
+                        check(owners[side].running()&&cycles(cores[side])==cyclesBefore[side]
+                                        &&stateSave(cores[side])==5&&stateLoad(cores[side])==5,
+                                "refusal must not advance native cycles or release save/state ownership");
+                        for(int i=0;i<registers.length;i++)check(read(cores[side],registers[i],2)==previous[side][i],
+                                "refusal must not change either core's serial state or IRQ");
+                    }
+                }
+                check(admitted.get()==0&&!host.isClosed()&&!guest.isClosed()&&queue.peek()==offer,
+                        "no contender callback and original authenticated offer is still present");
+                check(owners[0].render(cores[0],1,pixels[0],offeredAt)==DirectLinkOwner.PENDING
+                                &&cycles(cores[0])==cyclesBefore[0],
+                        "after denial the host is still parked at the same clock");
+                // Keep the owner clock before expiry while the independent TLS
+                // handshake completes; the native CPU and actual TCP still run.
+                until=System.nanoTime()+TimeUnit.SECONDS.toNanos(3);
+                while(System.nanoTime()<until&&!finished(cores[0],SIOMULTI1,0x2468)){
+                    check(owners[1].render(cores[1],0,pixels[1],offeredAt)!=DirectLinkOwner.SOLO
+                                    &&owners[0].render(cores[0],0,pixels[0],offeredAt)!=DirectLinkOwner.SOLO,
+                            "original approved wire still carries the exchange");
+                    Thread.sleep(1);
+                }
+                check(finished(cores[0],SIOMULTI1,0x2468)&&finished(cores[1],SIOMULTI0,0x1357)
+                                &&!host.isClosed()&&!guest.isClosed(),
+                        "only the retained approved wire completed the real words and IRQs");
+                for(int side=0;side<2;side++){
+                    owners[side].stopByUser();
+                    check(stateSave(cores[side])==0&&stateLoad(cores[side])==0,"voluntary unlink restores saves");
+                }
+            }
+            System.out.println("PASS TLS+JNI busy admission: a second approved wire cannot replace a parked native clock");
+        }finally{
+            for(int side=0;side<2;side++){
+                owners[side].stop();if(cores[side]!=0)close(cores[side]);
+            }
+        }
+    }
+
     private static void checkStateEnvelope(byte[] image){
         check(image.length>36&&Arrays.equals(Arrays.copyOf(image,8),
                 new byte[]{'G','B','A','M','K','S','T',1}),"native metadata marks the exact state format");
@@ -959,6 +1045,7 @@ public final class DirectLinkTlsReconnectProbe {
             silentPeerDeadline(keys,cert,workers,approvals,args[18],args[19]);
             queuedAnswerAtDeadline(keys,cert,workers,approvals,args[20],args[21]);
             orderedExitAfterAnswer(keys,cert,workers,approvals,args[22],args[23]);
+            refuseSecondWireWhileClockParked(keys,cert,workers,approvals,args[24],args[25]);
         }finally{
             for(int side=0;side<2;side++){
                 owners[side].stop();if(cores[side]!=0)close(cores[side]);

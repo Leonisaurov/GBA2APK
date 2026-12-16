@@ -63,21 +63,6 @@ done
 [[ "$ready" = true && "$(prop ro.build.version.sdk)" = 35 ]]
 timeout 15 adb shell input keyevent KEYCODE_WAKEUP
 timeout 15 adb shell wm dismiss-keyguard
-timeout 15 adb shell cmd connectivity airplane-mode enable
-timeout 15 adb shell svc wifi disable
-ready=false
-for attempt in {1..25}; do
-    airplane="$(timeout 8 adb shell cmd connectivity airplane-mode | tr -d '\r' || :)"
-    wifi="$(timeout 8 adb shell cmd wifi status | tr -d '\r' || :)"
-    if [[ "$airplane" = enabled && "${wifi%%$'\n'*}" = 'Wifi is disabled' ]] &&
-       timeout 8 adb shell 'test -d /sdcard/Download && test -w /sdcard/Download'; then
-        ready=true; break
-    fi
-    sleep 3
-done
-if [[ "$ready" != true ]]; then
-    echo 'Guest Downloads or verified airplane mode unavailable; no device smoke attempted.' >&2
-    exit 24
-fi
+timeout 225 python3 scripts/smoke-maker.py --prepare-guest
 timeout 600 python3 scripts/smoke-maker.py --maker "$apk" --apksigner "$sdk/build-tools/35.0.0/apksigner"
 echo "MAKER_CANDIDATE_ANDROID_SMOKE_OK $GITHUB_SHA"

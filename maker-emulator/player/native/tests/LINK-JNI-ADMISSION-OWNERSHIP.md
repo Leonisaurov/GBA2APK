@@ -64,3 +64,12 @@ work before accepting an A press, leave the native cycles, receive words and
 serial IRQ unchanged, and return to solo/save access. A separately approved
 Classic adapter of the same type then exchanges real native words on the same
 cores. This does not exercise physical RFCOMM or a silent network partition.
+
+A separately authenticated and approved loopback TLS wire is offered
+to each busy owner in turn while the original wire carries a parked native host
+clock. Both must reject and close only the contenders: the original offer
+stays in its queue, the cores retain their serial registers and save/state
+locks, and no contender callback fires. The original exchange still
+completes with its exact words and serial IRQ on each core. Closing it
+voluntarily restores save/state access. This simulates competing local
+admission attempts, not physical Wi-Fi, Bluetooth or USB detection.
