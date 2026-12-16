@@ -9,8 +9,9 @@ parser.add_argument("core_path", type=Path)
 parser.add_argument("rom_path", type=Path)
 parser.add_argument("--frames", type=int, default=12)
 parser.add_argument("--keys", default="", help="replay índice de cuadro cero-based:máscara GBA hex")
+parser.add_argument("--wall-states", action="store_true", help="emit length/position transitions for the wall/restart holdout")
 args = parser.parse_args()
-if not 1 <= args.frames <= 320:
+if not 1 <= args.frames <= (560 if args.wall_states else 320):
     parser.error("límites de cuadros incorrectos")
 keys, keymask = {}, 0
 if args.keys:
@@ -100,8 +101,14 @@ try:
         core.retro_run()
         data=c.string_at(mapram,0x28)
         length=int.from_bytes(data[:2],"little")
-        if length!=4: continue
         head=int.from_bytes(data[0x26:0x28],"little")
+        if args.wall_states:
+            state=(length,head&255,head>>8) if length==4 else (length,0,0)
+            if state!=previous:
+                print(frame+1,*state)
+                previous=state
+            continue
+        if length!=4: continue
         if head!=previous:
             print(frame+1,head&255,head>>8)
             previous=head

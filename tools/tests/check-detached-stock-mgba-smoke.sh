@@ -122,6 +122,7 @@ esac
 # default/extended selections so callers can opt into this extra compile time.
 if [[ $mode == recent ]]; then
     node "$here/detached-arm-logical-register-stock.js" "$core"
+    node "$here/detached-arm-long-multiply-stock.js" "$core"
     oracle bitmap-mode-cpu-phase-mgba.c detached-bitmap-mode-cpu-phase.js
     node "$here/detached-blend-control-lanes.js" "$core"
     node "$here/detached-dma-disabled-control-lanes.js" "$core"

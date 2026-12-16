@@ -1,14 +1,15 @@
 #!/usr/bin/env bash
 set -Eeuo pipefail
 root=$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")"/.. && pwd)
-record=false; pause=false
+record=false; pause=false; wall=false
 case ${1-} in
     --record) record=true; shift ;;
     --pause) pause=true; shift ;;
+    --wall) wall=true; shift ;;
 esac
-[[ $# -ge 1 && $# -le 2 ]] || { echo "Uso: $0 [--record|--pause] snek.gba [mgba_libretro.so]" >&2; exit 2; }
-if "$pause" && [[ $# != 2 ]]; then
-    echo "Pause holdout requires the pinned stock core" >&2
+[[ $# -ge 1 && $# -le 2 ]] || { echo "Uso: $0 [--record|--pause|--wall] snek.gba [mgba_libretro.so]" >&2; exit 2; }
+if { "$pause" || "$wall"; } && [[ $# != 2 ]]; then
+    echo "This holdout requires the pinned stock core" >&2
     exit 2
 fi
 rom=$(realpath -e "$1")
@@ -64,10 +65,22 @@ run_java() (
     "${j}java" -Xmx320m -XX:ActiveProcessorCount=1 "$@"
 )
 run_java -cp "$tmp/classes:$tmp/pcm" com.gba2apk.game.SnekDetachedReplay "$tmp"
-run_java -cp "$tmp/classes:$tmp/pcm" Probe
+run_java -cp "$tmp/classes:$tmp/pcm" Probe | tee "$tmp/java-wall"
 if [[ $# == 2 ]]; then
     python3 "$root/tools/tests/compare_mgba.py" "$2" "$rom" "$tmp/snek-120.ppm" --frames 120 --rgb5
     python3 "$root/tools/tests/compare_mgba.py" "$2" "$rom" "$tmp/snek-198.ppm" --frames 199 --rgb5 --keys '120:8,130:0'
+fi
+
+if "$wall"; then
+    inputs="120:8,130:0,201:40,250:0"
+    replay="$inputs"
+    for ((frame=400;frame<=540;frame+=20)); do
+        replay+=",${frame}:8,$((frame+6)):0"
+    done
+    oracle="$root/experiments/snek-simultaneous-directions/oracle.py"
+    python3 "$oracle" "$2" "$rom" --frames 560 --wall-states --keys "$inputs" >"$tmp/stock-wall"
+    python3 "$oracle" "$2" "$rom" --frames 560 --wall-states --keys "$replay" >"$tmp/stock-restart"
+    python3 "$root/experiments/snek-wall-holdout/compare.py" "$tmp"
 fi
 
 if "$pause"; then
