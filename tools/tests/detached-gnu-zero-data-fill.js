@@ -8,14 +8,19 @@ const oracle=fs.realpathSync(process.argv[2]),repo=path.resolve(__dirname,"../..
 const dir=fs.mkdtempSync(path.join(os.tmpdir(),"gba-gnu-zero-"));
 const ROM=0x08000000,MARK=0x6cef3182,SINK=0x02009000,DIRTY=0x7324ab75,UNKNOWN=0x83df1301;
 function scenario(shift,dst,bytes,mode){
-  const pointer=mode.startsWith("pointer"),wrong=!["zero","pointer"].includes(mode);
+  const multi=mode==="references2"?2:mode==="references3"?3:mode==="references4"?4:0;
+  const pointer=mode.startsWith("pointer"),wrong=!multi&&!["zero","pointer"].includes(mode);
   const cell=shift?8:0,target=pointer?dst+bytes-4:0;
   const observed=pointer?[target,mode==="pointer-wrong-consumer"&&cell===0?target:0]:
     [0,wrong?UNKNOWN:0];
-  return {pointer,wrong,cell,target,observed};
+  // Nonascending slots and, in one layout, shared targets within the same record.
+  const entries=(multi>=3?[[4,bytes-4],[0,bytes-8],[8,bytes-4],[12,bytes-8]]:[
+    [shift?8:0,bytes-4],[shift?0:4,shift?bytes-4:bytes-8]
+  ]).slice(0,multi);
+  return {pointer,wrong,cell,target,multi,entries,observed:multi?entries.slice(0,2).map(([,t])=>dst+t):observed};
 }
 function cart(shift,dst,bytes,mode){
-  const {pointer,wrong,cell,target}=scenario(shift,dst,bytes,mode);
+  const {pointer,wrong,cell,target,multi,entries}=scenario(shift,dst,bytes,mode);
   // Above 256 KiB so the stock reference uses cartridge boot, not multiboot.
   const b=Buffer.alloc(0x40100),w=(p,v)=>b.writeUInt32LE(v>>>0,p+shift);
   const h=(p,v)=>b.writeUInt16LE(v,p+shift);
@@ -48,14 +53,28 @@ function cart(shift,dst,bytes,mode){
     .forEach((v,i)=>w(0x1d0+4*i,v));
   b.fill(0,src-ROM,src-ROM+bytes);
   if(pointer)b.writeUInt32LE(target,src-ROM+cell);
+  for(const [slot,t] of entries)b.writeUInt32LE(dst+t,src-ROM+slot);
   if(mode==="opaque")b.writeUInt32LE(UNKNOWN,src-ROM+bytes-4);
   if(mode==="pointer-with-opaque")b.writeUInt32LE(UNKNOWN,src-ROM+4);
   h(0x300,0x4770); // empty constructors, separately guarded link
   // THUMB main: read first/last word and copy both to an EWRAM receipt.
-  [0x4805,pointer?(0x6802|((cell/4)<<6)):0x6802,pointer?(mode==="pointer-wrong-consumer"?0x6803:0x6813):0x4805,
-    pointer?0x46c0:0x6803,0x4905,0x600a,0x604b,0x4805,0x6088,0xe7fe]
-    .forEach((v,i)=>h(0x340+2*i,v));
-  w(0x358,dst);w(0x35c,dst+bytes-4);w(0x360,SINK);w(0x364,MARK);
+  if(multi){
+    const ops=[0x480e]; // pool at $37c (PC+$38)
+    entries.forEach(([slot],i)=>{
+      const ref=2+2*Math.min(2,i),other=ref+1;
+      ops.push(0x6800|((slot/4)<<6)|ref,0x6800|(ref<<3)|other);
+    });
+    // Recalculate the two literal displacements for this code width.
+    ops.push(0x4900|((0x380-((0x340+ops.length*2+4)&~3))/4),0x600a,0x604c);
+    ops.push(0x4800|((0x384-((0x340+ops.length*2+4)&~3))/4),0x6088,0xe7fe);
+    ops.forEach((v,i)=>h(0x340+2*i,v));
+    w(0x37c,dst);w(0x380,SINK);w(0x384,MARK);
+  }else{
+    [0x4805,pointer?(0x6802|((cell/4)<<6)):0x6802,pointer?(mode==="pointer-wrong-consumer"?0x6803:0x6813):0x4805,
+      pointer?0x46c0:0x6803,0x4905,0x600a,0x604b,0x4805,0x6088,0xe7fe]
+      .forEach((v,i)=>h(0x340+2*i,v));
+    w(0x358,dst);w(0x35c,dst+bytes-4);w(0x360,SINK);w(0x364,MARK);
+  }
   const rows=describe(b);
   assert.equal(rows.length,3);
   assert.equal(rows[0].layout,"devkitarm-heap-and-constructors");
@@ -63,7 +82,7 @@ function cart(shift,dst,bytes,mode){
   const plans=collect(b);
   if(wrong){assert.deepEqual(plans,[]);return b;}
   assert.equal(plans.length,1);
-  assert.equal(plans[0].kind,pointer?"zeroRecordRamReference":"zeroDataFill");
+  assert.equal(plans[0].kind,multi?"zeroRecordRamReferences":pointer?"zeroRecordRamReference":"zeroDataFill");
   if(pointer){
     assert.deepEqual([plans[0].cellWord,plans[0].targetDelta],[cell/4,bytes-4]);
     for(const invalid of [dst+bytes,dst+cell,target+1]){
@@ -79,6 +98,23 @@ function cart(shift,dst,bytes,mode){
     const overlappingLiteral=Buffer.from(b);
     overlappingLiteral.writeUInt16LE(0x4800,0x340+shift); // inside the consuming instructions
     assert.deepEqual(collect(overlappingLiteral),[]);
+  }
+  if(multi){
+    assert.deepEqual(plans[0].entries,entries.map(([slot,targetDelta])=>({cellWord:slot/4,targetDelta})));
+    const mutate=(f)=>{const changed=Buffer.from(b);f(changed);assert.deepEqual(collect(changed),[]);};
+    const [first,second]=entries;
+    mutate(x=>x.writeUInt32LE(dst+second[0],src-ROM+first[0])); // pointee is another nonzero reference
+    mutate(x=>x.writeUInt32LE(dst+bytes,src-ROM+second[0])); // outside this row
+    mutate(x=>x.writeUInt32LE(dst+second[1]+1,src-ROM+second[0])); // unaligned target
+    mutate(x=>x.writeUInt32LE(UNKNOWN,src-ROM+bytes-4)); // nonzero pointee
+    mutate(x=>x.writeUInt16LE(0x6824,0x348+shift)); // clobber the second ref during the dereference
+    mutate(x=>x.writeUInt16LE(0x6804|((first[0]/4)<<6),0x346+shift)); // repeats first slot; leaves second unproved
+    mutate(x=>x.writeUInt16LE(0x4801,0x340+shift)); // base pool aliases code
+    if(multi===4)mutate(x=>{ // a fifth actual reference is outside the witness budget
+      x.writeUInt32LE(dst+bytes-4,src-ROM+16);
+      x.writeUInt16LE(0x6902,0x352+shift);
+      x.writeUInt16LE(0x6813,0x354+shift);
+    });
   }
   assert(!Object.hasOwn(plans[0],"words"));
   const cond=guard(plans).slice(3).split("){")[0];
@@ -111,17 +147,31 @@ marker=struct.pack("<I",int(sys.argv[4]))
 pos=state.find(marker,0x1000)
 assert pos>=8 and state.find(marker,pos+1)==-1
 print(*struct.unpack_from("<2I",state,pos-8))
+# Pinned GBASerializedState ends with IWRAM then EWRAM; compare the whole row,
+# including references not in the two-word completion receipt.
+assert len(state)>=0x61000 and struct.unpack_from("<I",state)[0]==0x01000007
+assert pos==0x21000+0x9000+8
+dst,n=int(sys.argv[5])-0x03000000,int(sys.argv[6])
+assert 0<=dst<=0x8000-n and not(dst&3 or n&3)
+print(*struct.unpack_from("<"+str(n//4)+"I",state,0x19000+dst))
 `;
 const sources=d=>fs.readdirSync(d).filter(n=>n.endsWith(".java")).map(n=>path.join(d,n));
 const j=process.env.JAVA_HOME?path.join(process.env.JAVA_HOME,"bin","java"):"java";
 function trial(shift,dst,bytes,mode){
-  const {pointer,wrong,cell,target,observed}=scenario(shift,dst,bytes,mode);
+  const {pointer,wrong,cell,target,multi,entries,observed}=scenario(shift,dst,bytes,mode);
   const cwd=fs.mkdtempSync(path.join(dir,"trial-")),file=path.join(cwd,"fixture.gba");
   const gen=path.join(cwd,"gen"),classes=path.join(cwd,"classes"),probe=path.join(cwd,"Probe.java");
   const run=(bin,args)=>execFileSync(bin,args,{cwd,encoding:"utf8",timeout:120000});
   fs.writeFileSync(file,cart(shift,dst,bytes,mode));
-  const stock=run("python3",["-c",native,path.join(repo,"tools/tests/dma-writeonly-openbus-oracle.py"),oracle,file,MARK]).trim();
+  const [stock,stockRow]=run("python3",["-c",native,path.join(repo,"tools/tests/dma-writeonly-openbus-oracle.py"),
+    oracle,file,MARK,dst,bytes]).trim().split("\n");
   assert.equal(stock,observed.join(" "));
+  if(!wrong){
+    const expected=Array(bytes/4).fill(0);
+    if(pointer)expected[cell/4]=target;
+    for(const [slot,t] of entries)expected[slot/4]=dst+t;
+    assert.equal(stockRow,expected.join(" "));
+  }
   run(process.execPath,[path.join(repo,"tools/recompiler.js"),file,"512","--java-dir",gen,
     "--typed-crt","--no-cartridge","--audit",path.join(cwd,"audit.json"),"--profile",path.join(repo,"tools/profile-empty.json")]);
   fs.unlinkSync(file);
@@ -131,6 +181,7 @@ function trial(shift,dst,bytes,mode){
   if(!wrong){
     const java=fs.readFileSync(path.join(gen,"NativeGnuCrtWords.java"),"utf8");
     assert(!java.includes("case ")&&java.includes(pointer?"?"+dst+"+"+(bytes-4)+":0;":"return 0;"));
+    for(const [slot,targetDelta] of entries)assert(java.includes(`if(index==${slot/4})return ${dst}+${targetDelta};`));
   }
   fs.writeFileSync(probe,`
 package com.gba2apk.game;
@@ -148,7 +199,7 @@ final class Probe {
     }
     if(${wrong}||g.rw(${SINK+8})!=${MARK})throw new AssertionError("missing completion");
     for(int p=${dst};p<${dst+bytes};p+=4)
-      if(g.rw(p)!=(p==${dst+cell}?${target}:0))throw new AssertionError("incorrect data word");
+      if(g.rw(p)!=(${entries.map(([s,t])=>`p==${dst+s}?${dst+t}:`).join("")}p==${dst+cell}?${target}:0))throw new AssertionError("incorrect data word");
     if(g.rw(${dst-4})!=${DIRTY}||g.rw(${dst+bytes})!=${DIRTY})
       throw new AssertionError("neighbor changed");
     System.out.println(g.rw(${SINK})+" "+g.rw(${SINK+4}));
@@ -163,5 +214,7 @@ final class Probe {
 try{
   for(const [shift,dst,bytes] of [[0,0x03004030,16],[0x60,0x030062a0,36]])
     for(const mode of ["zero","opaque","pointer","pointer-with-opaque","pointer-wrong-consumer"])trial(shift,dst,bytes,mode);
-  console.log("PASS two relocated GNU .data zero fills and proved RAM references; stock and detached results, opaque/overlap/consumer rejection, neighbor guards");
+  for(const [shift,dst,bytes] of [[0,0x03004030,28],[0x60,0x030062a0,36]])
+    for(const mode of ["references2","references3","references4"])trial(shift,dst,bytes,mode);
+  console.log("PASS two relocated GNU .data zero fills and up to four proved RAM references; stock and detached results, opaque/overlap/consumer rejection, neighbor guards");
 }finally{fs.rmSync(dir,{recursive:true,force:true});}

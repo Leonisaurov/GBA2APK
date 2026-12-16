@@ -48,3 +48,19 @@ casos; las 96 rutas no tomadas producen dos lecturas idénticas. Quitar solo
 la condición de dirección en el emisor no resuelve estos casos. No se cambia
 el emisor ni se presenta este perfil como equivalente a los saltos hacia
 delante. Se puede exigir paridad futura con `EXPECT_EXACT=1 BACKWARD=1`.
+
+## Salto hacia delante con varias instrucciones omitidas
+
+`SKIP_INSTRUCTIONS=3` y `SKIP_INSTRUCTIONS=7` prueban destinos más
+lejanos: un MOV que distingue la ruta secuencial seguido de 2 o 6 NOP.
+Ejecuta cada variante con `EXPECT_EXACT=1` y los mismos argumentos
+de `check.sh`. Pasaron 192 intervalos por distancia en ARM/Thumb. En
+la matriz BEQ/BNE, cambiar solo Z permite comprobar una segunda
+predicción independiente: tiempo tomado menos tiempo no tomado es
+el coste de recarga menos las unidades secuenciales de las 3 o 7
+instrucciones omitidas. Eso da 96 pares por distancia, también
+verificados en el Java sin cartucho.
+
+No hay cambio del emisor. Esto acota qué distancias hacia delante
+ya cubre el modo experimental; no resuelve ramas hacia atrás,
+rutas con operaciones de memoria intermedias ni Timer0 global.

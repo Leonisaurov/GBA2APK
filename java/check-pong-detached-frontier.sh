@@ -38,7 +38,7 @@ python3 "$r/tools/tests/compare_mgba.py" "$oracle" "$rom" "$d/neutral" --frames 
     --keys '20:8,30:0'
 python3 "$r/tools/tests/compare_mgba.py" "$oracle" "$rom" "$d/move" --frames 220 --capture-frames 220 \
     --keys '20:8,30:0,200:40'
-python3 - "$d" <<'PY'
+python3 - "$d" "$rom" <<'PY'
 from pathlib import Path
 import json
 import sys
@@ -63,5 +63,17 @@ assert (stop["classification"], stop["section"], stop["sourceOffset"]) == (
 rows = json.loads((root / "audit.json").read_text())["gnuStartupWordCopies"]["rows"]
 owners = {row["section"]: (row["bytes"], row["representedBytes"]) for row in rows}
 assert owners == {"data": (2636, 0), "iwram": (184, 0), "ewram": (0, 0)}, owners
+# These counts distinguish unsupported initialized payloads from the typed
+# zero / local-pointer family. They do not infer semantics or grant ownership.
+cart = Path(sys.argv[2]).read_bytes()
+for name, expected in (("data", (129, 530, 0)), ("iwram", (0, 46, 0))):
+    row, = (r for r in rows if r["section"] == name)
+    offset, size, base = row["source"] - 0x08000000, row["bytes"], row["destination"]
+    assert offset % 4 == size % 4 == 0 and 0 <= offset <= len(cart) - size
+    words = [int.from_bytes(cart[i:i + 4], "little") for i in range(offset, offset + size, 4)]
+    zeros = words.count(0)
+    local = sum(base <= w < base + size and w % 4 == 0 for w in words)
+    assert (zeros, len(words) - zeros, local) == expected, (name, zeros, local)
+print("Pong holdout: nonzero initialized data and IWRAM are not local-pointer-only copies")
 print("PASS known Pong frontier: stock moves the paddle; Java refuses an unrepresented GNU CRT source before frame 1")
 PY

@@ -24,3 +24,11 @@ The Java probe gets only compiled classes and an empty cartridge file;
 its compilation copy is removed first. This diagnostic requires the
 known refusal, not a successful game. Reevaluate it if startup advances.
 It ships no ROM, generated classes, captures or other derived assets.
+
+The audit also checks the exact range composition without printing any cartridge
+word. The initialized-data range contains 129 zero words and 530 nonzero words;
+none is an aligned address inside its destination interval. The IWRAM range
+contains 46 nonzero words. Expanding the all-zero/local-WRAM-pointer case alone
+cannot make this title start. The next useful evidence is typed ownership of
+the other initialized records and executable bytes, not additional pointer
+guesses or exemption by title.

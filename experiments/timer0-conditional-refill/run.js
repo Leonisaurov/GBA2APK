@@ -5,6 +5,8 @@ const [oracle,tmp]=process.argv.slice(2), root=path.resolve(__dirname,"../.."),b
 const run=(bin,args)=>execFileSync(bin,args,{encoding:"utf8",cwd:root,timeout:90000}).trim();
 const java=process.env.JAVA_HOME?path.join(process.env.JAVA_HOME,"bin/java"):"java";
 const wide=process.env.ALL_CONDITIONS==="1",backward=process.env.BACKWARD==="1";
+const skip=Number(process.env.SKIP_INSTRUCTIONS||"1");
+assert([1,3,7].includes(skip)&&(!backward||skip===1),"unsupported skip width");
 const rom=Buffer.alloc(wide?0x10000:0x4000,255),vectors=[],cart=path.join(tmp,"synth.gba"),list=path.join(tmp,"vectors");
 rom[0xb2]=0x96;rom.writeUInt32LE(0xea00002e,0);rom.writeUInt32LE(0xeafffffe,0xc0);
 function conditionFromFlags(cond,flags){
@@ -26,9 +28,10 @@ for(const condition of conditions)for(const work of [2,10]){
     for(let j=0;j<work;j++)nop();
     const branch=p;
     const signedWords=(target,at)=>(target-at-2*width)/width;
-    const offset=backward?signedWords(before,branch):0;
+    const offset=backward?signedWords(before,branch):skip-1;
     emit((0x0a000000|(condition<<28)|(offset&0xffffff))>>>0,0xd000+(condition<<8)+(offset&255));
     emit(0xe3a04037,0x2437); // fallthrough-only marker
+    for(let j=1;j<skip;j++)nop();
     const readAgain=p;
     if(backward){
         // The earlier target is visited once, then jumps to the observation.
@@ -44,7 +47,7 @@ for(const condition of conditions)for(const work of [2,10]){
         vectors.push({key,thumb,condition,work,flags,taken:conditionFromFlags(condition,flags)});
 }
 fs.writeFileSync(cart,rom);
-fs.writeFileSync(list,vectors.map(v=>v.key.toString(16)+" "+v.flags+" "+v.work).join("\n")+"\n");
+fs.writeFileSync(list,vectors.map(v=>v.key.toString(16)+" "+v.flags+" "+v.work+" "+skip).join("\n")+"\n");
 const profile=path.join(tmp,"profile"),src=d=>fs.readdirSync(d).filter(x=>x.endsWith(".java")).map(x=>path.join(d,x));
 fs.writeFileSync(profile,JSON.stringify({seeds:[...new Set(vectors.map(v=>v.key))],relocations:[],observed:[]}));
 const p=out=>out.split("\n").map(row=>row.split(" ").map(Number));
@@ -80,6 +83,17 @@ for(const {wait,bank,args,stock} of runs){
         assert(a>=0x4000&&b>a&&x>=0x4000&&y>=x,"valid active Timer0 samples "+JSON.stringify({...v,a,b,x,y}));
         if(y===x)collapsed++;
         if(!v.taken)untaken++;
+        if(!wide&&!backward&&!v.taken&&skip>1){
+            // The adjacent vector changes only Z, so the independent cycle
+            // difference is branch refill minus the skipped sequential fetches.
+            const peer=i^1;
+            assert(vectors[peer].taken&&vectors[peer].key===v.key);
+            const [sa,sb]=stock[peer],[ja,jb]=guest[peer];
+            const paired=refill-skip*seq;
+            assert.equal((sb-sa)-(b-a),paired,"stock paired skip distance");
+            if(process.env.EXPECT_EXACT==="1")
+                assert.equal((jb-ja)-(y-x),paired,"detached Java paired skip distance");
+        }
         const diff=(b-a)-(y-x);
         const k=[v.thumb?"Thumb":"ARM",v.taken?"taken":"not-taken"].join("/");
         if(diff){mismatch++;if(!discrepancies.has(k))discrepancies.set(k,new Set());discrepancies.get(k).add(diff);}
@@ -98,4 +112,4 @@ if(process.env.EXPECT_BASELINE_GAP==="1"){
 }
 assert.equal(vectors.length*runs.length,wide?10752:192);
 console.log("GBA_TIMER_CONDITIONAL_STOCK_BRANCH_AND_DETACHED_PATHS_OK",vectors.length*runs.length,
-    backward?"backward":"forward","timing mismatches:",mismatch,"collapsed:",collapsed,[...discrepancies].map(([k,v])=>k+":"+[...v].sort((a,b)=>a-b).join("/")).join(" "));
+    backward?"backward":"forward","skipped:",skip,"timing mismatches:",mismatch,"collapsed:",collapsed,[...discrepancies].map(([k,v])=>k+":"+[...v].sort((a,b)=>a-b).join("/")).join(" "));
