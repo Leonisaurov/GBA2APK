@@ -12,7 +12,7 @@ if [[ -d $JNI_HEADERS/linux ]]; then extra=(-I"$JNI_HEADERS/linux"); fi
 "${CC:-cc}" -std=c11 -fPIC -shared -D_GNU_SOURCE -DMAKER_LINK -DENABLE_VFS -DENABLE_DIRECTORIES -DM_CORE_GBA -O2 \
     -Wall -Wextra -Werror -I"$MGBA_SOURCE/include" -I"$MGBA_PIC/include" -I"$JNI_HEADERS" "${extra[@]}" \
     ../direct_link.c ../direct_link_jni.c direct_link_host_jni.c "$MGBA_PIC/libmgba.a" -pthread -lm -o "$work/link.so"
-python3 - "$work/cart.gba" "$work/idle0.gba" "$work/transfer0.gba" "$work/transfer1.gba" "$work/menu0.gba" <<'PY'
+python3 - "$work/cart.gba" "$work/idle0.gba" "$work/transfer0.gba" "$work/transfer1.gba" "$work/menu0.gba" "$work/double0.gba" "$work/double1.gba" <<'PY'
 import struct,sys
 rom=bytearray(512)
 struct.pack_into("<I",rom,0,0xea00002e)  # A32 branch to 0xC0
@@ -76,6 +76,33 @@ code=[
 ]
 struct.pack_into("<%dI"%len(code),rom,0xc0,*code)
 open(sys.argv[5],"wb").write(rom)
+# Two successive clocks on a retained multiplayer cable. Each endpoint
+# acknowledges IF on B; the host starts one clock per A press. This makes
+# the second IRQ a fresh native observation instead of a latched first IRQ.
+for role,word in enumerate((0x1357,0x2468)):
+    code=[
+        0xe59f0000, 0xe3a01000, 0xe1c010bc, 0xe3a01a06, 0xe1c010b0,
+        0xe59f1000, 0xe1c010b2,
+        0xe1d010b8, 0xe3110002, branch(0x1a000000,9,12),
+        0xe3a01080, 0xe1c01dba, # clear serial IF through guest CPU
+    ]
+    if role==0:
+        code += [
+            0xe1d010b0, 0xe3110008, branch(0x0a000000,14,7),
+            0xe1d010b8, 0xe3110001, branch(0x1a000000,17,7),
+            0xe3a01a06, 0xe3811080, 0xe1c010b0,
+            0xe1d010b8, 0xe3110001, branch(0x0a000000,23,21),
+            branch(0xea000000,24,7),
+        ]
+    else:
+        code.append(branch(0xea000000,12,7))
+    literal=len(code)
+    code[0]|=4*(literal-2)
+    code[5]|=4*(literal+1-5-2)
+    code.extend((0x04000128,word))
+    struct.pack_into("<%dI"%len(code),rom,0xc0,*code)
+    open(sys.argv[6+role],"wb").write(rom)
+
 PY
 compile(){
     mkdir -p "$2"
@@ -115,7 +142,7 @@ timeout 20 "${JAVA:-java}" -ea -cp "$work/fixed:$work/reconnect" com.gitsnup.mgb
     "$work/link.so" "$work/key.p12" "$work/idle0.gba" "$work/idle1.gba" "$work/transfer0.gba" "$work/transfer1.gba" "$work/late0.gba" "$work/late1.gba" \
     "$work/host-first0.gba" "$work/host-first1.gba" "$work/menu0.gba" "$work/menu1.gba" "$work/classic0.gba" "$work/classic1.gba" "$work/slot0.gba" "$work/slot1.gba" \
     "$work/classic-cut0.gba" "$work/classic-cut1.gba" "$work/deadline0.gba" "$work/deadline1.gba" "$work/full-rx0.gba" "$work/full-rx1.gba" "$work/ordered-exit0.gba" "$work/ordered-exit1.gba" \
-    "$work/contender0.gba" "$work/contender1.gba"
+    "$work/contender0.gba" "$work/contender1.gba" "$work/double0.gba" "$work/double1.gba"
 if [[ -n ${BASELINE_OWNER:-} ]]; then
     mkdir "$work/old-source"
     cp -- "$BASELINE_OWNER" "$work/old-source/DirectLinkOwner.java"

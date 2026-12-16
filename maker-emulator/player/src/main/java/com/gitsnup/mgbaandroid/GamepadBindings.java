@@ -35,6 +35,10 @@ final class GamepadBindings {
     private static final int[] DIGITAL_PAD_BUTTONS={
         KeyEvent.KEYCODE_BUTTON_A,KeyEvent.KEYCODE_BUTTON_B,KeyEvent.KEYCODE_BUTTON_X,
         KeyEvent.KEYCODE_BUTTON_Y,KeyEvent.KEYCODE_BUTTON_L1,KeyEvent.KEYCODE_BUTTON_R1,
+        KeyEvent.KEYCODE_BUTTON_START,KeyEvent.KEYCODE_BUTTON_SELECT,
+        KeyEvent.KEYCODE_BUTTON_L2,KeyEvent.KEYCODE_BUTTON_R2,
+        KeyEvent.KEYCODE_BUTTON_C,KeyEvent.KEYCODE_BUTTON_Z,
+        KeyEvent.KEYCODE_BUTTON_THUMBL,KeyEvent.KEYCODE_BUTTON_THUMBR,
         // Generic HID buttons are explicit controller keys too, but do not
         // imply any default GBA layout. Users can remap them in the editor.
         KeyEvent.KEYCODE_BUTTON_1,KeyEvent.KEYCODE_BUTTON_2,KeyEvent.KEYCODE_BUTTON_3,KeyEvent.KEYCODE_BUTTON_4,

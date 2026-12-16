@@ -985,6 +985,67 @@ public final class DirectLinkTlsReconnectProbe {
         }
     }
 
+    private static final class RetainedClockWire implements DirectLinkOwner.Channel {
+        private final DirectLinkOwner.Channel wire;
+        private final int kind,word;
+        private int clocks;
+        RetainedClockWire(DirectLanWire base,int kind,int word){
+            wire=new DirectLanChannel(base);this.kind=kind;this.word=word;
+        }
+        public boolean send(DirectLinkOwner.Packet p){
+            if(!wire.send(p))return false;
+            if(p.kind!=DirectLinkOwner.MODE){
+                check(p.kind==kind&&p.word==word&&p.epoch==1&&p.round==++clocks&&clocks<=2,
+                        "one native packet per successive round, same admitted epoch");
+            }else check(p.epoch==1&&p.word==1,"clock fixture must not leave multiplayer");
+            return true;
+        }
+        public DirectLinkOwner.Packet poll(){return wire.poll();}
+        public boolean isClosed(){return wire.isClosed();}
+        public void close(){wire.close();}
+    }
+
+    private static void consecutiveNativeClocks(KeyManagerFactory keys,X509Certificate cert,
+                                                  ExecutorService workers,AtomicInteger approvals,
+                                                  String left,String right)throws Exception{
+        int initial=approvals.get();
+        long[] cores={open(left),open(right)};
+        DirectLinkOwner[] owners={new DirectLinkOwner(),new DirectLinkOwner()};
+        int[][] pixels={new int[LEN],new int[LEN]};
+        try{
+            check(cores[0]!=0&&cores[1]!=0,"open consecutive-clock fixtures");
+            int[] solo={frameSolo(cores[0],0,pixels[0]),frameSolo(cores[1],0,pixels[1])};
+            DirectLanWire[] base=pair(keys,cert,workers,approvals);
+            try(DirectLanWire a=base[0];DirectLanWire b=base[1]){
+                RetainedClockWire host=new RetainedClockWire(a,DirectLinkOwner.OFFER,0x1357);
+                RetainedClockWire guest=new RetainedClockWire(b,DirectLinkOwner.ANSWER,0x2468);
+                check(owners[0].start(cores[0],0,host)&&owners[1].start(cores[1],1,guest),"admit retained clock");
+                readyFrames(owners,cores,pixels,solo);
+                expectActualTransfer(owners,cores,pixels,0x1357);
+                check(host.clocks==1&&guest.clocks==1,"round one completed on both native cores");
+                long until=System.nanoTime()+TimeUnit.SECONDS.toNanos(3);
+                do {
+                    for(int side=0;side<2;side++)
+                        check(owners[side].render(cores[side],2,pixels[side],now())!=DirectLinkOwner.SOLO,
+                                "native acknowledgement must not retire the wire");
+                    if((read(cores[0],IF,2)&IRQ)==0&&(read(cores[1],IF,2)&IRQ)==0)break;
+                    Thread.sleep(1);
+                }while(System.nanoTime()<until);
+                check((read(cores[0],IF,2)&IRQ)==0&&(read(cores[1],IF,2)&IRQ)==0
+                        &&host.clocks==1&&guest.clocks==1,"both ROMs acknowledged IRQ without another clock");
+                expectActualTransfer(owners,cores,pixels,0x1357);
+                check(host.clocks==2&&guest.clocks==2&&approvals.get()==initial+1
+                        &&stateSave(cores[0])==5&&stateSave(cores[1])==5&&!a.isClosed()&&!b.isClosed(),
+                        "round two produced a fresh IRQ on each core without reauthorizing or lifting save locks");
+            }
+            System.out.println("PASS TLS+JNI consecutive native rounds: each ROM acknowledges first IRQ and receives a second on the same approved cable");
+        }finally{
+            for(int side=0;side<2;side++){
+                owners[side].stop();if(cores[side]!=0)close(cores[side]);
+            }
+        }
+    }
+
     private static void checkStateEnvelope(byte[] image){
         check(image.length>36&&Arrays.equals(Arrays.copyOf(image,8),
                 new byte[]{'G','B','A','M','K','S','T',1}),"native metadata marks the exact state format");
@@ -1118,6 +1179,7 @@ public final class DirectLinkTlsReconnectProbe {
             orderedExitAfterAnswer(keys,cert,workers,approvals,args[22],args[23]);
             refuseSecondWireWhileClockParked(keys,cert,workers,approvals,args[24],args[25]);
             localUnlinkWithQueuedAnswer(keys,cert,workers,approvals,args[22],args[23]);
+            consecutiveNativeClocks(keys,cert,workers,approvals,args[26],args[27]);
         }finally{
             for(int side=0;side<2;side++){
                 owners[side].stop();if(cores[side]!=0)close(cores[side]);

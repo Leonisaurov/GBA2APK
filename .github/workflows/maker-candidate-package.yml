@@ -103,5 +103,6 @@ jobs:
           sys.exit("CI-Candidate-Runtime: maker-synthetic" not in lines)
           PY_RUNTIME
           then
-            bash scripts/run-candidate-android-smoke.sh "$APKC_BUILD_DIR/GBA2APK-Maker.apk"
+            bash scripts/build-saf-fixture-apk.sh "$scratch/maker-saf-fixture.apk"
+            bash scripts/run-candidate-android-smoke.sh "$APKC_BUILD_DIR/GBA2APK-Maker.apk" "$scratch/maker-saf-fixture.apk"
           fi

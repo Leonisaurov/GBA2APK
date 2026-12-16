@@ -1043,8 +1043,12 @@ public final class DirectActivity extends Activity implements InputManager.Input
             info.setTextSize(19);info.setContentDescription(result.reasons==null?"Fuente y licencia":"Detalles de compatibilidad");
             sheet.headerAction(info);
         }
+        final Runnable rememberViewport=()->selection.rememberViewport(visible,
+            sheet.list.getFirstVisiblePosition(),sheet.list.getChildCount()==0?0:sheet.list.getChildAt(0).getTop());
         final Button checkForUpdates=sheet.button("Actualizar",()->{
             if(result.pending!=null){
+                // onDismiss is posted; save the old viewport before opening the new sheet.
+                rememberViewport.run();
                 sheet.dialog.dismiss();
                 int withdrawn=result.adopt(result.pending);
                 if(withdrawn>0)cheatMessage(withdrawn+" códigos elegidos ya no están en los resultados actualizados.");
@@ -1095,12 +1099,16 @@ public final class DirectActivity extends Activity implements InputManager.Input
         watchCheatQuery(query,refresh);
         sheet.adjustForInput(filters,tools,query,finishTyping,format);
         sheet.dialog.setOnDismissListener(d->{
-            if(result.onRefresh==updateSummary)result.onRefresh=null;
-            selection.firstVisible=sheet.list.getFirstVisiblePosition();
-            selection.scrollTop=sheet.list.getChildCount()==0?0:sheet.list.getChildAt(0).getTop();
+            if(result.onRefresh!=updateSummary)return;
+            result.onRefresh=null;
+            rememberViewport.run();
         });
         refresh.run();sheet.show();
-        sheet.list.post(()->sheet.list.setSelectionFromTop(selection.firstVisible,selection.scrollTop));
+        sheet.list.post(()->{
+            if(result.onRefresh!=updateSummary||!sheet.dialog.isShowing())return;
+            int[] position=selection.viewport(visible);
+            sheet.list.setSelectionFromTop(position[0],position[1]);
+        });
     }
     private void showCheatAttribution(CheatResults result){
         CheatProviders.Provider provider=result.provider;

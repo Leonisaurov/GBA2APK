@@ -88,3 +88,12 @@ the parked clock before admitting that answer, without advancing the CPU
 or creating a guest word or IRQ. Transport closure unlocks saves on both
 sides, without rolling back the guest's completed word/IRQ. The same
 cores then complete a newly approved exchange. This is not a radio test.
+
+The retained-cable control uses two authored cartridges with separate B
+(acknowledge serial IF) and A (host starts a clock) actions. Over one
+explicitly approved localhost TLS connection both native cores complete
+round 1, clear their first serial IRQ through ordinary cartridge
+instructions, and then receive a fresh IRQ for round 2. Exactly one native
+OFFER and ANSWER per round pass through their ordinary wire adapters,
+even with identical payload words; the epoch, consent and save locks stay
+unchanged. This is host evidence, not a test of either Android or radio.

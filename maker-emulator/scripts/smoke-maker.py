@@ -1,13 +1,17 @@
 #!/usr/bin/env python3
 """Real no-credentials Android CI smoke. Use only on a fresh dedicated AVD."""
 import os
-import argparse, hashlib, re, shlex, struct, subprocess, tempfile, time, uuid
+import argparse, hashlib, re, shlex, struct, subprocess, tempfile, time, uuid, zipfile
 import xml.etree.ElementTree as ET
 from pathlib import Path
 
 MAKER = "app.gbamaker.maker"
 PLAYER = "com.gitsnup.mgbaandroid.PlayerActivity"
 DOCUMENTS = ("com.android.documentsui", "com.google.android.documentsui")
+FIXTURE = "app.gbamaker.qa.fixture"
+FIXTURE_ROOT = "Maker QA fixture"
+FIXTURE_ROM = "MakerBatteryFixture.gba"
+FIXTURE_APK = "MakerBatteryFixture-GBA.apk"
 UI_ERRORS = (RuntimeError, ET.ParseError, subprocess.TimeoutExpired)
 SYSTEMUI_LIMIT = 2
 _systemui_waits = 0
@@ -103,7 +107,15 @@ def require_guest_phase(label, probe, wanted, seconds):
         time.sleep(3)
     raise RuntimeError(f"{label}: {observed}")
 
-def prepare_guest():
+def private_guest_observation():
+    try:
+        actual=[adb("shell",*cmd,timeout=5).strip() for cmd in
+            [("id","-u"),("am","get-current-user"),("am","get-started-user-state","0")]]
+    except UI_ERRORS:
+        return "test user state unavailable"
+    return "ready" if actual==["2000","0","RUNNING_UNLOCKED"] else "ordinary shell / unlocked test user not ready"
+
+def prepare_guest(private_saf=False):
     if (adb("shell","getprop","ro.kernel.qemu",timeout=8).strip()!="1"
         or adb("shell","getprop","sys.boot_completed",timeout=8).strip()!="1"
         or adb("shell","getprop","ro.build.version.sdk",timeout=8).strip()!="35"):
@@ -112,6 +124,12 @@ def prepare_guest():
     adb("shell","svc","wifi","disable",timeout=15)
     require_guest_phase("Guest radios",guest_radio_observation,"off",60)
     print("MAKER_CANDIDATE_GUEST_RADIOS_OFF",flush=True)
+    if private_saf:
+        require_guest_phase("Guest private SAF user",private_guest_observation,"ready",60)
+        if guest_radio_observation()!="off":
+            raise RuntimeError("Guest radios no longer verified off after unlock")
+        print("MAKER_CANDIDATE_GUEST_PRIVATE_SAF_USER_READY",flush=True)
+        return
     require_guest_phase("Guest Downloads",guest_downloads_observation,"ready",60)
     if guest_radio_observation()!="off":
         raise RuntimeError("Guest radios no longer verified off after storage became ready")
@@ -163,9 +181,12 @@ def center(a):
     if X>x and Y>y: return (str((x+X)//2),str((y+Y)//2))
     return None
 
-def current_focus():
+def focus_line():
     out=adb("shell","dumpsys","-t","4","window","windows",timeout=6)
-    line=next((v.strip() for v in out.splitlines() if v.strip().startswith("mCurrentFocus=")),"")
+    return next((v.strip() for v in out.splitlines() if v.strip().startswith("mCurrentFocus=")),"")
+
+def current_focus():
+    line=focus_line()
     if re.fullmatch(r"mCurrentFocus=Window\{[0-9a-fA-F]+ u[0-9]+ Application Not Responding: com\.android\.systemui\}",line):
         return "SystemUI not responding"
     for package, kind in ((MAKER,"Maker"), *((p,"DocumentsUI") for p in DOCUMENTS)):
@@ -230,6 +251,85 @@ def downloads():
     kind,xy=wait_for("DocumentsUI",find_route)
     adb("shell","input","tap",*xy)
     if kind=="drawer": tap(downloads_row,"Downloads directory")
+
+def picker_owner():
+    for pkg in DOCUMENTS:
+        component=re.escape(pkg)+r"/(?:"+re.escape(pkg)+r")?\.picker\.PickActivity"
+        if re.fullmatch(r"mCurrentFocus=Window\{[0-9a-fA-F]+ u0 "+component+r"\}",focus_line()):
+            return pkg
+    return None
+
+def picker_control(predicate):
+    rows=nodes()
+    owner=picker_owner()
+    if owner is not None:
+        for n in rows:
+            a=n.attrib
+            if a.get("enabled")=="true" and a.get("package")==owner and center(a) and predicate(a):
+                return a
+    wait_on_systemui(rows)
+    return None
+
+def picker_tap(predicate,label):
+    control=wait_for(label,lambda:picker_control(predicate))
+    if picker_owner()!=control.get("package"):
+        raise RuntimeError("DocumentsUI lost focus before "+label)
+    adb("shell","input","tap",*center(control))
+
+def picker_root():
+    drawer=lambda a:a.get("content-desc") in ("Show roots","Open navigation drawer")
+    root=lambda a:a.get("text")==FIXTURE_ROOT and a.get("resource-id")=="android:id/title" and a.get("class")=="android.widget.TextView"
+    def route():
+        # A recognized roots drawer or a unique provider row may already be shown.
+        for name,predicate in (("root",root),("drawer",drawer)):
+            a=picker_control(predicate)
+            if a:return name,a
+        return None
+    kind,control=wait_for("genuine DocumentsUI with private fixture root or navigation drawer",route)
+    if picker_owner()!=control.get("package"):
+        raise RuntimeError("DocumentsUI lost focus before fixture root selection")
+    adb("shell","input","tap",*center(control))
+    if kind=="drawer":picker_tap(root,"Maker QA fixture root")
+    title=lambda a:a.get("text")==FIXTURE_ROOT and a.get("class")=="android.widget.TextView" and a.get("resource-id")!="android:id/title"
+    wait_for("private Maker QA fixture title",lambda:picker_control(title))
+
+def save_private_apk():
+    edit=lambda a:a.get("class")=="android.widget.EditText" and (a.get("resource-id")=="android:id/title" or a.get("resource-id","").endswith(":id/display_name"))
+    picker_tap(edit,"DocumentsUI filename")
+    control=wait_for("focused DocumentsUI filename",lambda:picker_control(
+        lambda a:edit(a) and a.get("focused")=="true"))
+    if picker_owner()!=control.get("package"):
+        raise RuntimeError("DocumentsUI lost focus before filename entry")
+    old=control.get("text","")
+    if not 0<len(old)<=128:
+        raise RuntimeError("Unexpected DocumentsUI initial filename")
+    adb("shell","input","keyevent","KEYCODE_MOVE_END",*(["KEYCODE_DEL"]*len(old)),timeout=20)
+    adb("shell","input","text",FIXTURE_APK,timeout=12)
+    wait_for("exact export filename",lambda:picker_control(lambda a:edit(a) and a.get("text")==FIXTURE_APK))
+    picker_tap(lambda a:(a.get("resource-id","").endswith(":id/button_save") or
+        a.get("resource-id")=="android:id/button1") and a.get("text","").casefold() in ("save","guardar") and a.get("clickable")=="true","real DocumentsUI Save button")
+
+def read_private_fixture(name):
+    if name not in (FIXTURE_ROM,FIXTURE_APK):
+        raise RuntimeError("Unexpected QA private path")
+    return adb("exec-out","run-as",FIXTURE,"cat","files/"+name,binary=True,timeout=30)
+
+def stage_private_fixture(data):
+    if data!=rom():
+        raise RuntimeError("Only the published synthetic battery fixture may be staged")
+    # Quote the program for the remote Android shell. The app UID has access
+    # only to its own data; adb root, remount and shared storage are not used.
+    program="umask 077; mkdir -p files && test ! -e files/"+FIXTURE_APK+" && (set -C; cat > files/"+FIXTURE_ROM+")"
+    adb("shell","-T","run-as "+FIXTURE+" sh -c "+shlex.quote(program),stdin=data,timeout=20)
+    if read_private_fixture(FIXTURE_ROM)!=data:
+        raise RuntimeError("Private synthetic ROM failed exact readback")
+    print("MAKER_CANDIDATE_ANDROID_FIXTURE_STAGED_BYTES_OK",flush=True)
+
+def verify_export_rom(path,data):
+    with zipfile.ZipFile(path) as archive:
+        found=[entry for entry in archive.infolist() if entry.filename=="assets/game.gba"]
+        if len(found)!=1 or found[0].file_size!=len(data) or archive.read(found[0])!=data:
+            raise RuntimeError("Exported APK did not preserve the exact synthetic ROM")
 
 class Screen:
     def __init__(self,raw):
@@ -347,26 +447,50 @@ def run(args):
         fixture.write_bytes(rom())
         package="app.gbamaker.game.g"+hashlib.sha256(rom()).hexdigest()[:16]
         existing=adb("shell","pm","list","packages")
-        if any(f"package:{x}" in existing.splitlines() for x in (MAKER,package)):
+        packages=(package,MAKER,FIXTURE) if args.saf_fixture else (package,MAKER)
+        if any(f"package:{x}" in existing.splitlines() for x in packages):
             raise RuntimeError("Packages already installed; use a fresh AVD")
         rom_dst=f"/sdcard/Download/{stem}.gba"
         apk_dst=f"/sdcard/Download/{stem}-GBA.apk"
         try:
-            stage_download(fixture.read_bytes(),rom_dst)
+            if args.saf_fixture:
+                if private_guest_observation()!="ready":
+                    raise RuntimeError("Private QA user no longer verified unlocked")
+                adb("install",str(args.saf_fixture),timeout=90)
+                stage_private_fixture(fixture.read_bytes())
+            else:
+                stage_download(fixture.read_bytes(),rom_dst)
             adb("install",str(args.maker),timeout=90)
             adb("shell","am","start","-W","-n",f"{MAKER}/{MAKER}.MakerActivity")
             tap(exact("Elegir ROM .gba"),"Maker's input button")
             print("MAKER_CANDIDATE_ANDROID_MAKER_INPUT_TAPPED",flush=True)
-            downloads()
-            tap(exact(fixture.name,DOCUMENTS),"synthetic .gba file")
+            if args.saf_fixture:
+                picker_root()
+                picker_tap(lambda a:a.get("text")==FIXTURE_ROM,"private synthetic .gba file")
+            else:
+                downloads()
+                tap(exact(fixture.name,DOCUMENTS),"synthetic .gba file")
             tap(exact("Guardar APK firmada"),"Maker's Export button",120)
-            downloads()
-            tap(lambda n:n.get("package") in DOCUMENTS and (n.get("resource-id","").endswith(":id/button_save")
+            if args.saf_fixture:
+                print("MAKER_CANDIDATE_ANDROID_PRIVATE_SAF_IMPORT_OK",flush=True)
+                picker_root()
+                save_private_apk()
+            else:
+                downloads()
+                tap(lambda n:n.get("package") in DOCUMENTS and (n.get("resource-id","").endswith(":id/button_save")
                     or n.get("text") in ("Save","SAVE")),"DocumentsUI save button")
             wait_for("SAF export",lambda:locate(lambda a:a.get("package")==MAKER and a.get("text","").startswith("APK guardada.")),120)
             result=tmp/"fixture-signed.apk"
-            adb("pull",apk_dst,str(result),timeout=90)
+            if args.saf_fixture:
+                result.write_bytes(read_private_fixture(FIXTURE_APK))
+            else:
+                adb("pull",apk_dst,str(result),timeout=90)
             subprocess.run([str(args.apksigner),"verify","--verbose",str(result)],check=True)
+            if args.saf_fixture:
+                verify_export_rom(result,fixture.read_bytes())
+                if read_private_fixture(FIXTURE_ROM)!=fixture.read_bytes():
+                    raise RuntimeError("Private fixture changed across import/export")
+                print("MAKER_CANDIDATE_ANDROID_PRIVATE_SAF_EXPORT_EXACT_OK",flush=True)
             adb("install",str(result),timeout=90)
             one_launch(package,"red")
             drive_a()
@@ -378,9 +502,9 @@ def run(args):
             drive_a()
             print("PASS native Android SAF import/export, AndroidKeyStore-signed child install, frame, visible touchscreen A, and battery save relaunch")
         finally:
-            for pkg in (package,MAKER):
+            for pkg in packages:
                 adb("uninstall",pkg,check=False)
-            adb("shell","rm","-f",rom_dst,apk_dst,check=False)
+            if not args.saf_fixture: adb("shell","rm","-f",rom_dst,apk_dst,check=False)
 
 if __name__=="__main__":
     p=argparse.ArgumentParser()
@@ -388,12 +512,14 @@ if __name__=="__main__":
     p.add_argument("--apksigner",type=Path)
     p.add_argument("--fixture",type=Path,help="Fixture-only mode; no device used")
     p.add_argument("--prepare-guest",action="store_true",help="Verify offline and writable Downloads on a disposable AVD")
+    p.add_argument("--saf-fixture",type=Path,help="Disposable signed SAF helper for the Maker device run")
+    p.add_argument("--private-saf",action="store_true",help="Prepare without a Downloads mount")
     args=p.parse_args()
-    if args.prepare_guest and not any((args.fixture,args.maker,args.apksigner)):
-        prepare_guest()
-    elif args.fixture and not args.prepare_guest:
+    if args.prepare_guest and not any((args.fixture,args.maker,args.apksigner,args.saf_fixture)):
+        prepare_guest(args.private_saf)
+    elif args.fixture and not any((args.prepare_guest,args.maker,args.apksigner,args.saf_fixture,args.private_saf)):
         args.fixture.write_bytes(rom())
-    elif args.maker and args.apksigner and not args.prepare_guest:
+    elif args.maker and args.apksigner and not any((args.prepare_guest,args.private_saf,args.fixture)):
         run(args)
     else:
         p.error("Specify --prepare-guest, --fixture, or both --maker and --apksigner")

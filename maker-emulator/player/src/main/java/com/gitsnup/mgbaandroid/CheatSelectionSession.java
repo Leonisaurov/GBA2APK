@@ -6,7 +6,9 @@ import java.util.*;
 final class CheatSelectionSession {
     List<CheatCatalog.Entry> entries;
     String query="";
-    int format=0, firstVisible, scrollTop;
+    int format=0;
+    private List<String> topRow;
+    private int topOffset;
     boolean filtersOpen;
     private final Map<List<String>,CheatCatalog.Entry> selected=new LinkedHashMap<>();
     // Rows retain their identity in the picker. Only the saved library
@@ -15,6 +17,19 @@ final class CheatSelectionSession {
         return Arrays.asList(CheatBatch.key(row),row.name,row.source);
     }
     CheatSelectionSession(List<CheatCatalog.Entry> rows){entries=new ArrayList<>(rows);}
+    void rememberViewport(List<CheatCatalog.Entry> visible,int first,int top){
+        topRow=first>=0&&first<visible.size()?rowKey(visible.get(first)):null;
+        topOffset=topRow==null?0:top;
+    }
+    int[] viewport(List<CheatCatalog.Entry> visible){
+        if(topRow==null)return new int[]{0,0};
+        int found=-1;
+        for(int i=0;i<visible.size();i++)if(topRow.equals(rowKey(visible.get(i)))){
+            if(found>=0)return new int[]{0,0}; // Ambiguous row; don't jump to an arbitrary copy.
+            found=i;
+        }
+        return found<0?new int[]{0,0}:new int[]{found,topOffset};
+    }
     int size(){return selected.size();}
     boolean has(CheatCatalog.Entry row){return selected.containsKey(rowKey(row));}
     boolean allSelected(List<CheatCatalog.Entry> rows){

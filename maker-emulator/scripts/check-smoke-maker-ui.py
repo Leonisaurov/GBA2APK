@@ -166,3 +166,61 @@ with patch.object(m,"adb",side_effect=["1","1","35","",""]), \
         check_raises(RuntimeError,m.prepare_guest)
     assert "DOWNLOADS_READY" not in marker.getvalue()
 print("PASS Maker preflight: radio and unlocked Downloads checks, exact fixture and fail-closed readback")
+
+import zipfile
+for component, expected in (
+    ("com.android.documentsui/.picker.PickActivity",m.DOCUMENTS[0]),
+    ("com.google.android.documentsui/com.google.android.documentsui.picker.PickActivity", m.DOCUMENTS[1]),
+    ("com.android.documentsui/.files.FilesActivity",None),
+    ("com.android.documentsui/.picker.PickActivityExtra",None),
+    ("app.gbamaker.maker/.MakerActivity",None)):
+    with patch.object(m,"focus_line",return_value=f"mCurrentFocus=Window{{abcd u0 {component}}}"):
+        assert m.picker_owner()==expected
+with patch.object(m,"nodes",return_value=[node(m.DOCUMENTS[0],text=m.FIXTURE_ROM)]), \
+        patch.object(m,"picker_owner",return_value=m.DOCUMENTS[1]),patch.object(m,"wait_on_systemui"):
+    assert m.picker_control(lambda a:a.get("text")==m.FIXTURE_ROM) is None
+with patch.object(m,"nodes",return_value=[node(m.DOCUMENTS[0],text=m.FIXTURE_ROM)]), \
+        patch.object(m,"picker_owner",return_value=m.DOCUMENTS[0]):
+    assert m.picker_control(lambda a:a.get("text")==m.FIXTURE_ROM)["text"]==m.FIXTURE_ROM
+
+with patch.object(m,"adb",side_effect=["",data]) as adb,redirect_stdout(io.StringIO()) as output:
+    m.stage_private_fixture(data)
+    assert adb.call_args_list[0].args[:2]==("shell","-T")
+    command=adb.call_args_list[0].args[2]
+    assert "set -C" in command and "test ! -e" in command and "/sdcard" not in command
+    assert adb.call_args_list[0].kwargs["stdin"]==data
+    assert adb.call_args_list[1].args==("exec-out","run-as",m.FIXTURE,"cat","files/"+m.FIXTURE_ROM)
+    assert output.getvalue().strip()=="MAKER_CANDIDATE_ANDROID_FIXTURE_STAGED_BYTES_OK"
+    with tempfile.TemporaryDirectory() as storage:
+        args=shlex.split(command)
+        assert args[:2]==["run-as",m.FIXTURE]
+        assert subprocess.run(args[2:],cwd=storage,input=data).returncode==0
+        target=Path(storage)/"files"/m.FIXTURE_ROM
+        assert target.read_bytes()==data
+        assert subprocess.run(args[2:],cwd=storage,input=b"changed",capture_output=True).returncode!=0
+        assert target.read_bytes()==data
+with patch.object(m,"adb") as adb:
+    check_raises(RuntimeError,lambda:m.stage_private_fixture(b"not the fixture"))
+    check_raises(RuntimeError,lambda:m.read_private_fixture("../escape"))
+    assert not adb.called
+with patch.object(m,"adb",side_effect=["",b"truncated"]):
+    check_raises(RuntimeError,lambda:m.stage_private_fixture(data))
+
+with tempfile.TemporaryDirectory() as storage:
+    exported=Path(storage)/"test.apk"
+    with zipfile.ZipFile(exported,"w") as z:z.writestr("assets/game.gba",data)
+    m.verify_export_rom(exported,data)
+    with zipfile.ZipFile(exported,"w") as z:z.writestr("assets/game.gba",bytes(len(data)))
+    check_raises(RuntimeError,lambda:m.verify_export_rom(exported,data))
+    with zipfile.ZipFile(exported,"w") as z:z.writestr("assets/not-a-game.gba",data)
+    check_raises(RuntimeError,lambda:m.verify_export_rom(exported,data))
+
+with patch.object(m,"adb",side_effect=["1","1","35","",""]), \
+        patch.object(m,"require_guest_phase") as phases,patch.object(m,"guest_radio_observation",return_value="off"):
+    with redirect_stdout(io.StringIO()) as output:
+        m.prepare_guest(True)
+    assert "PRIVATE_SAF_USER_READY" in output.getvalue() and "DOWNLOADS" not in output.getvalue()
+    assert [a.args[:3] for a in phases.call_args_list]==[
+        ("Guest radios",m.guest_radio_observation,"off"),
+        ("Guest private SAF user",m.private_guest_observation,"ready")]
+print("PASS Maker private SAF observer: exact genuine picker focus, no-clobber/readback, exact nested ROM, no Downloads prerequisite")

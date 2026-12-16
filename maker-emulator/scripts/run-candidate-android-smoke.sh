@@ -3,8 +3,9 @@
 set -euo pipefail
 : "${ANDROID_SDK_ROOT:?}" "${RUNNER_TEMP:?}"
 [[ "${GITHUB_ACTIONS:-}" = true && "${GITHUB_REPOSITORY:-}" = Leonisaurov/GBA2APK &&
-   "${GITHUB_REF:-}" = refs/heads/maker-hid-link-combined && $# = 1 && -s "$1" ]]
+   "${GITHUB_REF:-}" = refs/heads/maker-hid-link-combined && $# = 2 && -s "$1" && -s "$2" ]]
 apk=$(realpath -e "$1")
+fixture_apk=$(realpath -e "$2")
 sdk=$ANDROID_SDK_ROOT
 export ANDROID_HOME=$sdk
 work=$(mktemp -d "$RUNNER_TEMP/maker-candidate-avd.XXXXXXXX")
@@ -63,6 +64,6 @@ done
 [[ "$ready" = true && "$(prop ro.build.version.sdk)" = 35 ]]
 timeout 15 adb shell input keyevent KEYCODE_WAKEUP
 timeout 15 adb shell wm dismiss-keyguard
-timeout 225 python3 scripts/smoke-maker.py --prepare-guest
-timeout 600 python3 scripts/smoke-maker.py --maker "$apk" --apksigner "$sdk/build-tools/35.0.0/apksigner"
+timeout 225 python3 scripts/smoke-maker.py --prepare-guest --private-saf
+timeout 600 python3 scripts/smoke-maker.py --maker "$apk" --saf-fixture "$fixture_apk" --apksigner "$sdk/build-tools/35.0.0/apksigner"
 echo "MAKER_CANDIDATE_ANDROID_SMOKE_OK $GITHUB_SHA"
