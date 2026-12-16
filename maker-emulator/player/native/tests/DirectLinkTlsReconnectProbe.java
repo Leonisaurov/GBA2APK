@@ -68,6 +68,14 @@ public final class DirectLinkTlsReconnectProbe {
                 +owners[0].status()+" / "+owners[1].status()+" regs="
                 +Integer.toHexString(read(cores[0],0x04000128,2))+","+Integer.toHexString(read(cores[1],0x04000128,2)));
     }
+    private static void expectMultiplayerReadyPins(long[] cores,boolean ready){
+        for(int side=0;side<2;side++){
+            int sio=read(cores[side],SIOCNT,2),rcnt=read(cores[side],0x04000134,2);
+            check((sio&0x3000)==0x2000&&((sio&0x08)!=0)==ready&&((rcnt&0x02)!=0)==ready,
+                "multiplayer ready must match RCNT.SD on side "+side+" (SIOCNT="
+                    +Integer.toHexString(sio)+", RCNT="+Integer.toHexString(rcnt)+")");
+        }
+    }
     private static void start(DirectLinkOwner[] owners,long[] cores,DirectLanWire[] wire){
         for(int side=0;side<2;side++){
             check(owners[side].start(cores[side],side,new DirectLanChannel(wire[side])),"native start failed");
@@ -843,7 +851,9 @@ public final class DirectLinkTlsReconnectProbe {
             DirectLanWire[] retired=pair(keys,cert,workers,approvals);
             try(DirectLanWire oldHost=retired[0];DirectLanWire oldGuest=retired[1]){
                 start(owners,cores,retired);
+                expectMultiplayerReadyPins(cores,false);
                 readyFrames(owners,cores,pixels,solo);
+                expectMultiplayerReadyPins(cores,true);
                 long before=cycles(cores[1]);
                 oldHost.close();
                 long until=System.nanoTime()+TimeUnit.SECONDS.toNanos(3);
@@ -852,6 +862,7 @@ public final class DirectLinkTlsReconnectProbe {
                 check(owners[1].render(cores[1],0,pixels[1],now())==DirectLinkOwner.SOLO
                     &&owners[1].status().startsWith("Se perdió la conexión"),"guest native Link must retire on EOF");
                 check(owners[0].render(cores[0],0,pixels[0],now())==DirectLinkOwner.SOLO,"host native Link must retire");
+                expectMultiplayerReadyPins(cores,false);
                 for(int side=0;side<2;side++){
                     solo[side]=frameSolo(cores[side],0,pixels[side]);
                     check(solo[side]>=0&&stateSave(cores[side])==0&&stateLoad(cores[side])==0,
@@ -863,11 +874,14 @@ public final class DirectLinkTlsReconnectProbe {
                     start(owners,cores,fresh);
                     oldHost.close();oldGuest.close();
                     readyFrames(owners,cores,pixels,solo);
+                    expectMultiplayerReadyPins(cores,true);
                     check(approvals.get()==2&&!freshHost.isClosed()&&!freshGuest.isClosed(),
                         "fresh transport requires a fresh confirmation and is independent of old teardown");
                     for(int side=0;side<2;side++)owners[side].stopByUser();
                 }
             }
+            expectMultiplayerReadyPins(cores,false);
+            System.out.println("PASS exact TLS+JNI RCNT.SD reflects negotiated multiplayer readiness through EOF, rejoin and unlink");
             for(int side=0;side<2;side++)check(stateSave(cores[side])==0,"second retirement restores local save");
             System.out.println("PASS real TLS+JNI: peer EOF restores solo, same native cores readmit a fresh explicitly approved wire");
             interruptedTransferThenFreshClock(keys,cert,workers,approvals,args[4],args[5],false);

@@ -47,3 +47,11 @@ the other RCNT bits. Voluntarily closing the guest while the game remains in
 MULTI must restore the exact driverless RCNT value, including clearing the
 stale guest role pin. This compares native guest-visible register reads over
 JNI, not a physical link or the timing of a transfer.
+
+The authenticated TLS/JNI reconnect probe also checks the multiplayer ready
+signal through both register views on both cores. The pinned mGBA lockstep
+driver's `_setReady` sets both SIOCNT.READY and RCNT.SD; before this change,
+Maker set only the SIOCNT view. The probe reads the actual emulated I/O
+registers before MODE negotiation, after both peers are ready, after socket EOF,
+after a fresh authorized reconnect, and after voluntary unlink. This is a
+synthetic MULTI cartridge over loopback TLS, not electrical or radio testing.

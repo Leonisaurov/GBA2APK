@@ -1059,13 +1059,17 @@ public final class DirectActivity extends Activity implements InputManager.Input
                 .format(new java.util.Date(result.checkedAtMillis)):"";
             summary.setAccessibilityLiveRegion(result.refreshFailed?View.ACCESSIBILITY_LIVE_REGION_POLITE:
                 View.ACCESSIBILITY_LIVE_REGION_NONE);
-            summary.setText(CheatDiagnostics.pickerSummary(selection.size(),visible.size(),
+            summary.setText(CheatDiagnostics.pickerSummary(selection.size(),selection.hiddenSelectionCount(visible),visible.size(),
                 result.unsupportedFormat,freshness,result.refreshFailed));
             checkForUpdates.setText(result.refreshing?"Consultando…":result.pending!=null?"Ver nuevos":
                 result.refreshFailed?"Reintentar":"Actualizar");
             checkForUpdates.setEnabled(!result.refreshing);
             save.setEnabled(selection.size()>0);none.setEnabled(selection.size()>0);
-            all.setEnabled(!visible.isEmpty()&&!selection.allSelected(visible));
+            boolean removeVisible=selection.allSelected(visible)&&visible.size()<selection.entries.size();
+            all.setText(removeVisible?"Quitar visibles":"Seleccionar todos");
+            all.setContentDescription(removeVisible?"Deseleccionar solo los resultados de los filtros actuales":
+                "Seleccionar todos los resultados de los filtros actuales");
+            all.setEnabled(!visible.isEmpty()&&(removeVisible||!selection.allSelected(visible)));
         };
         result.onRefresh=updateSummary;
         Runnable syncChecks=()->{adapter.notifyDataSetChanged();updateSummary.run();};
@@ -1079,7 +1083,7 @@ public final class DirectActivity extends Activity implements InputManager.Input
             }
             adapter.set(rows);updateSummary.run();
         };
-        all.setOnClickListener(v->{selection.selectAll(visible);syncChecks.run();});
+        all.setOnClickListener(v->{selection.toggleVisible(visible);syncChecks.run();});
         none.setOnClickListener(v->{selection.clear();syncChecks.run();});
         sheet.list.setOnItemClickListener((parent,view,index,id)->{
             selection.toggle(visible.get(index));syncChecks.run();

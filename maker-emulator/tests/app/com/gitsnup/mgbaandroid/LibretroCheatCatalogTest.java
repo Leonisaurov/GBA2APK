@@ -71,15 +71,15 @@ public final class LibretroCheatCatalogTest {
         }
         check(CheatDiagnostics.pickerEmpty(1,null).contains("filtros"));
         String copy="\nCaché: 11/12/26, 1:30";
-        String normal=CheatDiagnostics.pickerSummary(2,3,1,copy,false);
+        String normal=CheatDiagnostics.pickerSummary(2,0,3,1,copy,false);
         check(normal.equals("2 elegidos · 3 resultados\nFormato no admitido: 1"+copy));
-        String failed=CheatDiagnostics.pickerSummary(2,3,1,copy,true);
+        String failed=CheatDiagnostics.pickerSummary(2,0,3,1,copy,true);
         check(failed.equals("No se actualizó. Se conserva la copia.\n"+normal));
         check(failed.indexOf("Se conserva la copia")<failed.indexOf("Formato no admitido"));
         String checkedEarlier="\nConsultada: 11/12/26, 1:30";
-        check(CheatDiagnostics.pickerSummary(0,0,0,checkedEarlier,true)
+        check(CheatDiagnostics.pickerSummary(0,0,0,0,checkedEarlier,true)
             .equals("No se actualizó. Se conserva la copia.\n0 elegidos · 0 resultados"+checkedEarlier));
-        check(CheatDiagnostics.pickerSummary(2,3,1,"\nConsultada: 11/12/26, 1:32",false)
+        check(CheatDiagnostics.pickerSummary(2,0,3,1,"\nConsultada: 11/12/26, 1:32",false)
             .equals("2 elegidos · 3 resultados\nFormato no admitido: 1\nConsultada: 11/12/26, 1:32"));
         String explanation=CheatDiagnostics.explanation(en.report,1,java.util.Collections.emptyMap());
         check(explanation.contains("Formato no admitido: 1")&&!explanation.contains("Datos inválidos"));

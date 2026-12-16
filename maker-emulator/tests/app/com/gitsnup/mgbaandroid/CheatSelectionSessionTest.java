@@ -40,6 +40,20 @@ public final class CheatSelectionSessionTest {
         ok(pick.selected().get(0)==bRefreshed&&pick.selected().get(1)==alias&&!pick.has(a));
         // A later refresh must never silently swap the chosen source or label.
         ok(pick.replace(java.util.Arrays.asList(a,distinct))==2&&pick.size()==0);
+        // A second press scopes removal to visible exact identities rather
+        // than erasing a selection built under another filter or provider.
+        pick.toggle(b);
+        List<CheatCatalog.Entry> visible=java.util.Arrays.asList(a,a,distinct);
+        pick.toggleVisible(visible);
+        ok(pick.size()==3&&pick.allSelected(visible)&&pick.has(b)&&pick.hiddenSelectionCount(visible)==1);
+        ok(CheatDiagnostics.pickerSummary(pick.size(),pick.hiddenSelectionCount(visible),visible.size(),0,"",false)
+            .startsWith("3 elegidos (1 fuera del filtro)"));
+        pick.toggleVisible(visible);
+        ok(pick.size()==1&&pick.has(b)&&!pick.has(a)&&!pick.has(distinct)&&pick.hiddenSelectionCount(visible)==1);
+        pick.toggleVisible(java.util.Collections.emptyList());
+        ok(pick.size()==1&&pick.has(b));
+        pick.clear();ok(pick.size()==0); // Whole-draft clear remains available.
+        System.out.println("PASS filtered checkbox bulk actions preserve hidden selections and report their count");
         pick.selectAll(java.util.Arrays.asList(a,b,alias,distinct));
         ok(pick.size()==4&&pick.has(a)&&pick.has(b)&&pick.has(alias)&&pick.has(distinct));
         // The library retains the first selected source, deduplicating identical code bytes only on save.

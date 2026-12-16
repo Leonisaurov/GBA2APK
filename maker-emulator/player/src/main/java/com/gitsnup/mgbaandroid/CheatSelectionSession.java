@@ -29,6 +29,19 @@ final class CheatSelectionSession {
     void selectAll(List<CheatCatalog.Entry> shown){
         for(CheatCatalog.Entry row:shown)selected.putIfAbsent(rowKey(row),row);
     }
+    void toggleVisible(List<CheatCatalog.Entry> shown){
+        if(allSelected(shown)){
+            for(CheatCatalog.Entry row:shown)selected.remove(rowKey(row));
+        }else selectAll(shown);
+    }
+    int hiddenSelectionCount(List<CheatCatalog.Entry> shown){
+        Set<List<String>> visibleSelected=new HashSet<>();
+        for(CheatCatalog.Entry row:shown){
+            List<String> key=rowKey(row);
+            if(selected.containsKey(key))visibleSelected.add(key);
+        }
+        return selected.size()-visibleSelected.size();
+    }
     void clear(){selected.clear();}
     List<CheatCatalog.Entry> selected(){return new ArrayList<>(selected.values());}
     int replace(List<CheatCatalog.Entry> rows){

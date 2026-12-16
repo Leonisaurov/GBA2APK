@@ -50,7 +50,8 @@ static void restore(struct DirectLink *d) {
             d->gba->sio.siocnt=(d->gba->sio.siocnt&~0xbcU)|0x40U;
             // Entering driverless MULTI in stock mGBA uses device id 0.
             // Retiring a guest in the same mode must also clear its old SI.
-            d->gba->sio.rcnt=GBASIORegisterRCNTClearSi(GBASIORegisterRCNTFillSc(d->gba->sio.rcnt));
+            const uint16_t rcnt=GBASIORegisterRCNTFillSc(d->gba->sio.rcnt);
+            d->gba->sio.rcnt=GBASIORegisterRCNTClearSd(GBASIORegisterRCNTClearSi(rcnt));
         }
         GBASIOSetDriver(&d->gba->sio,NULL);
     }
@@ -113,7 +114,11 @@ static uint16_t writeSio(struct GBASIODriver *driver,uint16_t val) {
         if(!d->multiEntry && !d->pending) d->guestArmed=true;
         d->multiEntry=false;
     }
-    if (!ready(d)) return (val&~0xfcU)|0x44U;
+    const bool readyNow=ready(d);
+    // The pinned local Link driver mirrors multiplayer READY on RCNT.SD.
+    // A cartridge polling the pin must see the same result as SIOCNT.
+    d->gba->sio.rcnt=GBASIORegisterRCNTSetSd(d->gba->sio.rcnt,readyNow);
+    if (!readyNow) return (val&~0xfcU)|0x44U;
     return (val&~0xfcU)|(d->role?0x14U:0)|(d->pending?0x88U:0x08U);
 }
 
