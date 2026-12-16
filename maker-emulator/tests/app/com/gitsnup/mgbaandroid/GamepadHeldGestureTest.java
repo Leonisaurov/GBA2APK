@@ -7,6 +7,7 @@ public final class GamepadHeldGestureTest {
     public static void main(String[] args){
         sequentialOpposingDpadTaps();
         disabledPadKeys();
+        releaseBeforeDown();
         InputState before=new InputState();
         before.key(7,96,A);
         before.disconnect(7);
@@ -391,6 +392,23 @@ public final class GamepadHeldGestureTest {
         digitalTap(s,7,32,270,RIGHT,true);
         digitalTap(s,7,31,260,LEFT,false);
         require(s.frame()==LEFT&&s.frame()==0,"cancellation does not change an earlier pulse's timestamp");
+    }
+    private static void releaseBeforeDown(){
+        InputState s=new InputState();
+        require(!s.hidKey(7,96,100,false,0,false,0)&&s.frame()==0,
+            "an unowned HID release has no immediate effect");
+        require(!s.fallbackKey(7,96,100,A)&&!s.hidKey(7,96,100,true,0,false,A)&&s.frame()==0,
+            "late DOWN cannot revive an already released HID gesture across source changes");
+        require(!s.fallbackKey(7,97,110,0,0,true)&&s.frame()==0,
+            "an unowned canceled source-less release is harmless");
+        require(!s.hidKey(7,97,110,true,0,false,B)&&!s.fallbackKey(7,97,110,B)&&s.frame()==0,
+            "late DOWN cannot revive a canceled fallback gesture");
+        require(s.hidKey(8,96,100,true,0,false,L)&&s.frame()==L,
+            "completion is local to the original handle and key");
+        require(s.hidKey(7,96,101,true,0,false,A)&&s.frame()==(A|L),
+            "later independent press of the same key is still admitted");
+        require(!s.hidKey(7,96,100,false,0,false,0)&&s.frame()==(A|L),
+            "older duplicate release does not retire a new press");
     }
     private static void touchAfterPadDetach(){
         InputState s=new InputState();

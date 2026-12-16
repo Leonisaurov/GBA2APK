@@ -932,6 +932,59 @@ public final class DirectLinkTlsReconnectProbe {
         }
     }
 
+    private static void localUnlinkWithQueuedAnswer(KeyManagerFactory keys,X509Certificate cert,
+                                                        ExecutorService workers,AtomicInteger approvals,
+                                                        String left,String right)throws Exception{
+        int initial=approvals.get();
+        long[] cores={open(left),open(right)};
+        DirectLinkOwner[] owners={new DirectLinkOwner(),new DirectLinkOwner()};
+        int[][] pixels={new int[LEN],new int[LEN]};
+        try{
+            check(cores[0]!=0&&cores[1]!=0,"open local unlink fixtures");
+            int[] solo={frameSolo(cores[0],0,pixels[0]),frameSolo(cores[1],0,pixels[1])};
+            DirectLanWire[] first=pair(keys,cert,workers,approvals);
+            try(DirectLanWire host=first[0];DirectLanWire guest=first[1]){
+                start(owners,cores,first);
+                readyFrames(owners,cores,pixels,solo);
+                guestCommitsBeforeHost(owners,cores,pixels,host);
+                Field incoming=DirectLanWire.class.getDeclaredField("incoming");
+                incoming.setAccessible(true);
+                Object queued=((BlockingQueue<?>)incoming.get(host)).peek();
+                check(queued instanceof DirectLanWire.Event,"native answer reached host queue before local unlink");
+                DirectLanWire.Event answer=(DirectLanWire.Event)queued;
+                check(answer.kind==DirectLinkOwner.ANSWER&&answer.epoch==1&&answer.round==1&&answer.word==0x2468,
+                        "native answer is waiting for owner admission");
+                long frozen=cycles(cores[0]);
+                check(stateSave(cores[0])==5&&(read(cores[0],SIOCNT,2)&0x80)!=0,
+                        "host is parked and save locked before unlink");
+                owners[0].stopByUser();
+                check(owners[0].status().startsWith("Saliste de Link")&&owners[0].render(cores[0],0,pixels[0],now())==DirectLinkOwner.SOLO
+                        &&cycles(cores[0])==frozen&&stateSave(cores[0])==0&&(read(cores[0],SIOCNT,2)&0x80)==0
+                        &&(read(cores[0],IF,2)&IRQ)==0&&read(cores[0],SIOMULTI1,2)!=0x2468,
+                        "local unlink must retire the parked clock before admitting its queued answer");
+                long until=System.nanoTime()+TimeUnit.SECONDS.toNanos(3);
+                while(!guest.isClosed()&&System.nanoTime()<until)Thread.sleep(1);
+                check(guest.isClosed()&&owners[1].render(cores[1],0,pixels[1],now())==DirectLinkOwner.SOLO
+                        &&finished(cores[1],SIOMULTI0,0x1357)&&stateSave(cores[1])==0,
+                        "peer sees closure but retains its already completed native word and IRQ");
+            }
+            for(int side=0;side<2;side++)solo[side]=frameSolo(cores[side],0,pixels[side]);
+            DirectLanWire[] fresh=pair(keys,cert,workers,approvals);
+            try(DirectLanWire host=fresh[0];DirectLanWire guest=fresh[1]){
+                start(owners,cores,fresh);
+                readyFrames(owners,cores,pixels,solo);
+                expectActualTransfer(owners,cores,pixels,0x1357);
+                check(approvals.get()==initial+2&&!host.isClosed()&&!guest.isClosed(),
+                        "newly approved wire exchanges both native words after local unlink");
+            }
+            System.out.println("PASS TLS+JNI local unlink with queued native answer: host cancels, peer keeps completed word, fresh transfer succeeds");
+        }finally{
+            for(int side=0;side<2;side++){
+                owners[side].stop();if(cores[side]!=0)close(cores[side]);
+            }
+        }
+    }
+
     private static void checkStateEnvelope(byte[] image){
         check(image.length>36&&Arrays.equals(Arrays.copyOf(image,8),
                 new byte[]{'G','B','A','M','K','S','T',1}),"native metadata marks the exact state format");
@@ -1064,6 +1117,7 @@ public final class DirectLinkTlsReconnectProbe {
             queuedAnswerAtDeadline(keys,cert,workers,approvals,args[20],args[21]);
             orderedExitAfterAnswer(keys,cert,workers,approvals,args[22],args[23]);
             refuseSecondWireWhileClockParked(keys,cert,workers,approvals,args[24],args[25]);
+            localUnlinkWithQueuedAnswer(keys,cert,workers,approvals,args[22],args[23]);
         }finally{
             for(int side=0;side<2;side++){
                 owners[side].stop();if(cores[side]!=0)close(cores[side]);

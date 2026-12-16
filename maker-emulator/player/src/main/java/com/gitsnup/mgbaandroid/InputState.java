@@ -117,7 +117,11 @@ public final class InputState {
         long identity=keyIdentity(device,code);
         Long live=heldFallbackGesture.get(identity);
         if(bit==0||canceled){
-            if(live==null||downTime!=live)return false;
+            if(live==null){
+                if(!heldHidGesture.containsKey(identity))rememberCompletedGesture(identity,downTime);
+                return false;
+            }
+            if(downTime!=live)return false;
             finishKeyEdge(identity,canceled);
             heldFallbackGesture.remove(identity);
             bit=0;
@@ -199,7 +203,17 @@ public final class InputState {
             heldHidGesture.put(identity,downTime);
             set(key,identity,bit);
         }else{
-            if(live==null||downTime!=live)return false;
+            if(live==null){
+                Long retired=retiredHidBefore.get(device);
+                // A release observed before its DOWN still ends that gesture.
+                // Fence only an unowned, current-handle gesture; an orphan
+                // cannot change held bits or clear the other input lane.
+                if(enabledDevice&&(retired==null||downTime>=retired)
+                        &&!heldFallbackGesture.containsKey(identity))
+                    rememberCompletedGesture(identity,downTime);
+                return false;
+            }
+            if(downTime!=live)return false;
             finishHidEdge(device,identity,downTime,canceled);
             heldHidGesture.remove(identity);
             rememberCompletedGesture(identity,downTime);

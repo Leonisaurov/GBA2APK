@@ -80,3 +80,11 @@ consumes it, and neither the native cycle counter nor save lock moves. At
 1500 ms the pending transfer is canceled normally, without word or IRQ;
 a separately approved fresh wire then exchanges words on the same cores.
 This is a protocol-level host test, not a radio recovery claim.
+
+A separate local unlink witness waits until the guest has completed its
+native transfer and its current-round answer is queued on the host's
+authenticated TLS wire. Explicitly leaving Link on the host must cancel
+the parked clock before admitting that answer, without advancing the CPU
+or creating a guest word or IRQ. Transport closure unlocks saves on both
+sides, without rolling back the guest's completed word/IRQ. The same
+cores then complete a newly approved exchange. This is not a radio test.
