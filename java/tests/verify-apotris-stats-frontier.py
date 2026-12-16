@@ -25,11 +25,11 @@ def title_ink(frame):
 stop = json.loads((root / "frontier.json").read_text())
 require(stop["detachedReady"] and stop["mode"] == "Thumb"
         and stop["classification"] == "cart-data-untranslated"
-        and stop["pc"] == "0x08023798" and stop["address"] == "0x080855a4",
-        "the old exact missing cartridge read was not reproduced; investigate the new outcome")
+        and stop["pc"] == "0x0804b6e0" and stop["address"] == "0x080855c4",
+        "the bounded renderer frontier changed; investigate without weakening the exact check")
 log = (root / "java.log").read_text().splitlines()
 frames = [int(line.split()[1]) for line in log if line.startswith("FRAME ")]
 require(frames and frames[-1] == 265, "the previous safe frame boundary changed")
 require(not title_ink(246) and not title_ink(276) and len(title_ink(326)) == 70
         and title_ink(346) == title_ink(326), "stock did not enter and remain in Stats")
-print("PASS Apotris Stats frontier: stock displays Stats; detached Java stops at the same untranslated data read")
+print("PASS Apotris Stats frontier: stock displays Stats; detached Java enters the replacement method and stops at the later builder read")

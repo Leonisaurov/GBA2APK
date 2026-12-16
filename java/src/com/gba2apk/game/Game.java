@@ -3226,12 +3226,18 @@ public final class Game {
         put16(io,0x64,(raw16(io,0x64)&0x4000)|next);
         if(nextSweep(params)>2047){squareOn[0]=false;updatePsgStatus();}
     }
-    private boolean standaloneLengthEnableClock(int off,int value){
-        // The sequencer field names the next step. If the previous step
-        // clocked length, its odd successor is the extra-clock window.
-        // This narrow rule excludes writes that also retrigger the voice.
-        return psgStream&&(psgSequencer&1)!=0&&(value&0xc000)==0x4000&&
-            (raw16(io,off)&0x4000)==0;
+    private boolean psgExtraLengthWindow(){
+        // The sequencer marks its next step. The odd successor of a
+        // length clock is the extra-clock window.
+        return psgStream&&(psgSequencer&1)!=0;
+    }
+    private boolean psgLengthEnableClock(int off,int value){
+        return psgExtraLengthWindow()&&(value&0x4000)!=0&&(raw16(io,off)&0x4000)==0;
+    }
+    private int psgTriggeredLength(int full,int value){
+        // A combined enable/trigger may have just consumed the last tick.
+        // Reload a zero counter, subtracting one only in the extra window.
+        return full-(psgExtraLengthWindow()&&(value&0x4000)!=0?1:0);
     }
     private void squareWrite(int ch,int off,int val,boolean lowLaneWritten){
         if((raw16(io,0x84)&0x80)==0)return;
@@ -3242,13 +3248,13 @@ public final class Game {
             if((val&0xf800)==0){squareOn[ch]=false;updatePsgStatus();}
             return;
         }
-        if(standaloneLengthEnableClock(off,val)&&squareLength[ch]>0&&--squareLength[ch]==0){
+        if(psgLengthEnableClock(off,val)&&squareLength[ch]>0&&--squareLength[ch]==0){
             squareOn[ch]=false;updatePsgStatus();
         }
         put16(io,off,val&0x47ff);
         if((val&0x8000)==0)return;
         int params=raw16(io,SQUARE_PARAMS[ch]);
-        if(squareLength[ch]==0)squareLength[ch]=64;
+        if(squareLength[ch]==0)squareLength[ch]=psgTriggeredLength(64,val);
         squareOn[ch]=(params&0xf800)!=0;
         squareVolume[ch]=(params>>>12)&15;
         squareEnvelope[ch]=(params>>>8)&7;
@@ -3271,13 +3277,13 @@ public final class Game {
             if((val&0xf800)==0){noiseOn=false;updatePsgStatus();}
             return;
         }
-        if(standaloneLengthEnableClock(off,val)&&noiseLength>0&&--noiseLength==0){
+        if(psgLengthEnableClock(off,val)&&noiseLength>0&&--noiseLength==0){
             noiseOn=false;updatePsgStatus();
         }
         put16(io,off,val&0x40ff);
         if((val&0x8000)==0)return;
         int params=raw16(io,0x78);
-        if(noiseLength==0)noiseLength=64;
+        if(noiseLength==0)noiseLength=psgTriggeredLength(64,val);
         noiseOn=(params&0xf800)!=0;
         noiseVolume=params>>>12&15;noiseEnvelope=params>>>8&7;
         noiseState=(val&8)!=0?0x7f:0x7fff;
@@ -3330,12 +3336,12 @@ public final class Game {
             if(lowLaneWritten)waveLength=256-(val&255);
             return;
         }
-        if(standaloneLengthEnableClock(off,val)&&waveLength>0&&--waveLength==0){
+        if(psgLengthEnableClock(off,val)&&waveLength>0&&--waveLength==0){
             waveOn=false;updatePsgStatus();
         }
         put16(io,off,val&0x47ff);
         if((val&0x8000)==0)return;
-        if(waveLength==0)waveLength=256;
+        if(waveLength==0)waveLength=psgTriggeredLength(256,val);
         waveOn=(io[0x70]&0x80)!=0;
         waveTicks=0;waveLevel=waveNibbles[mappedWave(waveBank(),0)];
         if(waveOn)startPsgStream();

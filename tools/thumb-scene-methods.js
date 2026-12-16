@@ -1,6 +1,9 @@
 "use strict";
 const find=require("./halfword-candidates");
 const {translateThumb}=require("./arm.js");
+const {proveOwnedReturn,proveOwnedInitialization}=require("./thumb-owned-return");
+const {proveEmptySliceInit}=require("./thumb-empty-slice-init");
+const {proveOwnedClearVeneer}=require("./thumb-owned-clear-veneer");
 const ROM=0x08000000,HEADER=0xc0,hex=x=>"0x"+x.toString(16);
 
 // C++ address points are not raw tables. Prove a typed object producer,
@@ -181,6 +184,68 @@ function prepare(rom,crtBanks=[]){
         largeScenes.set(v,{replace:proof.replace,irq:draw,update,release});
         if(largeScenes.size>16){largeScenes.clear();break;}
     }
+    // An independently allocated derived scene may initialize a bounded
+    // set of empty owned subobjects before its final vptr publication.
+    // Keep the original writes/BLs. Add only the dispatch +12 candidate
+    // below, and still require the live receiver and its owned field.
+    let inspected=0;
+    const constructors=new Map(), ambiguous=new Set();
+    for(const entry of find(rom,0xffff,0xb5f0,HEADER,rom.length-32)){
+        if(++inspected>8192){constructors.clear();break;}
+        if(!fit(entry,32)||(h(entry+2)&0xff00)!==0x2500||
+            !eq(entry+4,0x46c6,0x006d,0xb500,0x0028)||
+            !eq(entry+16,0x0004,0x002a,0x2100)||!eq(entry+28,0x6023))continue;
+        const bytes=(h(entry+2)&255) << ((h(entry+6)>>6)&31),alloc=bl(entry+12),parentPoint=lit(entry+26,3);
+        if(bytes<32||parentPoint===null||!eq(alloc,0xb510,0x1e04,0xd100,0x3401,0x0020)||
+            !fit(bl(alloc+10),2)||!eq(alloc+14,0x2800,0xd002,0xbc10,0xbc02,0x4708))continue;
+        const parent=vtable(parentPoint,true);
+        if(!parent)continue;
+        const limit=Math.min(rom.length-16,entry+514);
+        for(let tail=entry+30;tail<=limit;tail+=2){
+            if(!eq(tail+2,0x0020,0x6023,0xbc80,0x46b8,0xbcf0,0xbc02,0x4708))continue;
+            const point=lit(tail,3),proof=point===null?null:vtable(point);
+            if(!proof||point===parentPoint||proof.parent!==parent.type||
+                tables.has(point)||largeScenes.has(point)||ambiguous.has(point))continue;
+            const end=tail+16;
+            const own=proveOwnedReturn(rom,tail,end,{
+                ownerReg:4,stack:["saved","saved","saved","saved","saved","return"],
+                allowAddressPoint:v=>v===point,
+            });
+            if(!own)continue;
+            const accepted=proveOwnedInitialization(rom,entry+18,tail,{
+                ownerReg:4,bytes,ownerInR0:true,sizeReg:5,
+                allowCall:({site,target,args,wordAt})=>{
+                    if(site===entry+22)
+                        return proveOwnedClearVeneer(rom,target,crtBanks,{
+                            receiver:args[0],fill:args[1],bytes:args[2],extent:bytes});
+                    const receiver=args[0]?.ownedOffset;
+                    if(!Number.isInteger(receiver)||receiver<12)return false;
+                    return proveEmptySliceInit(rom,target,{bytes,receiver,
+                        pointer:wordAt(receiver)?.ownedOffset,begin:args[1],end:args[2],extra:args[3]});
+                },
+            });
+            if(!accepted||accepted.calls.length<2||accepted.calls.length>8||
+                accepted.calls[0].site!==entry+22||
+                accepted.stores[0]?.site!==entry+28||
+                accepted.stores[0]?.offset!==0||accepted.stores[0]?.width!==4||
+                accepted.stores.slice(1).some(store=>store.offset<4))continue;
+            // Duplicate independent producers make the structural
+            // authority ambiguous. Drop just this new family rather
+            // than disturbing the earlier exact proven corridors.
+            if(constructors.has(point)){
+                constructors.delete(point);
+                ambiguous.add(point);
+            }else constructors.set(point,{
+                replace:proof.replace,irq:null,update:null,release:null,ownedBytes:bytes,
+            });
+            break;
+        }
+        if(constructors.size+ambiguous.size>12){
+            constructors.clear();
+            break;
+        }
+    }
+    for(const [point,proof] of constructors)largeScenes.set(point,proof);
     const hsmFactories=stateFactoryLifecycle(rom,{fit,eq,lit,bl,b,first,w,h});
     if(!tables.size&&!largeScenes.size){
         const p=selectorRows(rom);
@@ -221,7 +286,7 @@ function prepare(rom,crtBanks=[]){
             for(const [base,scene] of largeScenes){
                 const target=scene[field];
                 if(target===null)continue;
-                terms.push(`(R[3]==${hex(base)}&&${ram(11,28)}&&${ram(0,4)}&&g.rw(R[11]+24)==R[0]&&g.rw(R[0])==R[3])?${hex(target)}:`);
+                terms.push(`(R[3]==${hex(base)}&&${ram(11,28)}&&${ram(0,scene.ownedBytes??4)}&&g.rw(R[11]+24)==R[0]&&g.rw(R[0])==R[3])?${hex(target)}:`);
                 targets.add(target);
             }
             if(terms.length)sites.set(ROM+at,{code:`R[3]=${terms.join("")}${natural};`,targets});

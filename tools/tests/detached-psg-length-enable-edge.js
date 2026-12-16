@@ -9,13 +9,14 @@ if(!oracle||process.argv.length!==3)
     throw Error("usage: node detached-psg-length-enable-edge.js trusted-mGBA-libretro.so");
 const tmp=fs.mkdtempSync(path.join(os.tmpdir(),"gba-psg-length-edge-"));
 const base=0x08000000,sink=0x02000940,mark=0x345ecb91;
+const triggerOnly=process.env.PSG_LENGTH_TRIGGER_ONLY==="1";
 const observations=5,baseline=process.env.PSG_LENGTH_ENABLE_BASELINE==="1";
 function run(cmd,args){
     const p=spawnSync(cmd,args,{cwd:root,encoding:"utf8",timeout:65000});
     if(p.error)throw p.error;
     assert.equal(p.status,0,p.stdout+p.stderr);return p.stdout.trim();
 }
-function fixture(thumb,layout,line){
+function fixture(thumb,layout,line,retrigger){
     const rom=Buffer.alloc(0x8000), boot=layout?0x1c0:0xc0,
         entry=layout?(thumb?0x512:0x510):0x400;
     const [io,val,out]=layout?[7,6,5]:[5,6,4];
@@ -74,18 +75,24 @@ function fixture(thumb,layout,line){
     untilLine(line);
     capture(0,0x84);
     for(const [i,[,,freq,on]] of channels.entries()){
-        if((i+layout)&1)store(freq+1,0,((on&0x7fff)>>>8)|0x40);
-        else store(freq,1,(on&0x7fff)|0x4000);
+        const control=(retrigger?on:on&0x7fff)|0x4000;
+        if((i+layout)&1)store(freq+1,0,control>>>8);
+        else store(freq,1,control);
     }
     capture(1,0x84);
     // Rewriting an already enabled length control is not a new edge.
     for(const [,,freq,on] of channels)store(freq+1,0,((on&0x7fff)>>>8)|0x40);
-    untilLine(line+2);
+    untilLine(line+(retrigger?60:2));
     capture(2,0x84);capture(3,0x82);capture(4,0x70);
     lit(val,mark);mem(false,2,val,out,observations*4);
     assert.ok(pc<entry+0x220&&pool<=rom.length);
     op(thumb?0x2000|(val<<8):0xe3a00000|(val<<12));
     op(thumb?0xdf03:0xef030000);branch(pc);
+    if(retrigger){
+        // After an extra decrement, length one is reloaded on trigger;
+        // length two survives immediately but expires on the next clock.
+        return {rom,expected:[0x8f,0x8f,0x80|(line===32?15^keep:keep),2,0x80]};
+    }
     return {rom,expected:[0x8f,line===32?0x80|keep:0x8f,line===32?0x80|keep:0x8f,2,0x80]};
 }
 const probe=`package com.gba2apk.game;
@@ -121,10 +128,10 @@ try {
 
     const p=path.join(tmp,"PsgLengthEnableEdge.java");
     fs.writeFileSync(p,probe);
-    for(const layout of [0,1])for(const thumb of [false,true])for(const line of [8,32,64]){
+    for(const layout of [0,1])for(const thumb of [false,true])for(const retrigger of baseline?[false]:triggerOnly?[true]:[false,true])for(const line of [32,8,64]){
         const d=fs.mkdtempSync(path.join(tmp,"guest-")),cart=path.join(d,"guest.gba"),
-            gen=path.join(d,"generated"), classes=path.join(d,"classes"),f=fixture(thumb,layout,line);
-        const label=`${thumb?"Thumb":"ARM"} layout=${layout} line=${line}`;
+            gen=path.join(d,"generated"), classes=path.join(d,"classes"),f=fixture(thumb,layout,line,retrigger);
+        const label=`${thumb?"Thumb":"ARM"} layout=${layout} line=${line} retrigger=${retrigger}`;
         fs.mkdirSync(classes);fs.writeFileSync(cart,f.rom);
         {
             const reference=run("python3",["-c",python,"tools/tests/dma-writeonly-openbus-oracle.py",
@@ -145,5 +152,5 @@ try {
         assert.deepEqual(actual,expected,label);
     }
     console.log(baseline?"BASELINE 8 channel instances failed to retire on the standalone PSG length enable edge":
-        "PASS 12 PSG length enable edge guests; 60 stock mGBA status/readback observations");
+        `PASS ${triggerOnly?12:24} PSG length enable edge guests; ${triggerOnly?60:120} stock mGBA status/readback observations`);
 } finally { fs.rmSync(tmp,{recursive:true,force:true}); }

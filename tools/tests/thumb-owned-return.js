@@ -3,6 +3,7 @@ const assert = require("node:assert/strict");
 const { proveOwnedReturn, proveOwnedInitialization } = require("../thumb-owned-return");
 
 const { proveEmptySliceInit } = require("../thumb-empty-slice-init");
+const { proveOwnedClearVeneer } = require("../thumb-owned-clear-veneer");
 
 const ROM = 0x08000000;
 function fixture(start, ops, { ownerReg = 4, stack = ["saved", "return"], type = true } = {}) {
@@ -115,16 +116,21 @@ if (process.argv[2]) {
     });
     assert.deepEqual(actual, { addressPoint: 0x08085598, store: 0x2f3e6 });
     console.log("PASS Apotris Stats factory tail stores the expected address point on its returned receiver");
-    const proved = [];
+    const crtBanks = require("../crt-resource-audit").closedPlans(rom,true)
+        .flatMap(plan=>plan.rows.flatMap(row=>row.bank?[row.bank]:[]));
+    const proved = [], clears = [];
     const body = proveOwnedInitialization(rom, 0x2f30a, 0x2f3e2, {
-        ownerReg: 4, bytes: 0x2f0, ownerInR0: true, sizeReg: 5,
+        ownerReg: 4, bytes: 0x178, ownerInR0: true, sizeReg: 5,
         allowCall: ({ site, target, args, wordAt }) => {
             const receiver = args[0]?.ownedOffset;
-            // This first receipt is still a known startup clear, not a
-            // proof of the relocated ARM implementation or its caller.
-            if (site === 0x2f30e)
-                return target === 0x6f420 && receiver === 0 && args[1] === 0 && args[2] === 0x2f0;
-            const proof = proveEmptySliceInit(rom, target, { bytes: 0x2f0, receiver,
+            if (site === 0x2f30e) {
+                const clear=proveOwnedClearVeneer(rom,target,crtBanks,{
+                    receiver:args[0],fill:args[1],bytes:args[2],extent:0x178});
+                if (!clear) return false;
+                clears.push(clear.bytes);
+                return true;
+            }
+            const proof = proveEmptySliceInit(rom, target, { bytes: 0x178, receiver,
                 pointer: wordAt(receiver)?.ownedOffset, begin: args[1], end: args[2], extra: args[3] });
             if (!proof) return false;
             proved.push([proof.lengthOffset, proof.terminatorOffset]);
@@ -133,6 +139,7 @@ if (process.argv[2]) {
     });
     assert.equal(body?.stores.length, 42);
     assert.equal(body?.calls.length, 4);
+    assert.deepEqual(clears, [376]);
     assert.deepEqual(proved, [[52, 56], [76, 80], [228, 232]]);
     assert.deepEqual(body.stores[0], { site: 0x2f314, offset: 0, width: 4 });
     console.log("PASS Apotris Stats body direct stores stay within the known receiver extent");
