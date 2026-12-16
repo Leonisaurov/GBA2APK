@@ -49,13 +49,21 @@ final class CoverIdentity {
     Art art(String name,boolean patched){
         int family=familyFromName(name);
         if(family<0 && !patched && compact(name).equals(compact(internalTitle)))family=familyFromHeader();
-        String clean=normal(name);
-        StringBuilder initials=new StringBuilder(2);
-        for(String word:clean.split(" +")){
-            if(!word.isEmpty() && initials.length()<2) initials.append(word.charAt(0));
+        // Artwork uses title lettering in its original script. Keep the
+        // separate Latin-only normalization for stock-title matching.
+        String folded=Normalizer.normalize(name,Normalizer.Form.NFKD)
+            .replaceAll("(?<=[A-Za-z])\\p{M}+","").toUpperCase(Locale.ROOT);
+        String clean=Normalizer.normalize(folded,Normalizer.Form.NFC)
+            .replaceAll("[^\\p{L}\\p{N}]+"," ").trim();
+        String[] words=clean.split(" ",3);
+        String letters="G";
+        if(!clean.isEmpty()){
+            String first=words[0];
+            int points=Math.min(2,first.codePointCount(0,first.length()));
+            letters=words.length>1
+                ?first.substring(0,first.offsetByCodePoints(0,1))+words[1].substring(0,words[1].offsetByCodePoints(0,1))
+                :first.substring(0,first.offsetByCodePoints(0,points));
         }
-        if(initials.length()<2 && clean.length()>=2)initials.append(clean.charAt(1));
-        String letters=initials.length()==0?"G":initials.toString().toUpperCase(Locale.ROOT);
         int seed=(name+"|"+code+"|"+revision).hashCode();
         return new Art(letters,family>=0?COLOR[family]:OTHER[(seed&Integer.MAX_VALUE)%OTHER.length],seed);
     }

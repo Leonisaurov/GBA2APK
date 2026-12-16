@@ -335,6 +335,37 @@ public final class DirectLinkTlsReconnectProbe {
         throw new AssertionError("menu clock missing host word "+Integer.toHexString(expected)
             +", guest register "+Integer.toHexString(read(cores[1],SIOMULTI0,2)));
     }
+    /** A reused round number must not admit a reply from the retired menu epoch. */
+    private static void rejectOldRoundOnRetainedWire(DirectLinkOwner[] owners,long[] cores,
+                                                       int[][] pixels,DirectLanWire host,DirectLanWire guest)
+            throws Exception{
+        Field f=DirectLanWire.class.getDeclaredField("incoming");
+        f.setAccessible(true);
+        BlockingQueue<?> hostQueue=(BlockingQueue<?>)f.get(host), guestQueue=(BlockingQueue<?>)f.get(guest);
+        long end=System.nanoTime()+TimeUnit.SECONDS.toNanos(3);
+        DirectLanWire.Event offer=null;
+        while(offer==null&&System.nanoTime()<end){
+            check(owners[0].render(cores[0],1,pixels[0],now())!=DirectLinkOwner.SOLO,
+                    "host starts the first clock of the replacement epoch");
+            Object head=guestQueue.peek();
+            if(head instanceof DirectLanWire.Event&&((DirectLanWire.Event)head).kind==DirectLinkOwner.OFFER)
+                offer=(DirectLanWire.Event)head;
+            if(offer==null)Thread.sleep(1);
+        }
+        check(offer!=null&&offer.epoch==2&&offer.round==1&&offer.word==0x1358&&offer.baud==0,
+                "replacement offer reuses round one on the same transport");
+        long frozen=cycles(cores[0]);
+        check(hostQueue.isEmpty()&&(read(cores[0],SIOCNT,2)&0x80)!=0
+                &&(read(cores[0],IF,2)&IRQ)==0,"host is awaiting only the replacement-epoch native reply");
+        check(guest.send(new DirectLanWire.Event(DirectLinkOwner.ANSWER,1,1,0x2468,0)),
+                "inject the previous round's authentic-format reply on the peer wire");
+        while(hostQueue.isEmpty()&&System.nanoTime()<end)Thread.sleep(1);
+        check(hostQueue.size()==1,"retired-epoch answer arrived on the authenticated host wire");
+        check(owners[0].render(cores[0],1,pixels[0],now())==DirectLinkOwner.PENDING
+                &&hostQueue.isEmpty()&&guestQueue.peek()==offer&&cycles(cores[0])==frozen
+                &&(read(cores[0],SIOCNT,2)&0x80)!=0&&(read(cores[0],IF,2)&IRQ)==0,
+                "old reply must not release the new clock, produce an IRQ, or consume the guest offer");
+    }
     private static void voluntaryMenuReentry(KeyManagerFactory keys,X509Certificate cert,
                                              ExecutorService workers,AtomicInteger approvals,
                                              String left,String right)throws Exception{
@@ -363,6 +394,7 @@ public final class DirectLinkTlsReconnectProbe {
                 check(!host.isClosed()&&!guest.isClosed()&&approvals.get()==initialApprovals+1
                         &&stateSave(cores[0])==5,"the approved wire and native save lock still hold in the menu");
                 readyFrames(owners,cores,pixels,solo); // Release B and return to MULTI.
+                rejectOldRoundOnRetainedWire(owners,cores,pixels,host,guest);
                 expectActualTransfer(owners,cores,pixels,0x1358);
                 check(sent.readyAgain&&sent.secondWords==1&&answered.secondWords==1
                         &&!host.isClosed()&&!guest.isClosed()&&approvals.get()==initialApprovals+1,
@@ -370,7 +402,7 @@ public final class DirectLinkTlsReconnectProbe {
                 owners[0].stopByUser();owners[1].stopByUser();
             }
             check(stateSave(cores[0])==0&&stateSave(cores[1])==0,"explicit unlink restores local save access");
-            System.out.println("PASS real TLS+JNI voluntary menu exit/reentry: two exact transfers with distinct words over one approved wire");
+            System.out.println("PASS real TLS+JNI voluntary menu exit/reentry: rejected old-epoch answer despite reused round; two exact transfers on one approved wire");
         }finally{
             for(int side=0;side<2;side++){
                 owners[side].stop();if(cores[side]!=0)close(cores[side]);

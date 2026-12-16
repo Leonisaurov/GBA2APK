@@ -32,6 +32,10 @@ public final class CoverIdentityTest {
         yes(es.art("Pokémon Rojo Fuego",false).color!=emerald.color,"other family does not take Emerald palette");
         CoverIdentity homebrew=header("APOTRIS","HOM1",4);
         yes(homebrew.suggestedQuery("Apotris",false).equals("Apotris")&&homebrew.art("Apotris",false).initials.equals("AP"),"unknown game still gets original design");
+        yes(homebrew.art("火焔紀行",true).initials.equals("火焔"),"Japanese fallback uses the first two title characters");
+        yes(homebrew.art("𐐨𐐩𐐪",true).initials.equals("𐐀𐐁"),"supplementary characters stay intact");
+        yes(homebrew.art("⚔",true).initials.equals("G"),"symbol-only titles keep a generic fallback");
+        yes(homebrew.art("Ánima Épica",true).initials.equals("AE"),"Spanish accent folding is retained");
         CoverIdentity truncated=CoverIdentity.read(new ByteArrayInputStream(new byte[31]));
         yes(truncated.code.isEmpty()&&truncated.revision==-1&&truncated.art("Pokémon Esmeralda",false).initials.equals("PE"),
             "title-only option survives absent header");

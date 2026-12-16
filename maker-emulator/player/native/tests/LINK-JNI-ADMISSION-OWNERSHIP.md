@@ -25,3 +25,10 @@ live authorized TLS wire. The host renders at exactly 1500 ms and accepts
 that last item before expiry; both cores latch their exact words and IRQs
 on the same once-approved session. This is a queue/timing test on desktop,
 not Bluetooth or Wi-Fi radio validation.
+
+The retained-wire menu test injects the previous epoch's round-one reply
+while the replacement epoch is waiting for its own round one. The old reply
+travels on the same authenticated transport and is drained without releasing
+the parked CPU or raising a serial IRQ. The guest's new offer remains queued;
+when the guest actually handles it, both native cores complete the new exchange
+with the new word and without another consent.
