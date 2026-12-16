@@ -49,4 +49,74 @@ function proveOwnedReturn(rom, start, end, { ownerReg, stack, allowAddressPoint 
     return null;
 }
 
-module.exports = { proveOwnedReturn };
+// Check direct initialization stores between an already established allocation
+// and a return tail. Calls are allowed only by the caller's independently
+// checked ABI/effect summary; this routine neither infers nor trusts callees
+// implicitly. All other control flow, memory loads and stack access reject.
+function proveOwnedInitialization(rom, start, end, { ownerReg, bytes, allowCall, ownerInR0 = false, sizeReg = null }) {
+    if (!Number.isInteger(start) || !Number.isInteger(end) || start < 0xc0 ||
+        end > rom.length || end < start || (start | end) & 1 || end - start > 1024 ||
+        !Number.isInteger(ownerReg) || ownerReg < 4 || ownerReg > 11 ||
+        !Number.isInteger(bytes) || bytes < 4 || bytes > 0x10000 ||
+        typeof allowCall !== "function" ||
+        sizeReg !== null && (!Number.isInteger(sizeReg) || sizeReg < 1 || sizeReg > 11 || sizeReg === ownerReg)) return null;
+    const at = n => ({ ownedOffset: n });
+    const owned = v => v != null && typeof v === "object";
+    const r = Array(13).fill(null), stores = [], calls = [];
+    r[ownerReg] = at(0);
+    if (ownerInR0 === true) r[0] = at(0);
+    if (sizeReg !== null) r[sizeReg] = bytes;
+    const add = (v, step) => {
+        if (!Number.isInteger(step)) return null;
+        if (owned(v)) return at(v.ownedOffset + step);
+        return Number.isInteger(v) ? (v + step) >>> 0 : null;
+    };
+    for (let p = start; p < end; p += 2) {
+        const op = rom.readUInt16LE(p), rd = op & 7, rn = (op >> 3) & 7;
+        if ((op & 0xf800) === 0x4800) {
+            const q = ((p + 4) & ~3) + 4 * (op & 255);
+            if (q < end || q + 4 > rom.length) return null;
+            r[(op >> 8) & 7] = rom.readUInt32LE(q);
+        } else if ((op & 0xf800) === 0) {
+            const bits = (op >> 6) & 31;
+            r[rd] = bits === 0 ? r[rn] : Number.isInteger(r[rn]) ? (r[rn] << bits) >>> 0 : null;
+        } else if ((op & 0xff00) === 0x4600) {
+            const dst = rd | ((op >> 4) & 8), src = (op >> 3) & 15;
+            if (dst > 12 || src > 12) return null;
+            r[dst] = r[src];
+        } else if ((op & 0xe000) === 0x2000) {
+            const reg = (op >> 8) & 7, imm = op & 255, kind = (op >> 11) & 3;
+            if (kind === 0) r[reg] = imm;
+            else if (kind >= 2) r[reg] = add(r[reg], kind === 2 ? imm : -imm);
+        } else if ((op & 0xf800) === 0xf000) {
+            if (p + 4 > end) return null;
+            const lo = rom.readUInt16LE(p + 2);
+            if ((lo & 0xf800) !== 0xf800) return null;
+            const target = p + 4 + ((op << 21) >> 9) + 2 * (lo & 2047);
+            const args = r.slice(0, 4).map(v => owned(v) ? { ...v } : v);
+            if (target < 0xc0 || target + 2 > rom.length || target >= start && target < end ||
+                !allowCall({ site: p, target, args })) return null;
+            calls.push({ site: p, target });
+            r.fill(null, 0, 4);
+            r[12] = null;
+            p += 2;
+        } else {
+            const immKind = (op & 0xf800);
+            const regKind = (op & 0xfe00);
+            const width = immKind === 0x6000 || regKind === 0x5000 ? 4
+                : immKind === 0x8000 || regKind === 0x5200 ? 2
+                : immKind === 0x7000 || regKind === 0x5400 ? 1 : 0;
+            if (!width) return null;
+            const indexed = (op & 0xf000) === 0x5000;
+            const step = indexed ? r[(op >> 6) & 7] : ((op >> 6) & 31) * width;
+            const address = add(r[rn], step);
+            if (!owned(address) || !Number.isSafeInteger(address.ownedOffset) ||
+                address.ownedOffset < 0 || address.ownedOffset + width > bytes ||
+                address.ownedOffset % width !== 0) return null;
+            stores.push({ site: p, offset: address.ownedOffset, width });
+        }
+    }
+    return owned(r[ownerReg]) && r[ownerReg].ownedOffset === 0 ? { stores, calls } : null;
+}
+
+module.exports = { proveOwnedReturn, proveOwnedInitialization };

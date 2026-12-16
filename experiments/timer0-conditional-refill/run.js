@@ -7,6 +7,10 @@ const java=process.env.JAVA_HOME?path.join(process.env.JAVA_HOME,"bin/java"):"ja
 const wide=process.env.ALL_CONDITIONS==="1",backward=process.env.BACKWARD==="1";
 const skip=Number(process.env.SKIP_INSTRUCTIONS||"1");
 const extraLandingNop=process.env.EXTRA_LANDING_NOP==="1";
+const badSuffix=process.env.PARTIAL_SUFFIX_CONTROL||"";
+assert(!badSuffix||((badSuffix==="arm"||badSuffix==="thumb")&&backward&&!wide&&!extraLandingNop),
+    "partial suffix control needs one ISA in the bounded backward witness");
+let changedSuffixes=0;
 assert(!extraLandingNop||(backward&&!wide),"extra landing instruction is a bounded rejection fixture");
 assert([1,3,7].includes(skip)&&(!backward||skip===1),"unsupported skip width");
 const rom=Buffer.alloc(wide?0x10000:0x4000,255),vectors=[],cart=path.join(tmp,"synth.gba"),list=path.join(tmp,"vectors");
@@ -45,12 +49,22 @@ for(const condition of conditions)for(const work of [2,10]){
         p=readAgain;
     }
     emit(0xe1d120b0,0x880a);emit(0xe1c020b2,0x8042);
+    const badThisSuffix=badSuffix&&placement===0x1800&&condition===1&&work===10&&thumb===Number(badSuffix==="thumb");
+    if(badThisSuffix){
+        // After the second sample but before its completion sentinel: valid,
+        // behavior-preserving MOV, deliberately outside the existing scalar
+        // timing grammar (which only admits the R8 self-move).
+        emit(0xe1a09009,0x46c9);
+        changedSuffixes++;
+    }
     emit(0xe1c030b4,0x8083);emit(0xeafffffe,0xe7fe);
     for(const flags of wide?Array.from({length:16},(_,i)=>i):[0,4])
-        vectors.push({key,thumb,condition,work,flags,taken:conditionFromFlags(condition,flags)});
+        vectors.push({key,thumb,condition,work,flags,taken:conditionFromFlags(condition,flags),
+            ...(badSuffix?{suffixExtra:badThisSuffix?1:0}:{})});
 }
+assert.equal(changedSuffixes,badSuffix?1:0,"mutate one shared suffix, not every backward site");
 fs.writeFileSync(cart,rom);
-fs.writeFileSync(list,vectors.map(v=>v.key.toString(16)+" "+v.flags+" "+v.work+" "+skip).join("\n")+"\n");
+fs.writeFileSync(list,vectors.map(v=>v.key.toString(16)+" "+v.flags+" "+v.work+" "+skip+(badSuffix?" "+v.suffixExtra:"")).join("\n")+"\n");
 const profile=path.join(tmp,"profile"),src=d=>fs.readdirSync(d).filter(x=>x.endsWith(".java")).map(x=>path.join(d,x));
 fs.writeFileSync(profile,JSON.stringify({seeds:[...new Set(vectors.map(v=>v.key))],relocations:[],observed:[]}));
 const p=out=>out.split("\n").map(row=>row.split(" ").map(Number));
@@ -62,6 +76,7 @@ const opts=["--cart-fetch-timing","--observe-halfword-boundaries","--observe-hal
     ...(process.env.DISABLE_REFILL==="1"?[]:["--observe-thumb-branch-refill","--observe-arm-branch-refill","--observe-arm-call-refill"])];
 const admitBackward=process.env.ADMIT_BACKWARD_REFILL==="1";
 assert(!admitBackward||(backward&&process.env.DISABLE_REFILL!=="1"),"backward admission requires backward witness/refill");
+assert(!badSuffix||admitBackward,"partial suffix control requires explicit backward admission");
 if(admitBackward)opts.push("--observe-backward-branch-refill");
 const generated=path.join(tmp,"gen"),classes=path.join(tmp,"classes");
 const audit=path.join(tmp,"audit.json");
@@ -87,19 +102,21 @@ if(traceGates){
         console.log(prefix+JSON.stringify(row));
     }
 }
-if(traceGates||extraLandingNop&&admitBackward){
+if(traceGates||extraLandingNop&&admitBackward||badSuffix){
     const plain=path.join(tmp,"gen-plain"),plainAudit=path.join(tmp,"audit-plain.json");
     const defaultOutput=run(process.execPath,["tools/recompiler.js",cart,"2048","--profile",profile,
         "--audit",plainAudit,"--java-dir",plain,"--no-cartridge",
         ...opts.filter(flag=>flag!=="--observe-backward-branch-refill")]);
     assert(!defaultOutput.includes("GBA_TIMER_CUT_GATE "),"default output has no gate trace");
-    assert.deepEqual(fs.readFileSync(plainAudit),fs.readFileSync(audit),"trace preserves audit bytes");
+    assert.deepEqual(fs.readFileSync(plainAudit),fs.readFileSync(audit),"comparison preserves audit bytes");
     const files=fs.readdirSync(generated).sort();
-    assert.deepEqual(fs.readdirSync(plain).sort(),files,"trace preserves Java file list");
+    assert.deepEqual(fs.readdirSync(plain).sort(),files,"comparison preserves Java file list");
     for(const file of files)
         assert.deepEqual(fs.readFileSync(path.join(plain,file)),fs.readFileSync(path.join(generated,file)),
-            "trace preserves generated Java bytes: "+file);
+            "comparison preserves generated Java bytes: "+file);
     if(traceGates)console.log("GBA_TIMER_CUT_TRACE_NONINTERFERENCE_OK",new Set(vectors.map(v=>v.key)).size);
+    else if(badSuffix)console.log("GBA_TIMER_BACKWARD_PARTIAL_SUFFIX_FALLBACK_OK",badSuffix,changedSuffixes,
+        new Set(vectors.map(v=>v.key)).size-1);
     else console.log("GBA_TIMER_BACKWARD_LONG_LANDING_REFUSED_OK",new Set(vectors.map(v=>v.key)).size);
 }
 const report=JSON.parse(fs.readFileSync(audit,"utf8"));

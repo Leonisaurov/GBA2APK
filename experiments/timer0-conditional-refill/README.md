@@ -119,3 +119,13 @@ verifies that a different landing shape is rejected: generated Java and
 audit bytes match the no-flag translation, and the stock oracle still sees
 the extra taken-path fetch. Remaining shapes, real loops, interrupts,
 contention and physical hardware are outside this proof.
+
+An independent mixed-fixture control is
+`BACKWARD=1 ADMIT_BACKWARD_REFILL=1 PARTIAL_SUFFIX_CONTROL=arm bash check.sh MGBA_SRC MGBA_STATIC_BUILD`
+and the same command with `PARTIAL_SUFFIX_CONTROL=thumb`. Fifteen exact
+siblings share a compilation with one distinct, deliberately unsupported
+canonical suffix. This case retains the exact backward landing and adds a
+valid R9 self-move between the second sample and its completion store.
+The complete output must match the no-backward-option Java and audit,
+preserving fallback across siblings, not just refusing a malformed landing.
+Both engines still complete the mutated route and report the same choice.

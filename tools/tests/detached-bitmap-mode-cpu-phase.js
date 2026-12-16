@@ -7,7 +7,7 @@ const root=path.resolve(__dirname,"../.."),tmp=fs.mkdtempSync(path.join(os.tmpdi
     oracle=process.argv[2]&&path.resolve(process.argv[2]),java=process.env.JAVA_HOME?
         path.join(process.env.JAVA_HOME,"bin/java"):"java";
 if(!oracle||process.argv.length!==3)throw new Error("usage: node detached-bitmap-mode-cpu-phase.js oracle");
-const run=(bin,args)=>execFileSync(bin,args,{cwd:root,timeout:80000,encoding:"utf8",maxBuffer:8*1024*1024}).trim();
+const run=(bin,args)=>execFileSync(bin,args,{cwd:root,timeout:80000,encoding:"utf8",maxBuffer:16*1024*1024}).trim();
 const src=d=>fs.readdirSync(d).filter(n=>n.endsWith(".java")).map(n=>path.join(d,n));
 const probe=`
 package com.gba2apk.game;
@@ -56,7 +56,9 @@ const colors=[0x4210,0x2010,0x4108];
 function fixtures(){
     const rows=[],expected=[];
     for(let thumb=0;thumb<2;thumb++)for(let blank=0;blank<2;blank++)
-    for(const [a,b] of [[3,4],[3,5],[4,5]])for(const reverse of [false,true])for(let page=0;page<2;page++){
+    // Reserved modes are tested only as stock-renderer parity: no active BG2
+    // in 6/7. A 6↔7 transition is a backdrop-only negative control.
+    for(const [a,b] of [[3,4],[3,5],[4,5],[3,6],[4,7],[5,6],[6,7]])for(const reverse of [false,true])for(let page=0;page<2;page++){
         const cut=53,old=0x0400|(reverse?b:a)|(page<<4),next=0x0400|(reverse?a:b)|((page^1)<<4);
         rows.push([thumb,blank,cut,0,old,next].join(" "));
         let pixels="";
@@ -68,7 +70,7 @@ function fixtures(){
             }else if(mode===4){
                 const i=y*240+x, index=(frame===0?0:1)+(i&1);
                 color=colors[index];
-            }else if(x<160&&y<128){
+            }else if(mode===5&&x<160&&y<128){
                 color=frame===0?0x0100:0x0201;
             }
             pixels+=rgb(color);
@@ -114,5 +116,5 @@ try{
             "-d",classes,...src(gen),...src(path.join(root,"java/src/com/gba2apk/game")),file]);
         check(run(java,["-Xmx96m","-cp",classes,"com.gba2apk.game.BitmapModeProbe",p.toString(16),matrix]),rows,expected,"detached JVM "+off);
     }
-    console.log("APKC_GBA_BITMAP_MODE_CPU_SCANLINE_PHASE_OK 96 cases 3686400 exact pixels per runtime");
+    console.log("APKC_GBA_BITMAP_MODE_CPU_SCANLINE_PHASE_OK 224 cases 8601600 exact pixels per runtime");
 }finally{fs.rmSync(tmp,{recursive:true,force:true});}

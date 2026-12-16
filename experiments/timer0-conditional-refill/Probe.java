@@ -18,7 +18,8 @@ final class ConditionalTimerRefillProbe {
             g.R[0]=out;g.R[1]=timer;g.R[3]=0x1234;g.R[4]=0;
             g.wh(0x04000204,wait);g.wh(timer,0x4000);g.wh(timer+2,0x80);
             final int width=(k&1)==0?4:2;
-            final int terminal=k+(12+Integer.parseInt(fields[2])+Integer.parseInt(fields[3]))*width;
+            final int suffixExtra=fields.length>4?Integer.parseInt(fields[4]):0;
+            final int terminal=k+(12+Integer.parseInt(fields[2])+Integer.parseInt(fields[3])+suffixExtra)*width;
             // Read before the terminal self-loop, as the stock stepper does.
             // The observer never changes guest state or the measured interval.
             g.blockObserver=key->{if(key==terminal)throw new EndWitness();};
