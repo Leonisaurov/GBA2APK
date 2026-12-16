@@ -57,6 +57,14 @@ más dos recargas. El stock coincide en los 96 pares; el Java no coincide
 en ninguno. Esta comparación aísla el coste adicional de la ruta tomada
 del trabajo previo común y no modifica el traductor.
 
+Con `BACKWARD=1 ALL_CONDITIONS=1` se comprueban los 14 selectores
+y las 16 combinaciones NZCV, en dos ubicaciones y ambas ISA, con tres
+estados de espera y dos bancos de salida. En las 10 752 observaciones
+coinciden los destinos pero no los intervalos de Timer0. Los 5 376
+pares de coste adicional coinciden con el modelo en mGBA y no en Java;
+los 5 376 caminos no tomados siguen produciendo lecturas idénticas.
+No es un problema específico de BEQ/BNE.
+
 ## Salto hacia delante con varias instrucciones omitidas
 
 `SKIP_INSTRUCTIONS=3` y `SKIP_INSTRUCTIONS=7` prueban destinos más
@@ -72,3 +80,20 @@ verificados en el Java sin cartucho.
 No hay cambio del emisor. Esto acota qué distancias hacia delante
 ya cubre el modo experimental; no resuelve ramas hacia atrás,
 rutas con operaciones de memoria intermedias ni Timer0 global.
+
+### Backward cut admission trace
+
+Use `BACKWARD=1 TRACE_BACKWARD_GATES=1 bash check.sh MGBA_SRC MGBA_STATIC_BUILD`
+from this directory. The bounded synthetic fixture traces the existing emitter
+in memory; no tracing is enabled in the compiler or in generated programs.
+The run asserts identical audit and generated Java bytes with or without tracing.
+An emitter change that moves the source anchors fails the trace rather than
+silently reporting stale guard decisions.
+
+Both ISAs and both placements have exact backward-branch lowering and an existing
+destination owner. The forward-only admission gate leaves them outside
+conditional refill, so the scalar instruction filter stops at the conditional
+branch before splitting the reads. In all 16 blocks a separate canonical owner
+also begins in the fallthrough suffix. A future experimental admission rule
+must verify how that suffix is reused, not just enable backward directions or
+change cycle constants. This trace does not claim Timer0 timing parity.

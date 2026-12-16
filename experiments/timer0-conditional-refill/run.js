@@ -59,8 +59,39 @@ const opts=["--cart-fetch-timing","--observe-halfword-boundaries","--observe-hal
     ...(process.env.DISABLE_REFILL==="1"?[]:["--observe-thumb-branch-refill","--observe-arm-branch-refill","--observe-arm-call-refill"])];
 const generated=path.join(tmp,"gen"),classes=path.join(tmp,"classes");
 const audit=path.join(tmp,"audit.json");
-run(process.execPath,["tools/recompiler.js",cart,"2048","--profile",profile,"--audit",audit,
+const traceGates=process.env.TRACE_BACKWARD_GATES==="1";
+assert(!traceGates||(backward&&!wide&&process.env.DISABLE_REFILL!=="1"),"trace requires the bounded backward witness");
+const translation=run(process.execPath,[...(traceGates?["--require",path.join(__dirname,"trace-gates.js")]:[]),
+    "tools/recompiler.js",cart,"2048","--profile",profile,"--audit",audit,
     "--java-dir",generated,"--no-cartridge",...opts]);
+if(traceGates){
+    const prefix="GBA_TIMER_CUT_GATE ";
+    const rows=translation.split("\n").filter(line=>line.startsWith(prefix)).map(line=>JSON.parse(line.slice(prefix.length)));
+    const keys=[...new Set(vectors.map(v=>v.key))];
+    assert.equal(rows.length,keys.length,"one cut decision per backward fixture");
+    assert.equal(new Set(rows.map(row=>row.key)).size,keys.length,"unique cut decisions");
+    for(const key of keys){
+        const row=rows.find(r=>r.key===key);
+        assert(row&&row.targetOwner&&row.exactLowering&&row.backwardBranches===1&&row.target<row.branch,"exact lifted branch and owner");
+        assert.equal(row.refillGate,"forward-only");
+        assert.equal(row.conditionalRefill,false);
+        assert.equal(row.cut,"instruction-shape");
+        assert.equal(row.at,row.branch);
+        assert(row.overlap>row.branch,"a canonical owner overlaps the fallthrough suffix");
+        console.log(prefix+JSON.stringify(row));
+    }
+    const plain=path.join(tmp,"gen-plain"),plainAudit=path.join(tmp,"audit-plain.json");
+    const defaultOutput=run(process.execPath,["tools/recompiler.js",cart,"2048","--profile",profile,
+        "--audit",plainAudit,"--java-dir",plain,"--no-cartridge",...opts]);
+    assert(!defaultOutput.includes(prefix),"default output has no gate trace");
+    assert.deepEqual(fs.readFileSync(plainAudit),fs.readFileSync(audit),"trace preserves audit bytes");
+    const files=fs.readdirSync(generated).sort();
+    assert.deepEqual(fs.readdirSync(plain).sort(),files,"trace preserves Java file list");
+    for(const file of files)
+        assert.deepEqual(fs.readFileSync(path.join(plain,file)),fs.readFileSync(path.join(generated,file)),
+            "trace preserves generated Java bytes: "+file);
+    console.log("GBA_TIMER_CUT_TRACE_NONINTERFERENCE_OK",rows.length);
+}
 const report=JSON.parse(fs.readFileSync(audit,"utf8"));
 assert.equal(report.findings.missingStaticEdges,0,"fixture has no missing static edges");
 assert.equal(report.findings.unloweredSites,0,"fixture has no unlowered instructions");
@@ -94,13 +125,15 @@ for(const {wait,bank,args,stock} of runs){
             if(process.env.EXPECT_EXACT==="1")
                 assert.equal((jb-ja)-(y-x),paired,"detached Java paired skip distance");
         }
-        if(!wide&&backward&&!v.taken){
-            // Same code and memory; only Z changes. The taken path adds the
-            // conditional refill and one unconditional jump (fetch + refill).
-            // Both routes execute exactly one marker MOV before rejoining.
-            const peer=i^1;
-            assert(vectors[peer].taken&&vectors[peer].key===v.key&&
-                (vectors[peer].flags^v.flags)===4,"paired backward flags");
+        if(backward&&!v.taken){
+            // Compare only states of the same instruction. A wide case can
+            // pair with any taken NZCV pattern: neither the MOV nor the
+            // unconditional rejoin depends on flags or sets them.
+            const group=wide?i-v.flags:i&~1;
+            const takenFlags=wide?vectors.slice(group,group+16).findIndex(candidate=>candidate.taken):0;
+            assert(takenFlags>=0,"taken flags for this selector");
+            const peer=wide?group+takenFlags:i^1;
+            assert(peer>=0&&vectors[peer].taken&&vectors[peer].key===v.key,"paired backward flags");
             const [sa,sb]=stock[peer],[ja,jb]=guest[peer];
             const expected=seq+2*refill;
             assert.equal((sb-sa)-(b-a),expected,"stock backward taken-path overhead");
@@ -123,8 +156,8 @@ if(process.env.EXPECT_BASELINE_GAP==="1"){
     assert.equal(mismatch,vectors.length*runs.length,"baseline timed path differences");
     assert.equal(collapsed,untaken,"baseline not-taken zero deltas");
 }
-if(backward&&!wide){
-    assert.equal(backwardPairs,96);
+if(backward){
+    assert.equal(backwardPairs,wide?5376:96);
     console.log("GBA_TIMER_BACKWARD_PATH_OVERHEAD",backwardPairs,
         "detached timing mismatches:",backwardPairMismatches);
 }
