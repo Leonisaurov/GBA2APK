@@ -224,3 +224,28 @@ with patch.object(m,"adb",side_effect=["1","1","35","",""]), \
         ("Guest radios",m.guest_radio_observation,"off"),
         ("Guest private SAF user",m.private_guest_observation,"ready")]
 print("PASS Maker private SAF observer: exact genuine picker focus, no-clobber/readback, exact nested ROM, no Downloads prerequisite")
+
+
+# Record the real hosted accelerator output that originally failed closed,
+# then discriminate a negative KVM report and a successful-looking bad exit.
+kvm_gate=Path(__file__).with_name("check-candidate-kvm.sh")
+with tempfile.TemporaryDirectory() as folder:
+    emulator=Path(folder)/"emulator"
+    for label,status,want in (
+        ("KVM (version 12) is installed and usable.",0,0),
+        ("KVM is usable",0,0),
+        ("KVM (version 12) is installed and usable.",1,21),
+        ("KVM (version 12) is installed and not usable.",0,21),
+        ("KVM is installed and usable. Software fallback.",0,21),
+        ("HVF is usable",0,21),
+    ):
+        emulator.write_text(
+            "#!/bin/sh\n" +
+            'test "$#" = 1 && test "$1" = -accel-check || exit 31\n' +
+            "printf '%s\n' accel: " + str(status) + " " + shlex.quote(label) +
+            " accel\nexit " + str(status) + "\n"
+        )
+        emulator.chmod(0o700)
+        probe=subprocess.run(["bash",str(kvm_gate),str(emulator)],capture_output=True,text=True)
+        assert probe.returncode==want,(label,status,probe.returncode,probe.stderr)
+print("PASS Maker hosted KVM gate: exact success, unavailable status and software fallbacks")
