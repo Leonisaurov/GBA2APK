@@ -118,6 +118,26 @@ try {
         }
     }
     assert.throws(()=>summarize({...data,completeGameProven:true}),/scope/);
+    assert.equal(regular.reservedScheduling,null);
+    assert.deepEqual(summarize({...data,boundedDirectFrontier:{status:"no-reservable-capacity"}})
+        .reservedScheduling,{status:"no-reservable-capacity"});
+    const variant={...data,boundedDirectFrontier:{initialBlocks:12,usedBlocks:16,limit:16,
+        reservedAttempts:3,selected:[
+            {kind:"thumb-potential-link-return",key:0x08000105,from:0x08000101,site:0x08000100,admitted:true},
+            {kind:"thumb-encoded-target",key:0x08000145,from:0x08000105,site:0x08000104,admitted:false},
+            {kind:"thumb-encoded-target",key:0x08000149,from:0x08000109,site:0x08000108,admitted:true}
+        ],pendingCertifiedSampleAtLimit:[0x08000119]}};
+    assert.deepEqual(summarize(variant).reservedScheduling,{status:"ran",quota:3,initialBlocks:12,
+        usedBlocks:16,limit:16,promotedAttempts:3,byKind:{
+            "thumb-encoded-target":{attempts:2,admitted:1},
+            "thumb-potential-link-return":{attempts:1,admitted:1}
+        },sampledPending:1,displacements:null});
+    const row=variant.boundedDirectFrontier;
+    assert.throws(()=>summarize({...variant,boundedDirectFrontier:{...row,reservedAttempts:2}}),/samples/);
+    assert.throws(()=>summarize({...variant,boundedDirectFrontier:{...row,usedBlocks:15}}),/pending/);
+    assert.throws(()=>summarize({...variant,boundedDirectFrontier:{...row,selected:[
+        {...row.selected[0],admitted:1}
+    ]}}),/receipt/);
     const malformed=JSON.parse(JSON.stringify(data));
     malformed.coverage.indirectTransfers.byFamily["arm.bx-register"].entryReachableSites=2;
     assert.throws(()=>summarize(malformed),/exceeds/);

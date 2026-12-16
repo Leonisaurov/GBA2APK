@@ -4,6 +4,7 @@ const a=require("node:assert/strict"),fs=require("node:fs"),path=require("node:p
 const here=path.resolve(__dirname,"../.."),base=process.env.BASELINE_CHECKOUT;
 const w=fs.mkdtempSync(path.join(os.tmpdir(),"thumb-link-frontier-"));
 const ROM=0x08000000,limit=32;
+const {summarize}=require("../../tools/aot-frontier-summary");
 function fixture(file,c,v){
     const r=Buffer.alloc(0x400), deep=v==="backward"?0xd0:0x280,
         next=c+4, useful=c+0x14;
@@ -43,6 +44,12 @@ try{
         if(base)a.deepEqual(off,emit(base,toy,v+"-baseline",flags));
         const on=emit(here,toy,v+"-on",[...flags,"--reserve-direct-frontier-thumb-returns"]);
         const selected=on.report.boundedDirectFrontier.selected;
+        const summary=summarize(on.report).reservedScheduling;
+        a.equal(summary.status,"ran");
+        a.equal(summary.promotedAttempts,selected.length);
+        a.equal(summary.limit,limit);
+        a.equal(summary.displacements,null);
+
         if(v==="forward"||v==="backward"){
             a.equal(off.report.translatedBlocks,limit);a.equal(on.report.translatedBlocks,limit);
             a.ok(!off.keys.includes(k.resume)&&!off.keys.includes(k.leaf));

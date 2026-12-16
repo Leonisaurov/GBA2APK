@@ -127,7 +127,9 @@ node tools/recompiler.js /ruta/a/fixture.gba 1500 \
   que no existe.
 - `node tools/aot-frontier-summary.js "$result/audit.json"` ordena las
   familias de saltos indirectos y separa el límite real de bloques de otras
-  fronteras. Cero rutas directas faltantes no significa que todos los datos
+  fronteras. Cuando se activa el planificador optativo, separa su cupo,
+  los intentos usados y las admisiones por clase; una muestra pendiente
+  no es el total de destinos omitidos ni cuenta bloques desplazados. Cero rutas directas faltantes no significa que todos los datos
   de arranque estén materializados ni que la ROM pueda ejecutarse.
 - Para un fallo en Java sin ROM, `node tools/classify-detached-stop.js JVM.log AUDIT.json`
   combina el registro con la auditoría de esa misma compilación. Distingue

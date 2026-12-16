@@ -116,6 +116,9 @@ if(auditRootedDerivedLoads&&!auditRootedCfg)
 const auditRootedSparse=process.argv.includes("--audit-rooted-sparse-inventory");
 if(auditRootedSparse&&!auditRootedCfg)
   throw Error("--audit-rooted-sparse-inventory requiere --audit-rooted-rom-cfg");
+const auditRootedSlotPublication=process.argv.includes("--audit-rooted-slot-publication");
+if(auditRootedSlotPublication&&!auditRootedCfg)
+  throw Error("--audit-rooted-slot-publication requiere --audit-rooted-rom-cfg");
 let rootedCfgReport=null;
 const typedCountedBiosArg=process.argv.includes("--typed-thumb-counted-bios-source");
 const typedDescriptorBiosArg=process.argv.includes("--typed-thumb-rooted-descriptor");
@@ -3303,10 +3306,11 @@ if (javaDir) {
   drain(top,undefined,"entry-and-proven-roots");
   if(auditRootedCfg||typedCountedBiosArg){
     const cfg=require("./rooted-rom-cfg");
-    const expandedAudit=auditRootedDerivedLoads||auditRootedSparse;
+    const expandedAudit=auditRootedDerivedLoads||auditRootedSparse||auditRootedSlotPublication;
     const boot=typedCountedBiosArg||!expandedAudit?cfg.analyze(rom,entryTarget,blocks):null;
     if(auditRootedCfg)rootedCfgReport=expandedAudit?
-      cfg.analyze(rom,entryTarget,blocks,{derivedWordLoads:auditRootedDerivedLoads,sparseInventory:auditRootedSparse}):boot;
+      cfg.analyze(rom,entryTarget,blocks,{derivedWordLoads:auditRootedDerivedLoads,sparseInventory:auditRootedSparse,
+        observePublishedSlots:auditRootedSlotPublication}):boot;
     if(typedCountedBiosArg)typedCountedBiosBoot=boot;
   }
 }

@@ -3,13 +3,15 @@
 // A diagnostic over original ROM bytes and a frozen set of pre-pointer
 // decoder sites. "Rooted" means structurally connected (not dynamically
 // feasible); it never grants permission to treat a range as code or data.
+const publishedSlot=require("./thumb-slot-publication");
 const BASE=0x08000000, HEADER=0xc0, LIMIT=32768;
 const stamp=/^\s*\/\* 0x([0-9a-f]+):/;
 const signed=(v,n)=>v<<(32-n)>>(32-n);
 const tagged=(p,t)=>p+Number(t);
-function analyze(rom,entry,blocks,{derivedWordLoads=false,sparseInventory=false}={}){
+function analyze(rom,entry,blocks,{derivedWordLoads=false,sparseInventory=false,observePublishedSlots=false}={}){
     const scope="structural original-ROM edges before pointer sweep; no executable or resource admission";
     const sites=new Map(),rooted=new Map(),returnCandidates=new Map(),unknown=new Map(),literalWords=new Set(),derivedWords=new Map(),indirect=new Map(),linkedReturns=new Map();
+    const slotPublications=new Map();
     const modeOverlaps=[],derivedScalars=new Map();
     let indexedBlocks=0,inspectedBlocks=0;
     let modeOverlapCount=0;
@@ -34,6 +36,8 @@ function analyze(rom,entry,blocks,{derivedWordLoads=false,sparseInventory=false}
         ...(derivedWordLoads?{derivedWordReads:derivedWords.size,
             derivedWordReadExamples:[...derivedWords.values()].slice(0,32),
             derivedScalarReads:derivedScalars.size,derivedScalarReadExamples:[...derivedScalars.values()].slice(0,32)}:{}),
+        ...(observePublishedSlots?{slotPublicationCandidates:slotPublications.size,
+            slotPublicationExamples:[...slotPublications.values()].slice(0,32)}:{}),
         unresolvedExamples:[...unknown.values()].slice(0,32),rootedExamples:[...rooted.values()].slice(0,32),
         returnCandidateExamples:[...returnCandidates.values()].slice(0,32),admission:false});
     if(!Buffer.isBuffer(rom)||rom.length<HEADER+4||!Array.isArray(blocks))return result("input-shape");
@@ -253,6 +257,10 @@ function analyze(rom,entry,blocks,{derivedWordLoads=false,sparseInventory=false}
             else if((op&0xff87)===0x4687)
                 transfer(key,(op>>>3)&15,registers,true);
             else if((op&0xf800)===0x4800){
+                if(observePublishedSlots&&!slotPublications.has(key)){
+                    const receipt=publishedSlot.observe(rom,p,at=>siteAt(at|1)?.n===2);
+                    if(receipt)slotPublications.set(key,receipt);
+                }
                 const pool=((p+4)&~3)+4*(op&255);
                 if(!fit(pool,4)){opaque(key,"unproved-thumb-literal-read",key);continue;}
                 literalWords.add(pool);

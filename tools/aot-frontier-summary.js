@@ -52,6 +52,44 @@ function summarize(audit){
             if(observed!==rootedControlFlow.unresolved)fail("rooted reason breakdown");
         }
     }
+    const schedule=audit.boundedDirectFrontier;
+    let reservedScheduling=null;
+    if(schedule!==undefined){
+        if(!schedule||typeof schedule!=="object")fail("bounded scheduler shape");
+        if(schedule.status==="no-reservable-capacity")
+            reservedScheduling={status:"no-reservable-capacity"};
+        else {
+            const quota=count(schedule.reservedAttempts,"reservation quota"),
+                initial=count(schedule.initialBlocks,"phase initial blocks"),
+                used=count(schedule.usedBlocks,"phase used blocks"),
+                limit=count(schedule.limit,"phase limit");
+            if(initial>used||used>limit||quota>limit-initial)fail("bounded scheduler limit");
+            if(!Array.isArray(schedule.selected)||schedule.selected.length>quota||
+                    !Array.isArray(schedule.pendingCertifiedSampleAtLimit)||
+                    schedule.pendingCertifiedSampleAtLimit.length>32)
+                fail("bounded scheduler samples");
+            const key=v=>Number.isInteger(v)&&v>=0&&v<=0xffffffff;
+            const pending=schedule.pendingCertifiedSampleAtLimit;
+            if(!pending.every(key)||new Set(pending).size!==pending.length||
+                    (pending.length&&used!==limit))fail("bounded pending sample");
+            const byKind=new Map();
+            for(const row of schedule.selected){
+                if(!row||typeof row.admitted!=="boolean"||typeof row.kind!=="string"||
+                    !/^[a-z][a-z0-9-]{0,63}$/.test(row.kind)||
+                    ![row.key,row.from,row.site].every(key))fail("bounded scheduler receipt");
+                const tally=byKind.get(row.kind)??{attempts:0,admitted:0};
+                tally.attempts++;
+                if(row.admitted)tally.admitted++;
+                byKind.set(row.kind,tally);
+            }
+            if([...byKind.values()].reduce((n,row)=>n+row.admitted,0)>used-initial)
+                fail("bounded admissions exceed phase additions");
+            reservedScheduling={status:"ran",quota,initialBlocks:initial,usedBlocks:used,limit,
+                promotedAttempts:schedule.selected.length,
+                byKind:Object.fromEntries([...byKind.entries()].sort(([a],[b])=>a.localeCompare(b))),
+                sampledPending:pending.length,displacements:null};
+        }
+    }
     return {
         scope:"Static AOT frontiers only; counts are not runtime coverage and categories may overlap",
         emittedBlocks:count(audit.translatedBlocks,"block count"),
@@ -64,6 +102,7 @@ function summarize(audit){
         ordinaryUnloweredSites:count(f.unloweredSites,"unlowered sites"),
         installedRamStaticCandidatesMissing:count(c.codeDomains.installedBanks?.missingStaticCandidates,"RAM static candidates"),
         rootedControlFlow,
+        reservedScheduling,
         certifiesCompatibility:false
     };
 }
