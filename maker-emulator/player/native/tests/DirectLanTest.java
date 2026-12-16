@@ -235,6 +235,59 @@ public final class DirectLanTest {
         ok(!DirectLanOptIn.sameEndpoint(wifi,us,24,null,null,0));
         ok(!DirectLanOptIn.sameEndpoint(wifi,us,0,wifi,us,0));
     }
+    private static final String NETWORK_FAILURE="No se pudo enlazar. Confirma la misma red e intenta otra vez.";
+    private static IOException joinFailure(DirectLanTls.Invite invite)throws Exception{
+        try(DirectLanTls.AuthorizedStream ignored=DirectLanTls.joinChannel(invite)){
+            throw new AssertionError("unauthorized Wi-Fi join was admitted");
+        }catch(IOException rejected){return rejected;}
+    }
+
+    private static void manualTlsReportsApprovalSeparatelyFromNetworkFailure(InetAddress loop,
+            KeyManager[] keys,X509Certificate cert,ExecutorService worker)throws Exception {
+        try(DirectLanTls.Host denied=new DirectLanTls.Host(loop,keys,cert,true)){
+            AtomicInteger prompts=new AtomicInteger();
+            Future<String> hostMessage=worker.submit(()->{
+                try(DirectLanTls.AuthorizedStream ignored=denied.acceptChannel(()->{
+                    prompts.incrementAndGet();return false;
+                })){
+                    throw new AssertionError("host published denied Wi-Fi");
+                }catch(IOException rejected){return DirectLanInvitationActions.failureMessage(rejected,true);}
+            });
+            String guestMessage=DirectLanInvitationActions.failureMessage(joinFailure(denied.invite),false);
+            String host=hostMessage.get(8,TimeUnit.SECONDS);
+            if(!guestMessage.equals("El anfitrión no aprobó la invitación de Link.")||
+               !host.equals("La invitación de Link no se aprobó.")||prompts.get()!=1)
+                throw new AssertionError("authenticated refusal was shown as a network failure: "+guestMessage);
+        }
+        // Without this invitation's exact token, no approval prompt can be
+        // reached, and a transport EOF must not be shown as a human decision.
+        try(DirectLanTls.Host wrong=new DirectLanTls.Host(loop,keys,cert,true)){
+            Future<String> hostMessage=worker.submit(()->{
+                try(DirectLanTls.AuthorizedStream ignored=wrong.acceptChannel(()->{
+                    throw new AssertionError("foreign token reached approval");
+                })){
+                    throw new AssertionError("foreign token published a wire");
+                }catch(IOException rejected){return DirectLanInvitationActions.failureMessage(rejected,true);}
+            });
+            String code=wrong.invite.encode();
+            int token=code.lastIndexOf(':')+1;
+            String altered=code.substring(0,token)+(code.charAt(token)=='A'?'B':'A')+code.substring(token+1);
+            IOException guest=joinFailure(DirectLanTls.parse(altered,true));
+            ok(NETWORK_FAILURE.equals(DirectLanInvitationActions.failureMessage(guest,false)));
+            ok(NETWORK_FAILURE.equals(hostMessage.get(8,TimeUnit.SECONDS)));
+        }
+        try(AuthorizedPair fresh=new AuthorizedPair(loop,keys,cert,worker)){
+            DirectLanWire.Event offer=new DirectLanWire.Event(1,1,1,0x1234,2);
+            DirectLanWire.Event answer=new DirectLanWire.Event(2,1,1,0x4321,2);
+            DirectLanWire.Event[] incoming={null};
+            ok(fresh.here.send(offer));
+            waitFor(()->(incoming[0]=fresh.other.poll())!=null);same(offer,incoming[0]);
+            ok(fresh.other.send(answer));
+            waitFor(()->(incoming[0]=fresh.here.poll())!=null);same(answer,incoming[0]);
+        }
+        System.out.println("PASS authenticated Wi-Fi non-approval is distinct from bad token/EOF; fresh invitation exchanges both words");
+    }
+
     private static void failedTlsJoinReleasesOnlyItsTransport(InetAddress localhost,KeyManager[] keys,
                                                            X509Certificate cert,ExecutorService worker)
             throws Exception {
@@ -844,6 +897,7 @@ public final class DirectLanTest {
         manualTlsConsentTracksWaitingGuest(localhost,km.getKeyManagers(),cert);
         ExecutorService e=Executors.newSingleThreadExecutor();
         try{
+            manualTlsReportsApprovalSeparatelyFromNetworkFailure(localhost,km.getKeyManagers(),cert,e);
             failedTlsJoinReleasesOnlyItsTransport(localhost,km.getKeyManagers(),cert,e);
             legacyCompatibility(localhost,km.getKeyManagers(),cert,e);
             refusedOwnerDepartureClosesPeerAndAllowsNewWire(localhost,km.getKeyManagers(),cert,e);

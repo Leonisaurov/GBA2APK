@@ -235,7 +235,7 @@ final class DirectLanPanel {
                         }));
                 }catch(Exception ex){activity.runOnUiThread(()->{
                     p.guest.stop();
-                    if(current(p)){stop();toast("No se pudo enlazar. Confirma la misma red e intenta otra vez.");}
+                    if(current(p)){stop();toast(DirectLanInvitationActions.failureMessage(ex,role==0));}
                 });}
             });
         }catch(RejectedExecutionException ex){stop();toast("Espera unos segundos y vuelve a intentar");}

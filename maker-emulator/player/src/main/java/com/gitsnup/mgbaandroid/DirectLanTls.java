@@ -22,6 +22,12 @@ final class DirectLanTls {
     private static final Base64.Decoder DECODER=Base64.getUrlDecoder();
     private static final String VERSION="gbalink1";
 
+    // A successfully authenticated peer may say no or let approval expire.
+    // EOF, a bad identity and unexpected reply bytes are not this outcome.
+    static final class NotApproved extends IOException {
+        NotApproved(){super("Invitación no aprobada");}
+    }
+
     interface PendingPeer { void check() throws IOException; }
     interface PendingApproval { boolean ask(PendingPeer peer) throws IOException; }
 
@@ -184,7 +190,7 @@ final class DirectLanTls {
                 PendingPeer pending=()->checkPending(candidate);
                 if(!approve.ask(pending)){
                     out.write(0);out.flush();
-                    throw new IOException("Invitación rechazada");
+                    throw new NotApproved();
                 }
                 if(checkConnected)pending.check();
                 out.write(1);out.flush();socket.setSoTimeout(0);
@@ -269,7 +275,9 @@ final class DirectLanTls {
             DataOutputStream out=new DataOutputStream(socket.getOutputStream());
             out.write(HELLO);out.write(invite.token);out.flush();
             socket.setSoTimeout(APPROVAL_MS);
-            if(socket.getInputStream().read()!=1)throw new IOException("El anfitrión no aceptó la conexión");
+            int decision=socket.getInputStream().read();
+            if(decision==0)throw new NotApproved();
+            if(decision!=1)throw new IOException("El anfitrión no aceptó la conexión");
             socket.setSoTimeout(0);ok=true;return socket;
         }finally{
             if(!ok){

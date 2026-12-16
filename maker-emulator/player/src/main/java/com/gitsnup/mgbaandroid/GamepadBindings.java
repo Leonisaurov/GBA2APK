@@ -297,6 +297,11 @@ final class GamepadBindings {
         chooser.setTitle("Asignar "+GamepadProfile.LABELS[pos]);
         chooser.setMessage("Pulsa y suelta un solo botón o gatillo del mando seleccionado. El stick sigue moviendo la cruceta.");
         chooser.setButton(DialogInterface.BUTTON_NEGATIVE,"Cancelar",(dialog,which)->returnFromCapture(chooser,pad,label));
+        // Explicit cancel, Back and tapping outside all leave capture
+        // without changing the profile. A programmatic dismiss (unplug,
+        // pause or a newer editor) never invokes this user action.
+        chooser.setCanceledOnTouchOutside(true);
+        chooser.setOnCancelListener(dialog->returnFromCapture(chooser,pad,label));
         chooser.setOnKeyListener((dialog,key,e)->{
             if(!captureReady(chooser,pad)){gesture.reset(SystemClock.uptimeMillis());return false;}
             if(!eligible(e)||!ownsEvent(pad,e.getDevice(),e.getDeviceId()))return false;

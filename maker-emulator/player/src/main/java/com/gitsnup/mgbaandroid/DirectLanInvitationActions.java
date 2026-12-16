@@ -20,6 +20,12 @@ final class DirectLanInvitationActions {
             if(stillUsable.getAsBoolean())action.run();
         });
     }
+    static String failureMessage(Exception failure,boolean hosting){
+        if(failure instanceof DirectLanTls.NotApproved)
+            return hosting?"La invitación de Link no se aprobó.":
+                    "El anfitrión no aprobó la invitación de Link.";
+        return "No se pudo enlazar. Confirma la misma red e intenta otra vez.";
+    }
     static void leaveCable(DirectLanWire wire,BooleanSupplier leftByUser){
         // Receive-side loss may be visible before the queued button
         // callback. Do not revoke the owner's still-pending loss notice.
