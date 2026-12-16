@@ -135,7 +135,38 @@ public final class ClassicInvitationPromptTest {
         accepted.answer(true,false);
         need(accepted.await(0,never),"dismissal or late duplicate overrode valid approval");
     }
-    public static void main(String[] ignored)throws InterruptedException {
+    private static void checkCancellationWakesWorker()throws Exception{
+        ClassicPermissionFence.HostConsent owner=new ClassicPermissionFence.HostConsent();
+        ClassicPermissionFence.HostApproval approval=new ClassicPermissionFence.HostApproval();
+        java.util.concurrent.CountDownLatch ready=new java.util.concurrent.CountDownLatch(1);
+        java.util.concurrent.FutureTask<Boolean> worker=new java.util.concurrent.FutureTask<Boolean>(()->{
+            need(owner.begin(approval),"fresh attempt rejected its first approval");
+            ready.countDown();
+            return approval.await(20,java.util.concurrent.TimeUnit.SECONDS);
+        });
+        new Thread(worker,"host-await-consent").start();
+        try{
+            need(ready.await(2,java.util.concurrent.TimeUnit.SECONDS),"worker never registered consent");
+            // No Android dismissal event has been dispatched yet.
+            owner.cancel();
+            need(!worker.get(2,java.util.concurrent.TimeUnit.SECONDS),"retired attempt yielded consent");
+            approval.answer(true,true);
+            need(!approval.await(0,java.util.concurrent.TimeUnit.MILLISECONDS),
+                "late UI approval resurrected the retired attempt");
+            need(!owner.begin(new ClassicPermissionFence.HostApproval()),"retired attempt registered a prompt");
+        }finally{worker.cancel(true);}
+
+        ClassicPermissionFence.HostConsent replacement=new ClassicPermissionFence.HostConsent();
+        ClassicPermissionFence.HostApproval fresh=new ClassicPermissionFence.HostApproval();
+        need(replacement.begin(fresh),"new attempt did not acquire isolated consent");
+        replacement.end(approval);
+        need(!replacement.begin(approval),"stale completion released the live approval");
+        fresh.answer(true,true);
+        need(fresh.await(0,java.util.concurrent.TimeUnit.MILLISECONDS),"replacement lost its valid decision");
+        replacement.end(fresh);
+    }
+    public static void main(String[] ignored)throws Exception {
+        checkCancellationWakesWorker();
         checkApproval();
         checkCancel();
         checkSubmit();

@@ -1,0 +1,88 @@
+name: Maker candidate package (no release or artifacts)
+on:
+  push:
+    branches: [maker-hid-link-combined]
+    paths: ['maker-emulator/**', '.github/workflows/maker-candidate-package.yml']
+permissions:
+  contents: read
+concurrency:
+  group: maker-candidate-package-${{ github.ref }}
+  cancel-in-progress: true
+jobs:
+  package-check:
+    if: >-
+      github.repository == 'Leonisaurov/GBA2APK' &&
+      github.event_name == 'push' &&
+      github.ref == 'refs/heads/maker-hid-link-combined'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 35
+    defaults:
+      run:
+        shell: bash
+        working-directory: maker-emulator
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          persist-credentials: false
+      - name: Verify exact candidate and build both native libraries
+        run: |
+          set -euo pipefail
+          [[ "$(git rev-parse HEAD)" == "$GITHUB_SHA" ]]
+          export JAVA_HOME="${JAVA_HOME_21_X64:?}"
+          export PATH="$JAVA_HOME/bin:$PATH"
+          export ANDROID_SDK_ROOT="$RUNNER_TEMP/maker-candidate-android-sdk"
+          mkdir "$ANDROID_SDK_ROOT"
+          yes | sdkmanager --sdk_root="$ANDROID_SDK_ROOT" --licenses >/dev/null || true
+          sdkmanager --sdk_root="$ANDROID_SDK_ROOT" 'platforms;android-35' 'build-tools;35.0.0' 'ndk;28.1.13356709' 'cmake;3.22.1'
+          bash scripts/build-native.sh arm64-v8a x86_64
+          MGBA_BUILD_BASE="$PWD/build/native" PLAYER_LIBRARIES="$PWD/build/direct-libs" \
+            bash scripts/build-direct-native.sh arm64-v8a x86_64
+          bash scripts/prepare-release-tools.sh "$RUNNER_TEMP/maker-candidate-tools"
+      - name: Verify ephemeral candidate package, nested Player and both ABIs
+        run: |
+          set -euo pipefail
+          export JAVA_HOME="${JAVA_HOME_21_X64:?}"
+          export PATH="$JAVA_HOME/bin:$PATH"
+          export ANDROID_SDK_ROOT="$RUNNER_TEMP/maker-candidate-android-sdk"
+          export ANDROID_HOME="$ANDROID_SDK_ROOT"
+          export MGBA_ANDROID_SRC="$PWD/build/native/upstream"
+          export PLAYER_LIBRARIES="$PWD/build/direct-libs"
+          export APKC_BIN="$RUNNER_TEMP/maker-candidate-tools/apkc"
+          export APKSIG_LIBRARY="$RUNNER_TEMP/maker-candidate-tools/apksig.jar"
+          umask 077
+          scratch="$(mktemp -d "$RUNNER_TEMP/maker-candidate.XXXXXXXX")"
+          trap 'rm -rf -- "$scratch"' EXIT
+          export APKC_BUILD_DIR="$scratch/package"
+          export MAKER_KEYSTORE="$scratch/candidate.p12"
+          export MAKER_KEY_ALIAS=disposable-maker-candidate
+          export MAKER_KEY_PASS
+          MAKER_KEY_PASS="$(openssl rand -hex 24)"
+          keytool -genkeypair -storetype PKCS12 -keystore "$MAKER_KEYSTORE" \
+            -storepass:env MAKER_KEY_PASS -alias "$MAKER_KEY_ALIAS" -keyalg RSA -keysize 2048 \
+            -validity 1 -dname 'CN=Disposable Maker CI Candidate' >/dev/null
+          cert="$(keytool -exportcert -keystore "$MAKER_KEYSTORE" -alias "$MAKER_KEY_ALIAS" \
+            -storepass:env MAKER_KEY_PASS | sha256sum | cut -d' ' -f1)"
+          [[ "$cert" =~ ^[0-9a-f]{64}$ && "$cert" != 001af7901ae175352ee125888c7d1d2019d3940ef8dc1aa30d89b35d8d209287 ]]
+          package_version="$(python3 - <<'PY'
+          import xml.etree.ElementTree as X
+          ns = '{http://schemas.android.com/apk/res/android}'
+          outer = X.parse('maker/src/main/AndroidManifest.xml').getroot()
+          inner = X.parse('player/src/main/AndroidManifest.xml').getroot()
+          assert outer.get('package') == 'app.gbamaker.maker'
+          assert inner.get('package') == 'app.gbamaker.game.g0000000000000000'
+          for name in ('versionCode', 'versionName'):
+              assert outer.get(ns+name) and outer.get(ns+name) == inner.get(ns+name)
+          print(outer.get(ns+'versionName'),outer.get(ns+'versionCode'))
+          PY
+          )"
+          read -r version code <<< "$package_version"
+          [[ "$code" =~ ^[1-9][0-9]*$ ]]
+          [[ "$version" =~ ^(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)$ ]]
+          bash scripts/build-apkc.sh
+          # Reuse the ship checks with the disposable certificate, but never publish.
+          MAKER_CERT="$cert" GITHUB_REF_NAME="maker-v$version" \
+            bash scripts/verify-release.sh "$APKC_BUILD_DIR/GBA2APK-Maker.apk"
+          "$ANDROID_HOME/build-tools/35.0.0/aapt2" dump badging "$APKC_BUILD_DIR/GBA2APK-Maker.apk" \
+            > "$scratch/badging"
+          grep -Fq "package: name='app.gbamaker.maker' versionCode='$code' versionName='$version' " "$scratch/badging"
+          echo "MAKER_CANDIDATE_PACKAGE_OK $GITHUB_SHA $version (disposable cert, no release)"

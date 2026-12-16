@@ -83,6 +83,28 @@ final class ClassicPermissionFence {
             }finally{dismiss();}
         }
     }
+    /** The attempt owns the waiting worker even before Android presents its dialog. */
+    static final class HostConsent {
+        private HostApproval current;
+        private boolean retired;
+        synchronized boolean begin(HostApproval approval){
+            if(retired||current!=null)return false;
+            current=approval;
+            return true;
+        }
+        synchronized void end(HostApproval approval){
+            if(current==approval)current=null;
+        }
+        void cancel(){
+            HostApproval approval;
+            synchronized(this){
+                retired=true;
+                approval=current;
+                current=null;
+            }
+            if(approval!=null)approval.dismiss();
+        }
+    }
     /** UI-thread receipt for one authenticated Bluetooth wire, not just its TLS handshake. */
     static final class Admission {
         private final java.util.function.BooleanSupplier closed;

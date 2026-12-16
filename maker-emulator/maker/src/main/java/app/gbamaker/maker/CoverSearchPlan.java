@@ -93,13 +93,10 @@ final class CoverSearchPlan {
     private static String region(String text){
         String raw=text==null?"":text.trim().replaceFirst("(?i)\\.gba$","");
         String suffix=key(raw.substring(withoutSuffix(raw).length()));
-        // Honor compact edition tags locally, before inferring from the title.
-        if(containsPhrase(suffix,"es"))return "es";
-        if(containsPhrase(suffix,"ja"))return "jp";
-        if(containsPhrase(suffix,"eu"))return "eu";
-        // New region cues must be in a stripped suffix, not part of a game title.
-        for(String code:new String[]{"fr","de","it","au","ca"}){
-            String tag=code.matches("fr|de|it")?"|"+code:"";
+        // An explicit suffix outranks a place mentioned in the actual title.
+        // Keep title-based inference as a fallback for the older locales.
+        for(String code:new String[]{"es","jp","us","eu","fr","de","it","au","ca"}){
+            String tag=code.equals("jp")?"|ja":code.matches("es|eu|fr|de|it")?"|"+code:"";
             if(suffix.matches(".*\\b("+regionalTerms(code)+tag+")\\b.*"))return code;
         }
         String value=key(text);

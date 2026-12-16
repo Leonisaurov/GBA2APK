@@ -51,6 +51,12 @@ public final class CoverSearchPlanTest {
         check(CoverSearchPlan.of("Japan Quest [ES]","Japan Quest").score("Japan Quest box front (Spain)","")>
             CoverSearchPlan.of("Japan Quest [ES]","Japan Quest").score("Japan Quest box front",""),
             "an explicit edition must override geographic words in the title");
+        CoverSearchPlan japanUsa=CoverSearchPlan.of("Japan Quest (USA) (Rev 2).gba","Japan Quest");
+        check(japanUsa.comparisonKey().endsWith("\nus"),"explicit region takes precedence over geographic title");
+        check(japanUsa.score("Japan Quest box front (USA)","")>japanUsa.score("Japan Quest box front (Japan)",""),
+            "prefer explicitly requested USA cover");
+        check(CoverSearchPlan.of("Spain Quest (Japan)","Spain Quest").comparisonKey().endsWith("\njp"),
+            "explicit Japan must beat Spain in title");
         CoverSearchPlan authored=CoverSearchPlan.of("Apotris","Apotris");
         check(authored.preview().equals("Apotris"),"unmapped general title still searchable twice");
         System.out.println("PASS Commons two-query plan, localized candidate scoring, suffixes, no paths/hash");

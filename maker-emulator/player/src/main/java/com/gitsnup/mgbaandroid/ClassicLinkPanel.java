@@ -275,25 +275,28 @@ final class ClassicLinkPanel {
     }
     private boolean approve(Attempt a,BluetoothDevice selected){
         ClassicPermissionFence.HostApproval approval=new ClassicPermissionFence.HostApproval();
-        ui.post(()->{
-            if(!canApprove(a,selected)){approval.dismiss();return;}
-            final String name;
-            try{name=label(selected);}
-            catch(SecurityException changed){approval.dismiss();return;}
-            clearInvitationCopy();
-            AlertDialog popup=new AlertDialog.Builder(activity).setTitle("Autorizar Link Bluetooth")
-                .setMessage("¿Conectar con "+name+"?")
-                .setNegativeButton("Rechazar",(d,w)->approval.answer(dialog==d,false))
-                .setPositiveButton("Autorizar",(d,w)->{
-                    if(dialog==d){
-                        boolean permitted=canApprove(a,selected);
-                        approval.answer(dialog==d,permitted);
-                    }
-                }).create();
-            popup.setOnDismissListener(d->approval.dismiss());showDialog(popup);
-        });
-        try{return approval.await(20,TimeUnit.SECONDS)&&!a.closed.get()&&a.fresh();}
-        catch(InterruptedException e){Thread.currentThread().interrupt();return false;}
+        if(!a.consent.begin(approval))return false;
+        try{
+            ui.post(()->{
+                if(!canApprove(a,selected)){approval.dismiss();return;}
+                final String name;
+                try{name=label(selected);}
+                catch(SecurityException changed){approval.dismiss();return;}
+                clearInvitationCopy();
+                AlertDialog popup=new AlertDialog.Builder(activity).setTitle("Autorizar Link Bluetooth")
+                    .setMessage("¿Conectar con "+name+"?")
+                    .setNegativeButton("Rechazar",(d,w)->approval.answer(dialog==d,false))
+                    .setPositiveButton("Autorizar",(d,w)->{
+                        if(dialog==d){
+                            boolean permitted=canApprove(a,selected);
+                            approval.answer(dialog==d,permitted);
+                        }
+                    }).create();
+                popup.setOnDismissListener(d->approval.dismiss());showDialog(popup);
+            });
+            return approval.await(20,TimeUnit.SECONDS)&&!a.closed.get()&&a.fresh();
+        }catch(InterruptedException e){Thread.currentThread().interrupt();return false;}
+        finally{a.consent.end(approval);}
     }
     private void message(String detail){
         showDialog(new AlertDialog.Builder(activity).setTitle("Link Bluetooth")
@@ -351,6 +354,7 @@ final class ClassicLinkPanel {
         private final ClassicInvitationDeadline deadline=new ClassicInvitationDeadline(SystemClock.elapsedRealtime());
         boolean fresh(){return deadline.fresh(SystemClock.elapsedRealtime());}
         final AtomicBoolean closed=new AtomicBoolean();
+        final ClassicPermissionFence.HostConsent consent=new ClassicPermissionFence.HostConsent();
         private final List<Closeable> handles=new ArrayList<>();
         synchronized <T extends Closeable> T add(T socket)throws IOException{
             if(closed.get()){socket.close();throw new IOException("Retired attempt");}
@@ -358,6 +362,7 @@ final class ClassicLinkPanel {
         }
         void cancel(){
             if(!closed.compareAndSet(false,true))return;
+            consent.cancel(); // Do not wait for Android to dispatch a dialog dismissal.
             ClassicAsyncChannel.thread("ClassicPlayerCancel",()->{
                 List<Closeable> sockets;
                 synchronized(this){sockets=new ArrayList<>(handles);handles.clear();}
