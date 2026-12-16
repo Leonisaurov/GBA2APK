@@ -30,6 +30,17 @@ final class RumblePulse {
         playing=false;
         return had;
     }
+    /** Keep the device identity that the user actually saw in the picker. */
+    static final class ControllerChoice {
+        private final PadRegistry.Pad offered;
+        ControllerChoice(int id,String descriptor,String name){
+            offered=new PadRegistry.Pad(id,descriptor,name);
+        }
+        String label(){return "Mando: "+offered.name;}
+        boolean matches(int id,String descriptor,String name){
+            return offered.ownsEvent(id,descriptor,name);
+        }
+    }
     /** One visible picker owns its offered device handles until selected, dismissed or retired. */
     static final class Options {
         static final class Lease {

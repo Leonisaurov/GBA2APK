@@ -3,7 +3,25 @@ package com.gitsnup.mgbaandroid;
 public final class RumblePulseTest {
     private static void check(boolean condition){if(!condition)throw new AssertionError();}
     private static void check(boolean condition,String reason){if(!condition)throw new AssertionError(reason);}
+    private static void controllerChoice(){
+        RumblePulse.ControllerChoice current=new RumblePulse.ControllerChoice(7,"profile","Game\nPad");
+        check(current.matches(7,"profile","Game Pad"),"normalization must match the visible picker label");
+        check(!current.matches(7,"profile","Replacement"),"same handle and descriptor with a new name cannot select the old row");
+        check(!current.matches(8,"profile","Game Pad"),"a different handle cannot adopt the offered controller");
+        check(!current.matches(7,"other","Game Pad")&&!current.matches(7,null,"Game Pad"),
+            "wrong or absent descriptors reject without reaching Android vibration");
+        check(current.label().equals("Mando: Game Pad"),"input device control characters do not affect layout");
+        StringBuilder astral=new StringBuilder();
+        for(int i=0;i<49;i++)astral.appendCodePoint(0x1f642);
+        RumblePulse.ControllerChoice longName=new RumblePulse.ControllerChoice(7,"profile",astral+"ABC");
+        String label=longName.label();
+        check(label.codePointCount(0,label.length())=="Mando: ".length()+48 &&
+            label.endsWith("🙂"),"cap the visible label without breaking a code point");
+        System.out.println("PASS rumble picker rejects renamed and replaced HID identities, bounds displayed names");
+    }
+
     public static void main(String[] args){
+        controllerChoice();
         RumblePulse p=new RumblePulse();
         p.focus(true);
         check(p.onFrame(0,0)==RumblePulse.IGNORE);

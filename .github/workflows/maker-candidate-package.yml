@@ -92,3 +92,14 @@ jobs:
             > "$scratch/badging"
           grep -Fq "package: name='app.gbamaker.maker' versionCode='$code' versionName='$version' " "$scratch/badging"
           echo "MAKER_CANDIDATE_PACKAGE_OK $GITHUB_SHA $version (disposable cert, no release)"
+          # The optional real Android smoke runs only when requested by this
+          # branch's exact commit trailer, and never uploads the test APK.
+          if python3 - "$GITHUB_EVENT_PATH" <<'PY_RUNTIME'
+          import json, sys
+          event = json.load(open(sys.argv[1], encoding="utf-8"))
+          lines=(event.get("head_commit") or {}).get("message", "").splitlines()
+          sys.exit("CI-Candidate-Runtime: maker-synthetic" not in lines)
+          PY_RUNTIME
+          then
+            bash scripts/run-candidate-android-smoke.sh "$APKC_BUILD_DIR/GBA2APK-Maker.apk"
+          fi

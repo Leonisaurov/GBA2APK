@@ -40,3 +40,10 @@ host must publish a frame with the preceding exact guest word and serial
 IRQ while keeping the approved connection and Link save lock. Unlike a
 carrier cut, the voluntary protocol notice does not invalidate the earlier
 completed exchange. This case does not model a physical cable or radio.
+
+A separate ownership check opens an authored idle MULTI cartridge and runs its
+first frame as solo. The guest attachment must assert RCNT.SI without changing
+the other RCNT bits. Voluntarily closing the guest while the game remains in
+MULTI must restore the exact driverless RCNT value, including clearing the
+stale guest role pin. This compares native guest-visible register reads over
+JNI, not a physical link or the timing of a transfer.

@@ -84,7 +84,7 @@ compile(){
 }
 compile "$src/DirectLinkOwner.java" "$work/fixed"
 timeout 20 "${JAVA:-java}" -ea -cp "$work/fixed" com.gitsnup.mgbaandroid.DirectLinkNativeOwnershipProbe \
-    "$work/link.so" "$work/cart.gba"
+    "$work/link.so" "$work/cart.gba" "$work/idle0.gba"
 # Verify separate fresh authentication and native reattachment after real TCP/TLS disconnect.
 mkdir -p "$work/reconnect"
 cp "$work/idle0.gba" "$work/idle1.gba"
@@ -118,7 +118,7 @@ if [[ -n ${BASELINE_OWNER:-} ]]; then
     cp -- "$BASELINE_OWNER" "$work/old-source/DirectLinkOwner.java"
     compile "$work/old-source/DirectLinkOwner.java" "$work/old"
     if timeout 20 "${JAVA:-java}" -ea -cp "$work/old" com.gitsnup.mgbaandroid.DirectLinkNativeOwnershipProbe \
-        "$work/link.so" "$work/cart.gba" >"$work/baseline.log" 2>&1; then
+        "$work/link.so" "$work/cart.gba" "$work/idle0.gba" >"$work/baseline.log" 2>&1; then
         echo 'Unexpected JNI baseline pass' >&2; exit 1
     fi
     grep -F 'java.lang.AssertionError: second owner released real native Link lock' "$work/baseline.log"

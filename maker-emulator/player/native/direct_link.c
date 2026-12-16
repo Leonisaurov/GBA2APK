@@ -48,7 +48,9 @@ static void restore(struct DirectLink *d) {
             // A failed cable transaction is not completion: no register
             // payload, no ready bit and no fresh IRQ. Prior real IRQs stay.
             d->gba->sio.siocnt=(d->gba->sio.siocnt&~0xbcU)|0x40U;
-            d->gba->sio.rcnt=GBASIORegisterRCNTFillSc(d->gba->sio.rcnt);
+            // Entering driverless MULTI in stock mGBA uses device id 0.
+            // Retiring a guest in the same mode must also clear its old SI.
+            d->gba->sio.rcnt=GBASIORegisterRCNTClearSi(GBASIORegisterRCNTFillSc(d->gba->sio.rcnt));
         }
         GBASIOSetDriver(&d->gba->sio,NULL);
     }

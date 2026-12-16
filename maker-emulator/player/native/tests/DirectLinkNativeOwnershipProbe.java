@@ -46,5 +46,32 @@ public final class DirectLinkNativeOwnershipProbe {
         }finally{
             owner.stop();contender.stop();DirectLinkHostTest.close(core);
         }
+        checkGuestRetirement(args[2]);
+    }
+    private static void checkGuestRetirement(String cart){
+        long core=DirectLinkHostTest.open(cart);
+        require(core!=0,"could not open idle multiplayer guest");
+        DirectLinkOwner owner=new DirectLinkOwner();
+        int[] pixels=new int[240*160];
+        try{
+            require(DirectLinkHostTest.frameSolo(core,0,pixels)>=0,"initial idle multiplayer frame");
+            // The cartridge is still in MULTI after disconnect. A guest
+            // must not leave its terminal-as-slave SI pin in the solo core.
+            final int rcnt=0x04000134, serialInput=0x0004;
+            require((DirectLinkHostTest.read(core,0x04000128,2)&0x3000)==0x2000,
+                "authored guest must stay in multiplayer mode");
+            int soloRcnt=DirectLinkHostTest.read(core,rcnt,2);
+            require((soloRcnt&serialInput)==0,"driverless multiplayer RCNT starts without the guest role");
+            Channel guest=new Channel();
+            require(owner.start(core,1,guest),"fresh guest link did not acquire core");
+            require(DirectLinkHostTest.read(core,rcnt,2)==(soloRcnt|serialInput),
+                "active guest needs SI asserted and other RCNT pins preserved");
+            owner.stopByUser();
+            require(guest.closes==1&&DirectLinkNative.multi(core)&&DirectLinkHostTest.read(core,rcnt,2)==soloRcnt,
+                "retiring guest Link left a stale RCNT role in the solo core");
+            System.out.println("DIRECT_LINK_REAL_JNI_GUEST_RCNT_RESTORED_OK");
+        }finally{
+            owner.stop();DirectLinkHostTest.close(core);
+        }
     }
 }

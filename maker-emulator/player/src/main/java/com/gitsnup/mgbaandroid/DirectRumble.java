@@ -136,8 +136,11 @@ final class DirectRumble {
 
     private static final class Choice {
         final int id;
-        final String label,descriptor;
-        Choice(int id,String label,String descriptor){this.id=id;this.label=label;this.descriptor=descriptor;}
+        final String label;
+        final RumblePulse.ControllerChoice controller;
+        Choice(int id,String label,RumblePulse.ControllerChoice controller){
+            this.id=id;this.label=label;this.controller=controller;
+        }
     }
 
     void offer(Activity screen,Handler owner,LongSupplier core){
@@ -162,7 +165,10 @@ final class DirectRumble {
         if(available(handset(screen)))choices.add(new Choice(PHONE,"Teléfono",null));
         for(int id:InputDevice.getDeviceIds()){
             InputDevice device=InputDevice.getDevice(id);
-            if(available(controller(device)))choices.add(new Choice(id,"Mando: "+device.getName(),device.getDescriptor()));
+            if(available(controller(device))){
+                RumblePulse.ControllerChoice row=new RumblePulse.ControllerChoice(id,device.getDescriptor(),device.getName());
+                choices.add(new Choice(id,row.label(),row));
+            }
         }
         String[] labels=new String[choices.size()];
         int[] ids=new int[choices.size()];
@@ -195,7 +201,9 @@ final class DirectRumble {
         if(choice.id==PHONE)selected=handset(screen);
         else{
             InputDevice device=InputDevice.getDevice(choice.id);
-            if(device!=null && choice.descriptor.equals(device.getDescriptor()))selected=controller(device);
+            if(GamepadBindings.visible(device) &&
+                    choice.controller.matches(device.getId(),device.getDescriptor(),device.getName()))
+                selected=controller(device);
         }
         if(available(selected))choose(selected,choice.id);
         else Toast.makeText(screen,"Ese dispositivo ya no ofrece vibración",Toast.LENGTH_SHORT).show();
