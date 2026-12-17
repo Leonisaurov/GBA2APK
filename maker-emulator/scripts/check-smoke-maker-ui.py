@@ -377,7 +377,7 @@ with patch.object(m,"adb",side_effect=["","Status: ok","123","First mGBA frame p
      patch.object(m,"resolve_player",return_value=component), \
      patch.object(m,"wait_for",side_effect=lambda description,probe,*_:
          (assert_marker(probe) if "Canvas" in description else probe())), \
-     patch.object(m,"tone",return_value=lambda: True):
+     patch.object(m,"player_visible_tone",return_value=lambda: True):
     # Require exact Direct Canvas row for the exact child PID; reject SDL or substring.
     def assert_marker(probe):
         assert probe() is False and probe() is False and probe() is True
@@ -404,6 +404,42 @@ with patch.object(m,"focus_line",return_value=f"mCurrentFocus=Window{{abcd u0 {c
     assert "Player focus=exact generated Player; process=same" in diagnostic
     assert "RGBX_8888 header 12" in diagnostic
     assert "game rectangle=1500x1000 RGB candidates [20, 0, 0]/25" in diagnostic
+immersive="mCurrentFocus=Window{abcd u0 ImmersiveModeConfirmation}"
+confirmed=f"mCurrentFocus=Window{{abce u0 {component}}}"
+systemui="mCurrentFocus=Window{abcd u0 Application Not Responding: com.android.systemui}"
+assert m.player_focus_from_line(immersive,component)=="AOSP immersive confirmation"
+assert m.player_focus_from_line(systemui,component)=="SystemUI not responding"
+assert m.player_focus_from_line(f"mCurrentFocus=Window{{abcd u0 Application Not Responding: {pkg}}}",component)=="generated Player not responding"
+assert m.player_focus_from_line("mCurrentFocus=Window{abcd u0 com.android.permissioncontroller/.GrantPermissionsActivity}",component)=="permission controller"
+button=ET.fromstring('<node package="com.android.systemui" resource-id="com.android.systemui:id/ok" '
+    'class="android.widget.Button" text="Got it" enabled="true" clickable="true" bounds="[20,30][40,50]"/>')
+assert m.immersive_confirmation_button([button])==("30","40")
+assert m.immersive_confirmation_button([button,button]) is None
+with patch.object(m,"focus_line",side_effect=[immersive,immersive,immersive,confirmed,confirmed]), \
+     patch.object(m,"player_pid",return_value="123"),patch.object(m,"nodes",return_value=[button]), \
+     patch.object(m,"adb") as adb, patch.object(m,"tone",return_value=lambda:True):
+    probe=m.player_visible_tone(component,"123","red")
+    assert not probe() and not probe() and probe()
+    adb.assert_called_once_with("shell","input","tap","30","40",timeout=6)
+with patch.object(m,"focus_line",side_effect=[immersive,confirmed]), \
+     patch.object(m,"player_pid",return_value="123"),patch.object(m,"nodes",return_value=[button]), \
+     patch.object(m,"adb") as adb, patch.object(m,"tone",return_value=lambda:True):
+    assert not m.player_visible_tone(component,"123","red")()
+    adb.assert_not_called() # focus changed after the stock button snapshot
+with patch.object(m,"focus_line",return_value=systemui), \
+     patch.object(m,"player_pid",return_value="123"),patch.object(m,"nodes",return_value=[button]), \
+     patch.object(m,"wait_on_systemui") as wait,patch.object(m,"adb") as adb:
+    assert not m.player_visible_tone(component,"123","red")()
+    wait.assert_called_once_with([button])
+    adb.assert_not_called()
+with patch.object(m,"focus_line",return_value="mCurrentFocus=Window{abc u0 unknown.app/.Act}"), \
+     patch.object(m,"nodes",return_value=[button]) as dump,patch.object(m,"adb") as adb:
+    assert not m.player_visible_tone(component,"123","red")()
+    dump.assert_not_called()
+    adb.assert_not_called()
+with patch.object(m,"focus_line",side_effect=[confirmed,immersive]), \
+     patch.object(m,"player_pid",return_value="123"),patch.object(m,"tone",return_value=lambda:True):
+    assert not m.player_visible_tone(component,"123","red")() # stale foreground cannot certify pixels
 dims=dict(w=1000,h=600)
 with patch.object(m,"screenshot",return_value=SimpleNamespace(**dims,rgb=lambda x,y:(0,0,0))), \
      patch.object(m,"adb") as adb:

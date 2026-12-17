@@ -469,11 +469,65 @@ def player_pid(pkg):
     return words[0] if len(words)==1 and re.fullmatch(r"[1-9][0-9]{0,9}",words[0]) else None
 
 def player_focus_from_line(line,component):
-    if re.fullmatch(r"mCurrentFocus=Window\{[0-9a-fA-F]+ u0 "+re.escape(component)+r"\}",line):
-        return "exact generated Player"
-    if not line or line=="mCurrentFocus=null":
-        return "unavailable"
+    window=re.fullmatch(r"mCurrentFocus=Window\{[0-9a-fA-F]+ u0 ([^{}]{1,380})\}",line)
+    if window:
+        title=window[1]
+        if title==component: return "exact generated Player"
+        if title=="ImmersiveModeConfirmation": return "AOSP immersive confirmation"
+        if title=="Application Not Responding: com.android.systemui": return "SystemUI not responding"
+        pkg=component.partition("/")[0]
+        if title=="Application Not Responding: "+pkg: return "generated Player not responding"
+        if title=="Application Error: "+pkg: return "generated Player error dialog"
+        if title.startswith(("com.android.permissioncontroller/","com.google.android.permissioncontroller/")):
+            return "permission controller"
+        if title.startswith(("com.android.launcher3/","com.google.android.apps.nexuslauncher/")):
+            return "launcher"
+        if title.startswith("com.android.systemui/"):
+            return "other SystemUI activity"
+    if not line or line=="mCurrentFocus=null": return "unavailable"
     return "different window"
+
+def immersive_confirmation_button(rows):
+    buttons=[]
+    for n in rows:
+        a=n.attrib
+        owner=a.get("package")
+        if (owner in {"android","com.android.systemui"} and a.get("resource-id")==owner+":id/ok"
+                and a.get("class")=="android.widget.Button" and a.get("text")=="Got it"
+                and a.get("enabled")=="true" and a.get("clickable")=="true" and (xy:=center(a))):
+            buttons.append(xy)
+    return buttons[0] if len(buttons)==1 else None
+
+def player_visible_tone(component,pid,kind):
+    pkg=component.partition("/")[0]
+    sample=tone(kind)
+    immersive_clicked=False
+    saw_overlay=set()
+    def probe():
+        nonlocal immersive_clicked
+        exact_line=focus_line()
+        focus=player_focus_from_line(exact_line,component)
+        # Intermediate cases never satisfy the framebuffer witness. Only the
+        # real AOSP first-use prompt may be acknowledged once, or the already
+        # supported exact SystemUI Wait recovered within its original limits.
+        if focus in {"AOSP immersive confirmation","SystemUI not responding"}:
+            if focus not in saw_overlay:
+                saw_overlay.add(focus)
+                print("QA: generated Player covered by "+focus,flush=True)
+            if player_pid(pkg)!=pid: return False
+            if focus=="AOSP immersive confirmation" and not immersive_clicked:
+                xy=immersive_confirmation_button(nodes())
+                if xy and player_pid(pkg)==pid and focus_line()==exact_line:
+                    immersive_clicked=True
+                    adb("shell","input","tap",*xy,timeout=6)
+                    print("MAKER_CANDIDATE_ANDROID_IMMERSIVE_ACKNOWLEDGED",flush=True)
+            elif focus=="SystemUI not responding":
+                rows=nodes()
+                if player_pid(pkg)==pid and focus_line()==exact_line: wait_on_systemui(rows)
+            return False
+        return (focus=="exact generated Player" and player_pid(pkg)==pid and sample()
+                and focus_line()==exact_line and player_pid(pkg)==pid)
+    return probe
 
 def player_game_bounds(rows,pkg,width,height):
     # Display is the one accessibility host whose virtual toolbar provides
@@ -534,7 +588,7 @@ def one_launch(pkg, kind):
         lambda:marker in adb("logcat","-d","--pid",pid,"-v","raw","-s","MakerDirectProof:I").splitlines())
     print(f"MAKER_CANDIDATE_ANDROID_PLAYER_CANVAS_{kind.upper()}_PID_OK",flush=True)
     try:
-        wait_for(f"{kind} SRAM-backed framebuffer",tone(kind))
+        wait_for(f"{kind} SRAM-backed framebuffer",player_visible_tone(component,pid,kind))
     except RuntimeError as failure:
         raise RuntimeError(f"{failure}; {frame_diagnostic(component,pid)}") from failure
 

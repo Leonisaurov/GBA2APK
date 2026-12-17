@@ -1169,6 +1169,62 @@ public final class DirectLinkTlsReconnectProbe {
         }
     }
 
+    private static void guestUnlinksBeforeOfferAdmission(KeyManagerFactory keys,X509Certificate cert,
+            ExecutorService workers,AtomicInteger approvals,String left,String right)throws Exception{
+        final int initial=approvals.get();
+        long[] cores={open(left),open(right)};
+        DirectLinkOwner[] owners={new DirectLinkOwner(),new DirectLinkOwner()};
+        int[][] pixels={new int[LEN],new int[LEN]};
+        try{
+            check(cores[0]!=0&&cores[1]!=0,"open guest unlink fixtures");
+            int[] solo={frameSolo(cores[0],0,pixels[0]),frameSolo(cores[1],0,pixels[1])};
+            DirectLanWire[] first=pair(keys,cert,workers,approvals);
+            try(DirectLanWire host=first[0];DirectLanWire guest=first[1]){
+                start(owners,cores,first);
+                readyFrames(owners,cores,pixels,solo);
+                BlockingQueue<?> queue=incoming(guest);
+                long until=System.nanoTime()+TimeUnit.SECONDS.toNanos(3);
+                DirectLanWire.Event offer=null;
+                while(System.nanoTime()<until&&offer==null){
+                    check(owners[0].render(cores[0],1,pixels[0],now())!=DirectLinkOwner.SOLO,"host must approach clock");
+                    for(Object packet:queue.toArray()){
+                        if(packet instanceof DirectLanWire.Event&&((DirectLanWire.Event)packet).kind==DirectLinkOwner.OFFER)
+                            offer=(DirectLanWire.Event)packet;
+                    }
+                    if(offer==null)Thread.sleep(1);
+                }
+                check(offer!=null&&offer.epoch==1&&offer.round==1&&offer.word==0x1357&&offer.baud==0,
+                        "one exact native offer queued before guest reads it");
+                long[] frozen={cycles(cores[0]),cycles(cores[1])};
+                check((read(cores[0],SIOCNT,2)&0x80)!=0&&stateSave(cores[0])==5&&stateSave(cores[1])==5,
+                        "both locked while queued host clock remains parked");
+                owners[1].stopByUser();
+                check(owners[1].status().startsWith("Saliste de Link")&&owners[1].render(cores[1],0,pixels[1],now())==DirectLinkOwner.SOLO
+                        &&cycles(cores[1])==frozen[1]&&(read(cores[1],IF,2)&IRQ)==0&&read(cores[1],SIOMULTI0,2)!=0x1357
+                        &&stateSave(cores[1])==0,"guest unlink never admits queued offer or advances a local frame");
+                until=System.nanoTime()+TimeUnit.SECONDS.toNanos(3);
+                while(!host.isClosed()&&System.nanoTime()<until)Thread.sleep(1);
+                check(host.isClosed()&&owners[0].render(cores[0],0,pixels[0],now())==DirectLinkOwner.SOLO
+                        &&cycles(cores[0])==frozen[0]&&(read(cores[0],SIOCNT,2)&0x80)==0
+                        &&(read(cores[0],IF,2)&IRQ)==0&&read(cores[0],SIOMULTI1,2)!=0x2468
+                        &&stateSave(cores[0])==0,"host retires pending clock on actual TLS EOF without phantom IRQ");
+            }
+            for(int side=0;side<2;side++)solo[side]=frameSolo(cores[side],0,pixels[side]);
+            DirectLanWire[] fresh=pair(keys,cert,workers,approvals);
+            try(DirectLanWire host=fresh[0];DirectLanWire guest=fresh[1]){
+                start(owners,cores,fresh);
+                readyFrames(owners,cores,pixels,solo);
+                expectActualTransfer(owners,cores,pixels,0x1357);
+                check(approvals.get()==initial+2&&!host.isClosed()&&!guest.isClosed(),"fresh approved transfer follows guest unlink");
+            }
+            System.out.println("PASS real TLS+JNI guest unlinks with unadmitted offer: neither IRQ advances; fresh approval exchanges words");
+        }finally{
+            for(int side=0;side<2;side++){
+                owners[side].stop();if(cores[side]!=0)close(cores[side]);
+            }
+        }
+    }
+
     private static final class RetainedClockWire implements DirectLinkOwner.Channel {
         private final DirectLinkOwner.Channel wire;
         private final int kind,word;
@@ -1366,6 +1422,7 @@ public final class DirectLinkTlsReconnectProbe {
             orderedExitAfterGuestOffer(keys,cert,workers,approvals,args[22],args[28],true);
             refuseSecondWireWhileClockParked(keys,cert,workers,approvals,args[24],args[25]);
             localUnlinkWithQueuedAnswer(keys,cert,workers,approvals,args[22],args[23]);
+            guestUnlinksBeforeOfferAdmission(keys,cert,workers,approvals,args[22],args[23]);
             consecutiveNativeClocks(keys,cert,workers,approvals,args[26],args[27]);
         }finally{
             for(int side=0;side<2;side++){
