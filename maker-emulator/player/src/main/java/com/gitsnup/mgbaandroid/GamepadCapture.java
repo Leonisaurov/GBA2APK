@@ -155,10 +155,12 @@ final class GamepadCapture {
             inspect();
             return result(side==Trigger.LEFT?leftKey:side==Trigger.RIGHT?rightKey:-1);
         }
-        void cancelMotion(long time){
+        void cancelMotion(long time){cancelMotion(time,Trigger.LEFT|Trigger.RIGHT);}
+        void cancelMotion(long time,int axes){
             if(committed)return;
-            int held=triggers.held();
-            if(!triggers.cancel(time))return;
+            int heldBefore=triggers.held();
+            int held=heldBefore&triggers.cancel(time,axes);
+            if(held==0)return;
             if((held&Trigger.LEFT)!=0)motionCanceledLeftAt=time;
             if((held&Trigger.RIGHT)!=0)motionCanceledRightAt=time;
             int keySide=keys.key==leftKey?Trigger.LEFT:keys.key==rightKey?Trigger.RIGHT:0;
@@ -174,7 +176,8 @@ final class GamepadCapture {
     static final class Trigger {
         static final int LEFT=1,RIGHT=2;
         private int ready,active,physicalHeld;
-        private long leftTime,rightTime,canceledAt=Long.MIN_VALUE;
+        private long leftTime,rightTime;
+        private long leftCanceledAt=Long.MIN_VALUE,rightCanceledAt=Long.MIN_VALUE;
         private float leftLevel,rightLevel;
         private boolean blocked,committed;
         Trigger(long cutoff){reset(cutoff);}
@@ -182,21 +185,39 @@ final class GamepadCapture {
             ready=active=physicalHeld=0;blocked=false;leftTime=rightTime=cutoff;
             leftLevel=rightLevel=Float.NaN;
         }
-        boolean cancel(long eventTime){
-            // A queued cancellation predating either newer trigger stream
-            // cannot invalidate that newer gesture.
-            if(committed||eventTime<=canceledAt||eventTime<Math.max(leftTime,rightTime))return false;
-            canceledAt=eventTime;
-            reset(eventTime);
-            return true;
+        boolean cancel(long eventTime){return cancel(eventTime,LEFT|RIGHT)!=0;}
+        int cancel(long eventTime,int axes){
+            if(committed)return 0;
+            // The two-axis stream retains its atomic cancellation rule.
+            // A calibrated one-axis report may cancel only its own side,
+            // regardless of newer samples from the other stream.
+            if(axes==(LEFT|RIGHT)&&eventTime<Math.max(leftTime,rightTime))return 0;
+            int retired=0;
+            if((axes&LEFT)!=0&&eventTime>=leftTime&&eventTime>leftCanceledAt){
+                retired|=LEFT;
+                leftCanceledAt=leftTime=eventTime;
+                leftLevel=Float.NaN;
+            }
+            if((axes&RIGHT)!=0&&eventTime>=rightTime&&eventTime>rightCanceledAt){
+                retired|=RIGHT;
+                rightCanceledAt=rightTime=eventTime;
+                rightLevel=Float.NaN;
+            }
+            if(retired==0)return 0;
+            ready&=~retired;
+            active&=~retired;
+            physicalHeld&=~retired;
+            int neutral=(leftLevel<=.35f?LEFT:0)|(rightLevel<=.35f?RIGHT:0);
+            if(physicalHeld==0&&(neutral&ready)==ready)blocked=false;
+            return retired;
         }
         private int held(){return physicalHeld;}
         int sample(long time,float left,float right){
-            if(committed||time<=canceledAt)return 0;
+            if(committed)return 0;
             // Sources can arrive in different order. Reject stale data only
             // for the trigger that actually recorded a newer sample.
-            boolean freshLeft=Float.isFinite(left)&&time>=leftTime;
-            boolean freshRight=Float.isFinite(right)&&time>=rightTime;
+            boolean freshLeft=Float.isFinite(left)&&time>=leftTime&&time>leftCanceledAt;
+            boolean freshRight=Float.isFinite(right)&&time>=rightTime&&time>rightCanceledAt;
             if(!freshLeft&&!freshRight)return 0;
             if(freshLeft){leftLevel=left;leftTime=time;}
             if(freshRight){rightLevel=right;rightTime=time;}

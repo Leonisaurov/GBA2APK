@@ -304,13 +304,17 @@ final class GamepadBindings {
                    !ownsEvent(pad,e.getDevice(),e.getDeviceId()))
                     return super.dispatchGenericMotionEvent(e);
                 if(!captureReady(this,pad))return super.dispatchGenericMotionEvent(e);
-                if(e.getActionMasked()==MotionEvent.ACTION_CANCEL){
-                    gesture.cancelMotion(e.getEventTime());
-                    return true;
-                }
-                if(e.getActionMasked()!=MotionEvent.ACTION_MOVE)return super.dispatchGenericMotionEvent(e);
+                int action=e.getActionMasked();
+                if(action!=MotionEvent.ACTION_CANCEL&&action!=MotionEvent.ACTION_MOVE)
+                    return super.dispatchGenericMotionEvent(e);
                 InputDevice.MotionRange left=triggerRange(e.getDevice(),e.getSource(),true);
                 InputDevice.MotionRange right=triggerRange(e.getDevice(),e.getSource(),false);
+                if(action==MotionEvent.ACTION_CANCEL){
+                    int axes=(left==null?0:GamepadCapture.Trigger.LEFT)
+                        |(right==null?0:GamepadCapture.Trigger.RIGHT);
+                    gesture.cancelMotion(e.getEventTime(),axes);
+                    return true;
+                }
                 int history=e.getHistorySize();
                 for(int i=0;i<=history;i++){
                     int key=gesture.sample(i<history?e.getHistoricalEventTime(i):e.getEventTime(),

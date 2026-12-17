@@ -1400,6 +1400,31 @@ public final class DirectLinkTlsReconnectProbe {
         public void close(){wire.close();}
     }
 
+    private static void rejectEarlyAnswers(DirectLinkOwner host, long core, int[] pixels,
+                                           DirectLanWire wire, DirectLanWire peer,
+                                           int round, int count)throws Exception{
+        long until=System.nanoTime()+TimeUnit.SECONDS.toNanos(3);
+        long offeredAt=now();
+        while((read(core,SIOCNT,2)&0x80)==0&&System.nanoTime()<until){
+            check(host.render(core,1,pixels,offeredAt)!=DirectLinkOwner.SOLO,"start native clock "+round);
+        }
+        check((read(core,SIOCNT,2)&0x80)!=0&&(read(core,IF,2)&IRQ)==0,"fresh clock pending");
+        long frozen=cycles(core);
+        int previousWord=read(core,SIOMULTI1,2);
+        BlockingQueue<?> queue=incoming(wire);
+        check(queue.isEmpty(),"no genuine answer before the guest is stepped");
+        for(int i=0;i<count;i++)
+            check(peer.send(new DirectLanWire.Event(DirectLinkOwner.ANSWER,1,round+1,0x7100+i,0)),
+                    "enqueue an authenticated but premature answer");
+        until=System.nanoTime()+TimeUnit.SECONDS.toNanos(3);
+        while(queue.size()<count&&System.nanoTime()<until)Thread.sleep(1);
+        check(queue.size()==count,"entire burst buffered before native receive");
+        check(host.render(core,1,pixels,offeredAt)==DirectLinkOwner.PENDING
+                &&queue.isEmpty()&&host.running()&&cycles(core)==frozen
+                &&(read(core,IF,2)&IRQ)==0&&read(core,SIOMULTI1,2)==previousWord
+                &&stateSave(core)==5,"refused burst cannot release the clock, write SIO, or unlock saves");
+    }
+
     private static void consecutiveNativeClocks(KeyManagerFactory keys,X509Certificate cert,
                                                   ExecutorService workers,AtomicInteger approvals,
                                                   String left,String right)throws Exception{
@@ -1416,6 +1441,7 @@ public final class DirectLinkTlsReconnectProbe {
                 RetainedClockWire guest=new RetainedClockWire(b,DirectLinkOwner.ANSWER,0x2468);
                 check(owners[0].start(cores[0],0,host)&&owners[1].start(cores[1],1,guest),"admit retained clock");
                 readyFrames(owners,cores,pixels,solo);
+                rejectEarlyAnswers(owners[0],cores[0],pixels[0],a,b,1,15);
                 // Park the host until the actual guest has completed round one
                 // and the host has both responses buffered, in known FIFO order.
                 guestCommitsBeforeHost(owners,cores,pixels,a);
@@ -1449,12 +1475,17 @@ public final class DirectLinkTlsReconnectProbe {
                 }while(System.nanoTime()<until);
                 check((read(cores[0],IF,2)&IRQ)==0&&(read(cores[1],IF,2)&IRQ)==0
                         &&host.clocks==1&&guest.clocks==1,"both ROMs acknowledged IRQ without another clock");
+                // The conflicting duplicate above counts as one refusal after round
+                // one's progress. Another 14 refusals are safe only if that progress
+                // replenished the budget used up by the first 15 premature answers.
+                rejectEarlyAnswers(owners[0],cores[0],pixels[0],a,b,2,14);
                 expectActualTransfer(owners,cores,pixels,0x1357);
                 check(host.clocks==2&&guest.clocks==2&&approvals.get()==initial+1
                         &&stateSave(cores[0])==5&&stateSave(cores[1])==5&&!a.isClosed()&&!b.isClosed(),
                         "round two produced a fresh IRQ on each core without reauthorizing or lifting save locks");
             }
             System.out.println("PASS TLS+JNI same-batch duplicate cannot overwrite the first guest word; both cores complete a new round after acknowledging the first IRQ");
+            System.out.println("PASS TLS+JNI 15 then 14 premature answers leave both clocks parked; authentic progress resets the refusal budget");
         }finally{
             for(int side=0;side<2;side++){
                 owners[side].stop();if(cores[side]!=0)close(cores[side]);

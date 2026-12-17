@@ -71,7 +71,43 @@ public final class GamepadCaptureTest {
         bufferedAxisFromCanceledKeyCannotCapture();
         canceledMotionCannotCaptureDigitalAlias();
         lostChordReleaseDoesNotLockChooser();
+        sparseMotionCancellation();
         System.out.println("PASS remap cancellation, orphan release, exact downTime, focus reset and one-shot; checks="+checks);
+    }
+    private static void sparseMotionCancellation(){
+        int L2=104,R2=105;
+        float absent=Float.NaN;
+        for(boolean left:new boolean[]{true,false}){
+            int first=left?GamepadCapture.Trigger.LEFT:GamepadCapture.Trigger.RIGHT;
+            int other=left?GamepadCapture.Trigger.RIGHT:GamepadCapture.Trigger.LEFT;
+            int key=left?L2:R2;
+            GamepadCapture.Mixed m=new GamepadCapture.Mixed(2300,L2,R2);
+            m.sample(2301,0,0);
+            m.sample(2302,left?1:absent,left?absent:1);
+            m.cancelMotion(2303,0);
+            m.cancelMotion(2304,other);
+            check(m.sample(2302,left?0:absent,left?absent:0)==key,
+                "stick-only/other-trigger source cancellation must not retire the live trigger");
+
+            m=new GamepadCapture.Mixed(2400,L2,R2);
+            m.sample(2401,0,0);
+            m.down(key,2402,0,false);
+            m.sample(2403,left?1:absent,left?absent:1);
+            m.sample(2405,left?absent:0,left?0:absent);
+            // The other trigger has a newer delivery but this cancellation
+            // only originates from the source with the pressed trigger.
+            m.cancelMotion(2404,first);
+            check(m.up(key,2402,2406,false)<0,
+                "a newer neutral on the other trigger cannot protect the canceled alias");
+            check(m.sample(2404,left?0:absent,left?absent:0)<0,
+                "exact cancellation-time history is not a new neutral");
+            check(m.sample(2407,left?1:absent,left?absent:1)<0
+                &&m.sample(2408,left?0:absent,left?absent:0)<0,
+                "a trigger held since cancellation must not rearm until neutral");
+            m.sample(2409,left?1:absent,left?absent:1);
+            check(m.sample(2410,left?0:absent,left?absent:0)==key,
+                "fresh isolated trigger gestures still work");
+        }
     }
     private static void lostChordReleaseDoesNotLockChooser(){
         int A=96,B=97,X=99,L2=104,R2=105;
