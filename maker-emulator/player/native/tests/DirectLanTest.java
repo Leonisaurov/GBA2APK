@@ -49,6 +49,57 @@ public final class DirectLanTest {
                 DirectLanWire host=new DirectLanWire(newHost.get(8,TimeUnit.SECONDS))){legacyFrames(guest,host);}
         }
     }
+    private static void replacementWireBoundsAndInvalidRecord(InetAddress local,KeyManager[] keys,
+            X509Certificate cert,ExecutorService worker) throws Exception {
+        AtomicInteger approvals=new AtomicInteger();
+        for(int visit=0;visit<2;visit++){
+            try(DirectLanTls.Host listener=new DirectLanTls.Host(local,keys,cert,true)){
+                Future<DirectLanTls.AuthorizedStream> accepted=worker.submit(()->listener.acceptChannel(()->{
+                    approvals.incrementAndGet();return true;
+                }));
+                try(SSLSocket guest=DirectLanTls.join(listener.invite);
+                    DirectLanWire host=new DirectLanWire(accepted.get(8,TimeUnit.SECONDS))){
+                    OutputStream out=guest.getOutputStream();
+                    DataOutputStream frames=new DataOutputStream(out);
+                    java.lang.reflect.Field rx=DirectLanWire.class.getDeclaredField("incoming");
+                    rx.setAccessible(true);
+                    BlockingQueue<?> queue=(BlockingQueue<?>)rx.get(host);
+                    if(visit==0){
+                        // Bypass only the sender queue, not TLS or the receiver decoder.
+                        // The actual authenticated receive capacity is sixteen records.
+                        for(int i=1;i<=17;i++)
+                            DirectLanWire.writeEvent(frames,new DirectLanWire.Event(1,1,i,0x1500+i,2));
+                        frames.flush();
+                        waitFor(()->queue.size()==16);
+                        ok(queue.remainingCapacity()==0&&!host.isClosed());
+                        for(int i=1;i<=17;i++){
+                            DirectLanWire.Event[] got={null};
+                            waitFor(()->(got[0]=host.poll())!=null);
+                            same(new DirectLanWire.Event(1,1,i,0x1500+i,2),got[0]);
+                        }
+                        ok(host.poll()==null&&!host.isClosed()&&approvals.get()==1);
+                    }else{
+                        DirectLanWire.Event sentinel=new DirectLanWire.Event(1,1,1,0x2961,3);
+                        DirectLanWire.writeEvent(frames,sentinel);frames.flush();
+                        // See this replacement's own data before making it invalid.
+                        DirectLanWire.Event[] got={null};
+                        waitFor(()->(got[0]=host.poll())!=null);same(sentinel,got[0]);
+                        DirectLanWire.writeEvent(frames,new DirectLanWire.Event(1,1,2,0x2962,3));
+                        frames.flush();
+                        waitFor(()->queue.size()==1);
+                        // Frozen v1 MODE fixture with non-zero round, which is
+                        // outside the MODE contract. Use only disposable TLS peers.
+                        frames.write(new byte[]{0,0,0,1,0,0,0,0,0,0,0,1,0,0,0,1});
+                        frames.flush();
+                        waitFor(host::isClosed);
+                        ok(host.poll()==null&&!host.send(sentinel)&&approvals.get()==2);
+                    }
+                }
+            }
+        }
+        System.out.println("PASS TLS wire backpressure: 17 frames drain FIFO at capacity 16; invalid replacement frame retires only its wire");
+    }
+
     private static final class AuthorizedPair implements AutoCloseable {
         final DirectLanWire here,other;
         final String invite;
@@ -988,6 +1039,7 @@ public final class DirectLanTest {
             refusedOwnerDepartureClosesPeerAndAllowsNewWire(localhost,km.getKeyManagers(),cert,e);
             wifiHandoffRejectsAuthorizedEOF(localhost,km.getKeyManagers(),cert,e);
             queuedWifiDialogActions(localhost,km.getKeyManagers(),cert,e);
+            replacementWireBoundsAndInvalidRecord(localhost,km.getKeyManagers(),cert,e);
             try(DirectLanTls.Host h=new DirectLanTls.Host(localhost,km.getKeyManagers(),cert,true)){
                 final String code=h.invite.encode();
                 for(String bad:new String[]{code,code.replace("127.0.0.1","8.8.8.8"),
