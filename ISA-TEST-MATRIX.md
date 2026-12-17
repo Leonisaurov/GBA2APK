@@ -150,6 +150,15 @@ bytes en lugar de cuatro. WRAM lee la palabra alineada; SRAM lee el byte
 de la dirección original y lo replica. La prueba de mGBA inspecciona el
 destino cargado, no la tubería posterior del POP vacío.
 
+`detached-arm-predicate-contract-stock.js` cruza las 15 condiciones
+definidas de ARM7TDMI con los 16 valores de NZCV. Cada una de las 240
+filas arranca en la ROM sintética, observa si se ejecuta ADDS y si la
+misma condición habilita STR con actualización de la base. Comprueba
+que al fallar la condición no se alteren memoria, dirección ni banderas,
+sin confundir la bandera calculada por ADDS con la entrada de STR. Un
+cambio EQ→NE de un solo bit altera únicamente la escritura y su base
+en la fila elegida. Coinciden el modelo independiente, mGBA y Java sin ROM.
+
 `detached-arm-block-alias-stock.js` verifica 256 LDM/STM ARM en frío,
 con los cuatro modos de direccionamiento, W activado/desactivado y base
 alineada o desalineada en EWRAM/IWRAM. Cruza la base ausente o presente
@@ -243,3 +252,14 @@ conserve sus bits bajos incluso tras desbordar 32 bits, y que no se
 alteren SP, NZCV ni otros registros. Una mutación del bit selector
 cambia solo el resultado previsto. El modelo independiente coincide
 con mGBA y con Java tras borrar la ROM sintética.
+
+
+`tools/tests/check-obj-alpha-target-order-mgba.sh MGBASRC MGBABUILD`
+comprueba 96 cuadros de mezcla de sprites semitransparentes. Dos fondos
+de mosaicos se alternan como el píxel visible más cercano por prioridad
+y por su índice transparente. Se cambia el segundo destino de BLDCNT
+entre ambos fondos y el color de fondo mediante escrituras ARM/Thumb
+durante el dibujo y HBlank. El sprite solo mezcla con el píxel visible
+más cercano si este está seleccionado; no salta una capa opaca no
+seleccionada. Un modelo que la salta falla en todos los cuadros.
+La prueba compara píxeles con mGBA y Java tras borrar el cartucho.
