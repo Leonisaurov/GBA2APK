@@ -9,6 +9,11 @@ public final class OpenversePolicyTest {
         return OpenversePolicy.accept(q,TITLE,"Manjil Aryal",source,source,license,version,OpenversePolicy.CC0,landing,asset);
     }
     public static void main(String[] args){
+        check(OpenversePolicy.accept("ホ\u309aケモン","ポケモン photo","Fixture","wordpress","wordpress",
+            "cc0","1.0",OpenversePolicy.CC0,LAND,CDN)!=null,"canonical kana matches the approved query");
+        check(OpenversePolicy.accept("ポケモン","ホケモン photo","Fixture","wordpress","wordpress",
+            "cc0","1.0",OpenversePolicy.CC0,LAND,CDN)==null,"community title must preserve Japanese voicing");
+
         OpenversePolicy.Artwork data=photo("green gemstone","wordpress","cc0","1.0",LAND,CDN);
         check(data!=null&&data.shortLicense().equals("CC0 1.0"),"live useful themed fixture");
         check(data.attribution().contains("Manjil Aryal")&&data.attribution().contains("Openverse")&&data.attribution().contains(LAND),"origin and rights retained");

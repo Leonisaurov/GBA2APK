@@ -1303,8 +1303,29 @@ public final class DirectLinkTlsReconnectProbe {
                 RetainedClockWire guest=new RetainedClockWire(b,DirectLinkOwner.ANSWER,0x2468);
                 check(owners[0].start(cores[0],0,host)&&owners[1].start(cores[1],1,guest),"admit retained clock");
                 readyFrames(owners,cores,pixels,solo);
+                // Park the host until the actual guest has completed round one
+                // and the host has both responses buffered, in known FIFO order.
+                guestCommitsBeforeHost(owners,cores,pixels,a);
+                Field incoming=DirectLanWire.class.getDeclaredField("incoming");
+                incoming.setAccessible(true);
+                BlockingQueue<?> pending=(BlockingQueue<?>)incoming.get(a);
+                check(pending.size()==1&&host.clocks==1&&guest.clocks==1,
+                        "only the authentic native response is initially queued");
+                check(b.send(new DirectLanWire.Event(DirectLinkOwner.ANSWER,1,1,0x7777,0)),
+                        "send a conflicting duplicate of the admitted round over the same approved wire");
+                long queuedUntil=System.nanoTime()+TimeUnit.SECONDS.toNanos(3);
+                while(pending.size()<2&&System.nanoTime()<queuedUntil)Thread.sleep(1);
+                Object[] answers=pending.toArray();
+                check(answers.length==2,"both same-round answers are buffered before the owner renders");
+                for(int n=0;n<2;n++){
+                    DirectLanWire.Event answer=(DirectLanWire.Event)answers[n];
+                    check(answer.kind==DirectLinkOwner.ANSWER&&answer.epoch==1&&answer.round==1
+                            &&answer.baud==0&&answer.word==(n==0?0x2468:0x7777),"ordered answer pair "+n);
+                }
                 expectActualTransfer(owners,cores,pixels,0x1357);
-                check(host.clocks==1&&guest.clocks==1,"round one completed on both native cores");
+                check(host.clocks==1&&guest.clocks==1&&pending.isEmpty()
+                        &&read(cores[0],SIOMULTI1,2)==0x2468,
+                        "duplicate cannot overwrite the first guest word or yield another native clock");
                 long until=System.nanoTime()+TimeUnit.SECONDS.toNanos(3);
                 do {
                     for(int side=0;side<2;side++)
@@ -1320,7 +1341,7 @@ public final class DirectLinkTlsReconnectProbe {
                         &&stateSave(cores[0])==5&&stateSave(cores[1])==5&&!a.isClosed()&&!b.isClosed(),
                         "round two produced a fresh IRQ on each core without reauthorizing or lifting save locks");
             }
-            System.out.println("PASS TLS+JNI consecutive native rounds: each ROM acknowledges first IRQ and receives a second on the same approved cable");
+            System.out.println("PASS TLS+JNI same-batch duplicate cannot overwrite the first guest word; both cores complete a new round after acknowledging the first IRQ");
         }finally{
             for(int side=0;side<2;side++){
                 owners[side].stop();if(cores[side]!=0)close(cores[side]);

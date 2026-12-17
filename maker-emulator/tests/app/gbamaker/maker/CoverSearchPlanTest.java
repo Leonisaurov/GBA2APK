@@ -3,6 +3,11 @@ package app.gbamaker.maker;
 public final class CoverSearchPlanTest {
     private static void check(boolean value,String what){if(!value)throw new AssertionError(what);}
     public static void main(String[] args){
+        CoverSearchPlan kana=CoverSearchPlan.of("ホ\u309aケモン","ポケモン");
+        check(kana.preview().equals("ポケモン"),"compose decomposed kana in approved query");
+        check(kana.score("ポケモン box front","")>=0&&kana.score("ホケモン box front","")==-1,
+            "Wikimedia matching must preserve Japanese voicing");
+
         CoverSearchPlan emerald=CoverSearchPlan.of("Pokémon Esmeralda (Spain) (Rev 1).gba","Pokémon Emerald");
         check(emerald.count()==2,"two requests only");
         check(emerald.preview().equals("Pokémon Esmeralda · Pokémon Emerald"),"explicit aliases before consent");

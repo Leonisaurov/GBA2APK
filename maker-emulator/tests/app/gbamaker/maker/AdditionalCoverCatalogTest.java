@@ -76,6 +76,12 @@ public final class AdditionalCoverCatalogTest {
     }
 
     public static void main(String[] args) throws Exception {
+        List<RetailCoverCatalog.Entry> kana=find(Arrays.asList(
+            "Named_Boxarts/ホケモン (Japan).png","Named_Boxarts/ポケモン (Japan).png"),
+            "ホ\u309aケモン",null,4,"");
+        check(kana.size()==1&&kana.get(0).title.contains("ポケモン"),
+            "Libretro exact comparison must not fold differently voiced titles into one entry");
+
         boolean live=args.length==1;
         List<String> index=live?Files.readAllLines(Paths.get(args[0]),StandardCharsets.UTF_8):Arrays.asList(
             "Named_Boxarts/Pokemon - Edicion Esmeralda (Spain).png",

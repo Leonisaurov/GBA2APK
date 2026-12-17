@@ -77,10 +77,7 @@ final class OpenversePolicy {
         return value.codePoints().noneMatch(cp->Character.isISOControl(cp)||
             Character.getType(cp)==Character.FORMAT||cp==0x2028||cp==0x2029);
     }
-    private static String[] words(String title){
-        return Normalizer.normalize(title,Normalizer.Form.NFD).replaceAll("\\p{M}+","")
-            .toLowerCase(Locale.ROOT).split("[^\\p{L}\\p{N}]+");
-    }
+    private static String[] words(String title){return CoverSearchPlan.key(title).split(" ");}
     private static boolean matches(String query,String title){
         if(query(query)==null)return false;
         Set<String> target=new HashSet<>();

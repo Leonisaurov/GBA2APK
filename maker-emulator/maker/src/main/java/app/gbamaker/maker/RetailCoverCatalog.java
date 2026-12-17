@@ -2,7 +2,6 @@ package app.gbamaker.maker;
 
 import java.net.URI;
 import java.net.URISyntaxException;
-import java.text.Normalizer;
 import java.util.*;
 import java.util.regex.Matcher;
 import java.util.regex.Pattern;
@@ -162,10 +161,7 @@ final class RetailCoverCatalog {
         String normalized=key(title).replaceAll("(^| )(the|edition|edicion|version)(?= |$)"," ").replaceAll(" +"," ").trim();
         return new Name(normalized,String.join(",",regions),String.join(" ",versions),artVariant);
     }
-    private static String key(String title){
-        return Normalizer.normalize(title,Normalizer.Form.NFKD).toLowerCase(Locale.ROOT).replaceAll("\\p{M}+","")
-            .replaceAll("[^\\p{L}\\p{N}]+"," ").trim();
-    }
+    private static String key(String title){return CoverSearchPlan.key(title);}
     private static int kind(String folder){
         if(folder.equals("Named_Boxarts"))return 0;
         if(folder.equals("Named_Titles"))return 1;

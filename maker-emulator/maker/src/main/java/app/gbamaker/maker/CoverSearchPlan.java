@@ -28,7 +28,8 @@ final class CoverSearchPlan {
     }
 
     static String normalizeTitle(String userTitle){
-        return withoutSuffix(userTitle).replaceAll("[^\\p{L}\\p{N} .,'’&-]"," ").replaceAll(" +"," ").trim();
+        return Normalizer.normalize(withoutSuffix(userTitle),Normalizer.Form.NFC)
+            .replaceAll("[^\\p{L}\\p{M}\\p{N} .,'’&-]"," ").replaceAll(" +"," ").trim();
     }
 
     static CoverSearchPlan of(String typed,String canonical){
@@ -72,9 +73,13 @@ final class CoverSearchPlan {
 
     private static boolean valid(String text){return text.length()>=2 && text.length()<=120 && !key(text).isEmpty();}
     private static boolean containsPhrase(String text,String phrase){return (" "+text+" ").contains(" "+phrase+" ");}
-    private static String key(String text){
-        return Normalizer.normalize(text==null?"":text,Normalizer.Form.NFKD).toLowerCase(Locale.ROOT)
-            .replaceAll("\\p{M}+","").replaceAll("[^\\p{L}\\p{N}]+"," ").trim();
+    // Latin accents and width can vary across providers. Marks in other
+    // scripts distinguish titles; stripping them would equate e.g. ポ and ホ.
+    static String key(String text){
+        String folded=Normalizer.normalize(text==null?"":text,Normalizer.Form.NFKD)
+            .replaceAll("(?<=[A-Za-z])\\p{M}+","").toLowerCase(Locale.ROOT);
+        return Normalizer.normalize(folded,Normalizer.Form.NFC)
+            .replaceAll("[^\\p{L}\\p{M}\\p{N}]+"," ").trim();
     }
     private static String regionalTerms(String region){
         switch(region){
