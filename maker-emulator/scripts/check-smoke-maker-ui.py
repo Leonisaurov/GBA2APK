@@ -107,6 +107,8 @@ print("PASS Maker host UI observer: private fresh snapshots, genuine scoped cont
 offline="Wifi is disabled\r\nScan mode is disabled\r\n"
 with patch.object(m,"adb",side_effect=["enabled\r\n",offline]):
     assert m.guest_radio_observation()=="off"
+with patch.object(m,"adb",side_effect=["enabled","Wifi is enabled\r\nSSID must not reach diagnostics"]):
+    assert m.guest_radio_observation()=="Wi-Fi service reports enabled"
 with patch.object(m,"adb",side_effect=["enabled","Wifi is disabled?"]):
     assert m.guest_radio_observation()=="Wi-Fi off not verified"
 with patch.object(m,"adb",side_effect=["enabled",subprocess.TimeoutExpired("wifi",8)]):
@@ -177,7 +179,8 @@ for private in (False,True):
         assert [a.args[:3] for a in phases.call_args_list]==[
             ("Guest radios before user/storage readiness",m.guest_radio_observation,"off"),readiness,
             ("Guest radios after user/storage readiness",m.guest_radio_observation,"off")]
-        assert phases.call_args.kwargs=={"consecutive":2}
+        assert phases.call_args.kwargs["consecutive"]==2
+        assert callable(phases.call_args.kwargs["observe_pending"])
         assert [a.args for a in adb.call_args_list[3:]]==[
             ("shell","cmd","connectivity","airplane-mode","enable"),
             ("shell","svc","wifi","disable")]*2
@@ -208,7 +211,28 @@ for sequence,seconds,accepted,witness in (
         if accepted:check()
         else:check_raises(RuntimeError,check)
     assert len(steps)==witness
-print("PASS Maker preflight: radio and unlocked Downloads checks, exact fixture and fail-closed readback")
+for sequence,seconds,accepted,expected_retry in (
+    (["Wi-Fi service reports enabled"]*2+["off"]*2,30,True,True),
+    (["Wi-Fi service reports enabled"]*7,20,False,True),
+    (["Wi-Fi service reports enabled","Wi-Fi off not verified","Wi-Fi service reports enabled","off","off"],30,True,False),
+    (["Wi-Fi service reports enabled"]*4,11,False,False),
+    (["Wi-Fi status unavailable"]*5,15,False,False),
+    (["Wi-Fi service reports enabled"]*2+["off","airplane mode not verified","off"],15,False,True),
+):
+    clock=Clock()
+    with patch.object(m,"time",clock),patch.object(m,"adb") as adb,redirect_stdout(io.StringIO()) as out:
+        probe=iter(sequence).__next__
+        def check():m.require_guest_phase("Guest radios",probe,"off",seconds,consecutive=2,
+                                         observe_pending=m.wifi_disable_retry())
+        if accepted: check()
+        else: check_raises(RuntimeError,check)
+        if expected_retry:
+            adb.assert_called_once_with("shell","cmd","wifi","set-wifi-enabled","disabled",timeout=6)
+            assert out.getvalue().count("one AOSP Wi-Fi disable retry")==1
+        else:
+            adb.assert_not_called()
+            assert not out.getvalue()
+print("PASS Maker preflight: bounded exact Wi-Fi retry, stable pair, unlocked Downloads and fail-closed readback")
 
 import zipfile
 for component, expected in (

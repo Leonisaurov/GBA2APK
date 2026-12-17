@@ -57,7 +57,9 @@ def guest_radio_observation():
         wifi=adb("shell","cmd","wifi","status",timeout=8).splitlines()
     except UI_ERRORS:
         return "Wi-Fi status unavailable"
-    return "off" if wifi and wifi[0]=="Wifi is disabled" else "Wi-Fi off not verified"
+    if wifi and wifi[0]=="Wifi is disabled": return "off"
+    if wifi and wifi[0]=="Wifi is enabled": return "Wi-Fi service reports enabled"
+    return "Wi-Fi off not verified"
 
 def guest_downloads_observation():
     try:
@@ -99,7 +101,7 @@ def guest_downloads_observation():
         "CLEANUP":"Downloads probe cleanup unavailable",
     }.get(result,"Downloads round-trip mismatch")
 
-def require_guest_phase(label, probe, wanted, seconds, *, consecutive=1):
+def require_guest_phase(label, probe, wanted, seconds, *, consecutive=1, observe_pending=None):
     end=time.monotonic()+seconds
     observed="not checked"
     streak=0
@@ -111,6 +113,11 @@ def require_guest_phase(label, probe, wanted, seconds, *, consecutive=1):
             break
         if streak>=consecutive:
             return
+        if observe_pending is not None:
+            observe_pending(observed,remaining)
+            remaining=end-time.monotonic()
+            if remaining<=0:
+                break
         time.sleep(min(3,remaining))
     raise RuntimeError(f"{label}: {observed} ({streak}/{consecutive} consecutive checks)")
 
@@ -139,12 +146,29 @@ def prepare_guest(private_saf=False):
         marker="MAKER_CANDIDATE_GUEST_DOWNLOADS_READY"
     require_guest_phase(label,probe,"ready",60)
     # Unlock can race with asynchronous guest radio service updates. Ask
-    # for off again once, then require a fresh stable pair before staging.
+    # for off again, then require a fresh stable pair before staging. Only
+    # if Android positively reports Wi-Fi enabled twice after this request,
+    # ask that same service once more without extending the deadline.
     disable_guest_radios()
     require_guest_phase("Guest radios after user/storage readiness",guest_radio_observation,
-                        "off",45,consecutive=2)
+                        "off",45,consecutive=2,observe_pending=wifi_disable_retry())
     print("MAKER_CANDIDATE_GUEST_RADIOS_OFF",flush=True)
     print(marker,flush=True)
+
+def wifi_disable_retry():
+    enabled=0
+    attempted=False
+    def observe(status,seconds_left):
+        nonlocal enabled,attempted
+        enabled=enabled+1 if status=="Wi-Fi service reports enabled" else 0
+        if enabled<2 or attempted or seconds_left<9: return
+        attempted=True
+        try:
+            adb("shell","cmd","wifi","set-wifi-enabled","disabled",timeout=6)
+        except UI_ERRORS as failure:
+            raise RuntimeError("Disposable AOSP Wi-Fi disable retry failed; no fixture staged") from failure
+        print("QA: one AOSP Wi-Fi disable retry after two enabled observations",flush=True)
+    return observe
 
 def disable_guest_radios():
     adb("shell","cmd","connectivity","airplane-mode","enable",timeout=15)
