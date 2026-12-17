@@ -181,9 +181,19 @@ def center(a):
     if X>x and Y>y: return (str((x+X)//2),str((y+Y)//2))
     return None
 
+def focus_line_from_dump(out):
+    # Only complete bounded lines qualify. Never treat mFocusedApp, an OPEN_DOCUMENT
+    # intent, a background Window entry, or the XML package alone as current focus.
+    candidate=out[:256*1024]
+    end=candidate.rfind("\n")
+    if end<0:return ""
+    return next((v.strip() for v in candidate[:end].split("\n")
+                 if len(v)<=512 and v.strip().startswith("mCurrentFocus=")),"")
+
 def focus_line():
-    out=adb("shell","dumpsys","-t","4","window","windows",timeout=6)
-    return next((v.strip() for v in out.splitlines() if v.strip().startswith("mCurrentFocus=")),"")
+    # AOSP 35 prints mCurrentFocus in DisplayContent.dump(); the "windows"
+    # subcommand lists windows without the display state. Match proven Studio QA.
+    return focus_line_from_dump(adb("shell","dumpsys","-t","4","window",timeout=6))
 
 def current_focus():
     line=focus_line()
@@ -259,16 +269,21 @@ def picker_owner():
             return pkg
     return None
 
-def picker_control(predicate):
+def picker_controls(*choices):
     rows=nodes()
     owner=picker_owner()
     if owner is not None:
-        for n in rows:
-            a=n.attrib
-            if a.get("enabled")=="true" and a.get("package")==owner and center(a) and predicate(a):
-                return a
+        for name,predicate in choices:
+            for n in rows:
+                a=n.attrib
+                if a.get("enabled")=="true" and a.get("package")==owner and center(a) and predicate(a):
+                    return name,a
     wait_on_systemui(rows)
     return None
+
+def picker_control(predicate):
+    chosen=picker_controls((None,predicate))
+    return chosen[1] if chosen is not None else None
 
 def picker_tap(predicate,label):
     control=wait_for(label,lambda:picker_control(predicate))
@@ -279,13 +294,8 @@ def picker_tap(predicate,label):
 def picker_root():
     drawer=lambda a:a.get("content-desc") in ("Show roots","Open navigation drawer")
     root=lambda a:a.get("text")==FIXTURE_ROOT and a.get("resource-id")=="android:id/title" and a.get("class")=="android.widget.TextView"
-    def route():
-        # A recognized roots drawer or a unique provider row may already be shown.
-        for name,predicate in (("root",root),("drawer",drawer)):
-            a=picker_control(predicate)
-            if a:return name,a
-        return None
-    kind,control=wait_for("genuine DocumentsUI with private fixture root or navigation drawer",route)
+    kind,control=wait_for("genuine DocumentsUI with private fixture root or navigation drawer",
+                          lambda:picker_controls(("root",root),("drawer",drawer)))
     if picker_owner()!=control.get("package"):
         raise RuntimeError("DocumentsUI lost focus before fixture root selection")
     adb("shell","input","tap",*center(control))

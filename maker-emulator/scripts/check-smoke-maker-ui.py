@@ -78,6 +78,19 @@ for label,expected in (("Application Not Responding: com.android.systemui","Syst
                       ("com.android.documentsui/.files.FilesActivity","DocumentsUI")):
     with patch.object(m,"adb",return_value=f"  mCurrentFocus=Window{{213d1 u0 {label}}}\n"):
         assert m.current_focus()==expected
+picker_focus="  mCurrentFocus=Window{abcd u0 com.android.documentsui/.picker.PickActivity}"
+with patch.object(m,"adb",return_value=(
+    "WINDOW MANAGER DISPLAY CONTENTS (dumpsys window displays)\n" + picker_focus+"\n"
+    "WINDOW MANAGER WINDOWS (dumpsys window windows)\n")) as adb:
+    assert m.picker_owner()==m.DOCUMENTS[0]
+    adb.assert_called_once_with("shell","dumpsys","-t","4","window",timeout=6)
+assert not m.focus_line_from_dump(
+    "WINDOW MANAGER WINDOWS (dumpsys window windows)\n"
+    "  mFocusedApp=ActivityRecord{abcd u0 com.android.documentsui/.picker.PickActivity}\n"
+    "  Window #1 Window{abcd u0 com.android.documentsui/.picker.PickActivity}\n")
+assert not m.focus_line_from_dump(picker_focus)
+assert not m.focus_line_from_dump(" "*520+picker_focus+"\n")
+assert not m.focus_line_from_dump("x"*(256*1024)+"\n"+picker_focus+"\n")
 with patch.object(m,"focus_diagnostic",return_value="other"),patch.object(m,"adb") as adb:
     m.wait_on_systemui([wait])
     assert not adb.called
@@ -223,6 +236,16 @@ with patch.object(m,"adb",side_effect=["1","1","35","",""]), \
     assert [a.args[:3] for a in phases.call_args_list]==[
         ("Guest radios",m.guest_radio_observation,"off"),
         ("Guest private SAF user",m.private_guest_observation,"ready")]
+with patch.object(m,"nodes",return_value=[node(m.DOCUMENTS[0],text=m.FIXTURE_ROOT)]) as fresh, \
+     patch.object(m,"picker_owner",return_value=m.DOCUMENTS[0]) as owner:
+    route=m.picker_controls(("missing",lambda a:False),
+                            ("provider",lambda a:a.get("text")==m.FIXTURE_ROOT))
+    assert route is not None and route[0]=="provider"
+    fresh.assert_called_once_with()
+    owner.assert_called_once_with()
+with patch.object(m,"nodes",return_value=[node(m.DOCUMENTS[0],text=m.FIXTURE_ROOT)]), \
+     patch.object(m,"picker_owner",return_value=None),patch.object(m,"wait_on_systemui"):
+    assert m.picker_controls(("provider",lambda a:a.get("text")==m.FIXTURE_ROOT)) is None
 print("PASS Maker private SAF observer: exact genuine picker focus, no-clobber/readback, exact nested ROM, no Downloads prerequisite")
 
 
