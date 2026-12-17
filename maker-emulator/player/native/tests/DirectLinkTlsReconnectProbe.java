@@ -1324,6 +1324,70 @@ public final class DirectLinkTlsReconnectProbe {
         }
     }
 
+    private static void classicUnlinkWithQueuedAnswer(KeyManagerFactory keys,X509Certificate cert,
+                                                        ExecutorService workers,AtomicInteger approvals,
+                                                        String left,String right)throws Exception{
+        int initial=approvals.get();
+        long[] cores={open(left),open(right)};
+        DirectLinkOwner[] owners={new DirectLinkOwner(),new DirectLinkOwner()};
+        int[][] pixels={new int[LEN],new int[LEN]};
+        try{
+            check(cores[0]!=0&&cores[1]!=0,"open Classic unlink fixtures");
+            int[] solo={frameSolo(cores[0],0,pixels[0]),frameSolo(cores[1],0,pixels[1])};
+            ClassicAsyncChannel[] first=classicPair(keys,cert,workers,approvals);
+            try(AutoCloseable closeHost=first[0]::close;AutoCloseable closeGuest=first[1]::close){
+                for(int side=0;side<2;side++)check(owners[side].start(cores[side],side,first[side]),"admit Classic");
+                readyFrames(owners,cores,pixels,solo);
+                long until=System.nanoTime()+TimeUnit.SECONDS.toNanos(3);
+                while((read(cores[0],SIOCNT,2)&0x80)==0&&System.nanoTime()<until)
+                    check(owners[0].render(cores[0],1,pixels[0],now())!=DirectLinkOwner.SOLO,"Classic host starts the clock");
+                check((read(cores[0],SIOCNT,2)&0x80)!=0,"Classic clock is parked");
+                long frozen=cycles(cores[0]);
+                int word=read(cores[0],SIOMULTI1,2);
+                Field rx=ClassicAsyncChannel.class.getDeclaredField("rx");rx.setAccessible(true);
+                BlockingQueue<?> waiting=(BlockingQueue<?>)rx.get(first[0]);
+                until=System.nanoTime()+TimeUnit.SECONDS.toNanos(3);
+                while((waiting.isEmpty()||!finished(cores[1],SIOMULTI0,0x1357))&&System.nanoTime()<until){
+                    check(owners[1].render(cores[1],0,pixels[1],now())!=DirectLinkOwner.SOLO,"Classic guest commits");
+                    Thread.sleep(1);
+                }
+                Object queued=waiting.peek();
+                check(queued instanceof DirectLinkOwner.Packet,"actual Classic answer queued");
+                DirectLinkOwner.Packet answer=(DirectLinkOwner.Packet)queued;
+                check(answer.kind==DirectLinkOwner.ANSWER&&answer.epoch==1&&answer.round==1&&answer.word==0x2468
+                        &&answer.baud==0&&waiting.size()==1&&finished(cores[1],SIOMULTI0,0x1357)
+                        &&stateSave(cores[0])==5&&(read(cores[0],IF,2)&IRQ)==0&&cycles(cores[0])==frozen,
+                        "both endpoints witness the boundary before local unlink");
+                owners[0].stopByUser();
+                check(owners[0].status().startsWith("Saliste de Link")&&first[0].isClosed()&&waiting.isEmpty()
+                        &&owners[0].render(cores[0],0,pixels[0],now())==DirectLinkOwner.SOLO
+                        &&cycles(cores[0])==frozen&&(read(cores[0],SIOCNT,2)&0x80)==0
+                        &&(read(cores[0],IF,2)&IRQ)==0&&read(cores[0],SIOMULTI1,2)==word&&stateSave(cores[0])==0,
+                        "Classic unlink drains the undelivered answer without completing the parked host clock");
+                until=System.nanoTime()+TimeUnit.SECONDS.toNanos(3);
+                while(!first[1].isClosed()&&System.nanoTime()<until)Thread.sleep(1);
+                check(first[1].isClosed()&&owners[1].render(cores[1],0,pixels[1],now())==DirectLinkOwner.SOLO
+                        &&finished(cores[1],SIOMULTI0,0x1357)&&stateSave(cores[1])==0,
+                        "Classic peer keeps its already completed IRQ and word but unlocks saves");
+            }
+            for(int side=0;side<2;side++)solo[side]=frameSolo(cores[side],0,pixels[side]);
+            ClassicAsyncChannel[] fresh=classicPair(keys,cert,workers,approvals);
+            try(AutoCloseable closeHost=fresh[0]::close;AutoCloseable closeGuest=fresh[1]::close){
+                for(int side=0;side<2;side++)check(owners[side].start(cores[side],side,fresh[side]),"admit replacement Classic");
+                first[0].close();first[1].close();
+                readyFrames(owners,cores,pixels,solo);
+                expectActualTransfer(owners,cores,pixels,0x1357);
+                check(approvals.get()==initial+2&&!fresh[0].isClosed()&&!fresh[1].isClosed(),
+                        "fresh approved Classic completes the same carts despite stale previous close");
+            }
+            System.out.println("PASS Classic over localhost TCP: unlink clears queued native answer, fresh approved cable completes");
+        }finally{
+            for(int side=0;side<2;side++){
+                owners[side].stop();if(cores[side]!=0)close(cores[side]);
+            }
+        }
+    }
+
     private static void guestUnlinksBeforeOfferAdmission(KeyManagerFactory keys,X509Certificate cert,
             ExecutorService workers,AtomicInteger approvals,String left,String right)throws Exception{
         final int initial=approvals.get();
@@ -1693,6 +1757,7 @@ public final class DirectLinkTlsReconnectProbe {
             orderedExitAfterGuestOffer(keys,cert,workers,approvals,args[22],args[28],true);
             refuseSecondWireWhileClockParked(keys,cert,workers,approvals,args[24],args[25]);
             localUnlinkWithQueuedAnswer(keys,cert,workers,approvals,args[22],args[23]);
+            classicUnlinkWithQueuedAnswer(keys,cert,workers,approvals,args[31],args[32]);
             guestUnlinksBeforeOfferAdmission(keys,cert,workers,approvals,args[22],args[23]);
             consecutiveNativeClocks(keys,cert,workers,approvals,args[26],args[27]);
             reverseNativeRolesAfterCarrierLoss(keys,cert,workers,approvals,args[26],args[30]);

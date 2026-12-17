@@ -14,6 +14,7 @@ public final class InputState {
     private final Map<Long,Long> completedKeyGesture=new LinkedHashMap<>();
     // Bounded retirement history survives UI focus clears. Android reuses device IDs.
     private final Map<Integer,Long> retiredHidBefore=new LinkedHashMap<>();
+    private final Map<Integer,Integer> retiredMotionChannels=new HashMap<>();
     private final Map<Integer,Integer> axis=new HashMap<>(),hat=new HashMap<>();
     private final Map<Integer,Integer> physicalTriggers=new HashMap<>(), mappedTriggers=new HashMap<>();
     private final Map<Integer,Integer> heldLeftMapping=new HashMap<>(),heldRightMapping=new HashMap<>();
@@ -351,12 +352,18 @@ public final class InputState {
         boolean moved=false;
         Long cutoff=canceledMotionAt.get(device);
         Long retired=retiredHidBefore.get(device);
-        long[] last=times==null?null:lastMotionTimes.computeIfAbsent(device,ignored->new long[6]);
+        long[] last=times==null?null:lastMotionTimes.computeIfAbsent(device,ignored->{
+            long[] empty=new long[6];
+            java.util.Arrays.fill(empty,Long.MIN_VALUE);
+            return empty;
+        });
         for(int i=0;i<count;i++){
             int present=channels;
             long time=last==null?0:times.uptimeMillis(i);
             if(last!=null){
                 if(time<=hidWindowSince||(cutoff!=null&&time<=cutoff)||(retired!=null&&time<retired))continue;
+                if(retired!=null&&time==retired)
+                    present&=~retiredMotionChannels.getOrDefault(device,0);
                 // Histories from different sources may overlap. Do not
                 // roll back a shared axis or drop previously unseen axes.
                 for(int ch=0;ch<last.length;ch++){
@@ -387,7 +394,9 @@ public final class InputState {
     synchronized void cancelMotion(int device,long uptimeMillis) {
         if(uptimeMillis<=hidWindowSince)return;
         Long retired=retiredHidBefore.get(device);
-        if(retired!=null&&uptimeMillis<retired)return;
+        // Disconnect already cleared the outgoing pad. A cancellation
+        // stamped at that same tick cannot be attributed to its replacement.
+        if(retired!=null&&uptimeMillis<=retired)return;
         Long previous=canceledMotionAt.get(device);
         // Replaying a retired cancellation must not erase a newer press.
         if(previous!=null&&uptimeMillis<=previous)return;
@@ -404,9 +413,21 @@ public final class InputState {
     }
     synchronized void disconnect(int device,long uptimeMillis){
         Long prior=retiredHidBefore.remove(device);
-        retiredHidBefore.put(device,prior==null?uptimeMillis:Math.max(prior,uptimeMillis));
-        if(retiredHidBefore.size()>64)retiredHidBefore.remove(retiredHidBefore.keySet().iterator().next());
-        long boundary=Math.max(uptimeMillis,prior==null?uptimeMillis:prior);
+        long boundary=prior==null?uptimeMillis:Math.max(prior,uptimeMillis);
+        if(prior==null||prior!=boundary)retiredMotionChannels.remove(device);
+        long[] motion=lastMotionTimes.get(device);
+        int retiredChannels=0;
+        if(motion!=null)for(int ch=0;ch<motion.length;ch++)
+            if(motion[ch]==boundary)retiredChannels|=1<<ch;
+        // Only channels actually observed at this tick are ambiguous. An
+        // unseen axis can report immediately on the newly connected pad.
+        if(retiredChannels!=0)retiredMotionChannels.merge(device,retiredChannels,(a,b)->a|b);
+        retiredHidBefore.put(device,boundary);
+        if(retiredHidBefore.size()>64){
+            int oldest=retiredHidBefore.keySet().iterator().next();
+            retiredHidBefore.remove(oldest);
+            retiredMotionChannels.remove(oldest);
+        }
         // Millisecond equality alone cannot reject a genuinely new button.
         // Keep the exact old DOWN evidence where the cutoff cannot help:
         // a queued duplicate could otherwise restore a cleared input bit.

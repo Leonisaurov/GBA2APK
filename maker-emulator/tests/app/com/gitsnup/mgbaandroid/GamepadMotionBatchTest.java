@@ -22,6 +22,7 @@ public final class GamepadMotionBatchTest {
         crossSourceHistory();
         malformedHistory();
         retiredIdMotion();
+        replayAtMotionRetirementBoundary();
         duplicateCancel();
         delayedFirstCancel();
         resumedWindowRejectsOldGestures();
@@ -401,6 +402,23 @@ public final class GamepadMotionBatchTest {
         s.motionBatch(7,1,i->130,(sample,channel)->1,16,L,R);
         s.cancelMotion(7,131);
         check(s.frame()==0,"fresh cancel still clears replacement's pending trigger");
+    }
+    private static void replayAtMotionRetirementBoundary(){
+        InputState s=new InputState();
+        s.motionBatch(7,1,i->120,(sample,channel)->1,1,L,R);
+        check(s.frame()==RIGHT,"retiring controller used X");
+        s.disconnect(7,120);
+        s.disconnect(7,120); // Removal/change callbacks can share the same tick.
+        s.clear();
+        check(!s.motionBatch(7,1,i->120,(sample,channel)->1,1,L,R)
+            &&s.held()==0&&s.frame()==0,
+            "equal-time X replay must not reanimate a recycled controller handle");
+        check(s.motionBatch(7,1,i->120,(sample,channel)->1,17,L,R)
+            &&s.held()==L,"unseen trigger in the same batch is still usable without replaying X");
+        s.cancelMotion(7,120);
+        check(s.frame()==L,"an ambiguous boundary cancel cannot erase the replacement's trigger");
+        check(s.motionBatch(7,1,i->121,(sample,channel)->channel==0?-1:0,17,L,R)
+            &&s.frame()==LEFT,"next-tick motion and release must arrive normally");
     }
     private static void delayedFirstCancel(){
         InputState s=new InputState();
