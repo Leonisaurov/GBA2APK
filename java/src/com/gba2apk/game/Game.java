@@ -1217,12 +1217,18 @@ public final class Game {
             int sx=(short)rh(params),sy=(short)rh(params+2),theta=rh(params+4)>>>8;
             int sin=BIOS_SIN[theta],cos=BIOS_SIN[(theta+64)&255];
             int a=sx*cos>>14,b=-(sx*sin>>14),c=sy*sin>>14,d=sy*cos>>14;
-            wh(to,a);wh(to+stride,b);wh(to+2*stride,c);wh(to+3*stride,d);
-            if(object){from+=8;to+=4*stride;}
-            else{
+            if(object){
+                wh(to,a);wh(to+stride,b);wh(to+2*stride,c);wh(to+3*stride,d);
+                from+=8;to+=4*stride;
+            }else{
+                // Finish reading this record before its coefficient writes
+                // can overwrite its center/origin through a RAM alias.
+                // Do not buffer later records: they see earlier output.
                 int cx=(short)rh(from+8),cy=(short)rh(from+10);
-                ww(to+8,rw(from)-a*cx-b*cy);
-                ww(to+12,rw(from+4)-c*cx-d*cy);
+                int x=rw(from),y=rw(from+4);
+                wh(to,a);wh(to+2,b);wh(to+4,c);wh(to+6,d);
+                ww(to+8,x-a*cx-b*cy);
+                ww(to+12,y-c*cx-d*cy);
                 from+=20;to+=16;
             }
         }
