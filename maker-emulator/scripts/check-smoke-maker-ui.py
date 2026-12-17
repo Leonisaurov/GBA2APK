@@ -294,3 +294,43 @@ with tempfile.TemporaryDirectory() as folder:
         probe=subprocess.run(["bash",str(kvm_gate),str(emulator)],capture_output=True,text=True)
         assert probe.returncode==want,(label,status,probe.returncode,probe.stderr)
 print("PASS Maker hosted KVM gate: exact success, unavailable status and software fallbacks")
+
+# A new ROM runs the actual Maker Activity's prepare(...,true) path:
+# personalization is required before a signed APK exposes the Export action.
+title=node(m.MAKER,text="Personalizar juego",**{"class":"android.widget.TextView","resource-id":"android:id/alertTitle"})
+confirm=node(m.MAKER,text="CREAR APK",**{"class":"android.widget.Button","resource-id":"android:id/button1"})
+title_wrong=node("android",text="Personalizar juego",**{"class":"android.widget.TextView","resource-id":"android:id/alertTitle"})
+cancel=node(m.MAKER,text="Cancelar",**{"class":"android.widget.Button","resource-id":"android:id/button2"})
+save=node(m.MAKER,text="Guardar APK firmada",**{"class":"android.widget.Button"})
+signed=node(m.MAKER,text="APK firmada. Puedes instalarla o guardar una copia. No se pudo actualizar el historial.")
+build_failed=node(m.MAKER,text="No pude crear la APK: fixture-sensitive details")
+import_failed=node(m.MAKER,text="No pude preparar el juego: fixture-sensitive details")
+for rows,focus,expected in (
+    ([title,confirm],"Maker",("ready",("10","10"))),
+    ([title_wrong,confirm],"Maker",None),
+    ([title,confirm],"DocumentsUI",None),
+    ([title,cancel],"Maker",None),
+    ([confirm],"Maker",None),
+    ([import_failed],"Maker",("Maker rejected the ROM during preparation",None)),
+):
+    with patch.object(m,"nodes",return_value=rows),patch.object(m,"current_focus",return_value=focus),patch.object(m,"wait_on_systemui"):
+        assert m.maker_initial_build_control()==expected
+for rows,focus,expected in (
+    ([signed,save],"Maker",("ready",("10","10"))),
+    ([signed,save],"DocumentsUI",None),
+    ([save],"Maker",None),
+    ([signed],"Maker",None),
+    ([build_failed,save],"Maker",("Maker reported signing or assembly failure",None)),
+):
+    with patch.object(m,"nodes",return_value=rows),patch.object(m,"current_focus",return_value=focus),patch.object(m,"wait_on_systemui"):
+        assert m.maker_signed_export_control()==expected
+for callback,selector in ((m.confirm_maker_initial_build,m.maker_initial_build_control),
+                          (m.tap_maker_signed_export,m.maker_signed_export_control)):
+    with patch.object(m,"wait_for",return_value=("ready",("10","10"))) as wait,          patch.object(m,"current_focus",return_value="Maker"),patch.object(m,"adb") as adb,redirect_stdout(io.StringIO()):
+        callback()
+        assert wait.call_args.args[1] is selector
+        adb.assert_called_once_with("shell","input","tap","10","10",timeout=6)
+    with patch.object(m,"wait_for",return_value=("ready",("10","10"))),          patch.object(m,"current_focus",return_value="DocumentsUI"),patch.object(m,"adb") as adb:
+        check_raises(RuntimeError,callback)
+        assert not adb.called
+print("PASS Maker host observer: genuine customization confirmation precedes witnessed signed export")

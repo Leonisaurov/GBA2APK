@@ -255,6 +255,59 @@ def tap(choose,label,seconds=75):
 def exact(text,owner=(MAKER,)):
     return lambda a:a.get("package") in owner and (a.get("text")==text or a.get("content-desc")==text)
 
+def maker_initial_build_control():
+    # A fresh import opens Maker's customization dialog. Only advance the real
+    # dialog; a Maker home button, a background window, or an unrelated positive
+    # button never counts as confirmation.
+    rows=nodes()
+    if current_focus()=="Maker":
+        a=[n.attrib for n in rows if n.get("package")==MAKER and center(n.attrib)]
+        title=any(v.get("text")=="Personalizar juego" and v.get("class")=="android.widget.TextView"
+                  and v.get("resource-id")=="android:id/alertTitle" for v in a)
+        if title:
+            for v in a:
+                if (v.get("resource-id")=="android:id/button1" and v.get("class")=="android.widget.Button"
+                        and v.get("text","").casefold()=="crear apk" and v.get("enabled")=="true"
+                        and v.get("clickable")=="true"):
+                    return "ready",center(v)
+        if any(v.get("text","").startswith("No pude preparar el juego:") for v in a):
+            return "Maker rejected the ROM during preparation",None
+    wait_on_systemui(rows)
+    return None
+
+def confirm_maker_initial_build():
+    state,xy=wait_for("Maker's Personalizar juego / Crear APK dialog",maker_initial_build_control,90)
+    if state!="ready":
+        raise RuntimeError(state)
+    if current_focus()!="Maker":
+        raise RuntimeError("Maker lost focus before the witnessed Create APK confirmation")
+    adb("shell","input","tap",*xy,timeout=6)
+    print("MAKER_CANDIDATE_ANDROID_MAKER_BUILD_CONFIRMED",flush=True)
+
+def maker_signed_export_control():
+    rows=nodes()
+    if current_focus()=="Maker":
+        a=[n.attrib for n in rows if n.get("package")==MAKER and center(n.attrib)]
+        if any(v.get("text","").startswith("No pude crear la APK:") for v in a):
+            return "Maker reported signing or assembly failure",None
+        signed=any(v.get("text","").startswith(
+            "APK firmada. Puedes instalarla o guardar una copia.") for v in a)
+        if signed:
+            for v in a:
+                if (v.get("text")=="Guardar APK firmada" and v.get("class")=="android.widget.Button"
+                        and v.get("enabled")=="true" and v.get("clickable")=="true"):
+                    return "ready",center(v)
+    wait_on_systemui(rows)
+    return None
+
+def tap_maker_signed_export():
+    state,xy=wait_for("Maker's signed APK status and enabled Export button",maker_signed_export_control,120)
+    if state!="ready":
+        raise RuntimeError(state)
+    if current_focus()!="Maker":
+        raise RuntimeError("Maker lost focus before the witnessed Export button")
+    adb("shell","input","tap",*xy,timeout=6)
+
 def downloads():
     # Verify the real picker and its Downloads row, not the app title or an
     # arbitrary window. Keep a single fresh probe for each retry.
@@ -494,9 +547,13 @@ def run(args):
             else:
                 downloads()
                 tap(exact(fixture.name,DOCUMENTS),"synthetic .gba file")
-            tap(exact("Guardar APK firmada"),"Maker's Export button",120)
+            confirm_maker_initial_build()
             if args.saf_fixture:
+                # The genuine customization dialog is opened only after Maker reads
+                # and prepares the synthetic ROM selected in DocumentsUI.
                 print("MAKER_CANDIDATE_ANDROID_PRIVATE_SAF_IMPORT_OK",flush=True)
+            tap_maker_signed_export()
+            if args.saf_fixture:
                 picker_root()
                 save_private_apk()
             else:
