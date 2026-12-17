@@ -72,8 +72,38 @@ public final class GamepadCaptureTest {
         canceledMotionCannotCaptureDigitalAlias();
         lostChordReleaseDoesNotLockChooser();
         sparseMotionCancellation();
+        delayedDigitalCancellationKeepsLaterAnalogGesture();
         System.out.println("PASS remap cancellation, orphan release, exact downTime, focus reset and one-shot; checks="+checks);
     }
+    private static void delayedDigitalCancellationKeepsLaterAnalogGesture(){
+        int L2=104,R2=105;
+        for(boolean left:new boolean[]{true,false}){
+            int key=left?L2:R2;
+            for(boolean cancelDown:new boolean[]{true,false}){
+                GamepadCapture.Mixed m=new GamepadCapture.Mixed(2500,L2,R2);
+                m.sample(2501,0,0);
+                m.down(key,2502,0,false);
+                // A new physical press starts after an earlier canceled
+                // digital gesture, but its axis report is delivered first.
+                m.sample(2506,left?1:0,left?0:1);
+                if(cancelDown)m.down(key,2502,2504,1,true);
+                else check(m.up(key,2502,2504,true)<0,"canceled digital UP cannot bind");
+                check(m.sample(2507,0,0)==key,
+                    "a late digital cancellation must not drain a later analog press");
+
+                m=new GamepadCapture.Mixed(2600,L2,R2);
+                m.sample(2601,0,0);
+                m.down(key,2602,0,false);
+                m.sample(2603,left?1:0,left?0:1);
+                m.sample(2606,left?.46f:0,left?0:.46f); // still the original physical press
+                if(cancelDown)m.down(key,2602,2604,1,true);
+                else check(m.up(key,2602,2604,true)<0,"exact canceled alias cannot bind");
+                check(m.sample(2607,0,0)<0,
+                    "newer samples during the old press do not rescue its canceled alias");
+            }
+        }
+    }
+
     private static void sparseMotionCancellation(){
         int L2=104,R2=105;
         float absent=Float.NaN;
@@ -183,8 +213,8 @@ public final class GamepadCaptureTest {
             m.sample(1401,0,0);
             m.down(L2,1402,0,false);
             check(m.sample(1403,1,0)<0,"held trigger cannot bind");
-            if(cancelDown)m.down(L2,1402,1,true);
-            else check(m.up(L2,1402,true)<0,"canceled digital alias cannot bind");
+            if(cancelDown)m.down(L2,1402,1403,1,true);
+            else check(m.up(L2,1402,1403,true)<0,"canceled digital alias cannot bind");
             check(m.sample(1404,0,0)<0,"analog release cannot revive canceled digital alias");
             check(m.sample(1405,1,0)<0&&m.sample(1406,0,0)==L2,
                 "new trigger gesture can bind after cancellation drains both streams");

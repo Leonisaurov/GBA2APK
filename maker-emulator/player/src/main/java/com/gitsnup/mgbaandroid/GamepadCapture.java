@@ -119,11 +119,12 @@ final class GamepadCapture {
             }
             // History can reach the dialog after this KeyEvent. Fence by
             // actual cancellation time, not the start of the digital press.
-            if(side==Trigger.LEFT)canceledLeftAt=Math.max(canceledLeftAt,Math.max(time,eventTime));
-            if(side==Trigger.RIGHT)canceledRightAt=Math.max(canceledRightAt,Math.max(time,eventTime));
-            // These are two reports of the same physical gesture. If the
-            // known digital report is canceled, drain its active analog alias too.
-            if(matching&&(triggers.held()&side)!=0)ambiguous=true;
+            long canceledAt=Math.max(time,eventTime);
+            if(side==Trigger.LEFT)canceledLeftAt=Math.max(canceledLeftAt,canceledAt);
+            if(side==Trigger.RIGHT)canceledRightAt=Math.max(canceledRightAt,canceledAt);
+            // Match the beginning of the physical press, not its newest sample.
+            // A delayed KeyEvent cannot cancel an analog press that began later.
+            if(matching&&triggers.heldAt(side,canceledAt))ambiguous=true;
         }
         void down(int code,long time,int repeats,boolean canceled){
             down(code,time,time,repeats,canceled);
@@ -177,6 +178,7 @@ final class GamepadCapture {
         static final int LEFT=1,RIGHT=2;
         private int ready,active,physicalHeld;
         private long leftTime,rightTime;
+        private long leftHeldSince,rightHeldSince;
         private long leftCanceledAt=Long.MIN_VALUE,rightCanceledAt=Long.MIN_VALUE;
         private float leftLevel,rightLevel;
         private boolean blocked,committed;
@@ -212,6 +214,9 @@ final class GamepadCapture {
             return retired;
         }
         private int held(){return physicalHeld;}
+        private boolean heldAt(int side,long time){
+            return (physicalHeld&side)!=0&&(side==LEFT?leftHeldSince:rightHeldSince)<=time;
+        }
         int sample(long time,float left,float right){
             if(committed)return 0;
             // Sources can arrive in different order. Reject stale data only
@@ -223,6 +228,9 @@ final class GamepadCapture {
             if(freshRight){rightLevel=right;rightTime=time;}
             int neutral=(leftLevel<=.35f?LEFT:0)|(rightLevel<=.35f?RIGHT:0);
             int high=(leftLevel>=.55f?LEFT:0)|(rightLevel>=.55f?RIGHT:0);
+            int newPresses=high&~physicalHeld;
+            if((newPresses&LEFT)!=0)leftHeldSince=leftTime;
+            if((newPresses&RIGHT)!=0)rightHeldSince=rightTime;
             physicalHeld=(physicalHeld|high)&~neutral;
             if(blocked){
                 if(physicalHeld==0&&(neutral&ready)==ready){blocked=false;ready=neutral;}

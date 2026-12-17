@@ -484,6 +484,85 @@ public final class DirectLinkTlsReconnectProbe {
             }
         }
     }
+    private static String clockFixture(String template,int role,int speed,int roundSpeed)throws Exception{
+        Path origin=Paths.get(template);
+        Path fixture=origin.resolveSibling("baud-"+roundSpeed+"-"+role+".gba");
+        byte[] rom=Files.readAllBytes(origin);
+        ByteBuffer code=ByteBuffer.wrap(rom).order(ByteOrder.LITTLE_ENDIAN);
+        // Preserve the authored instruction that loads IRQ+MULTI; set
+        // a different SIOCNT baud locally before its unchanged store.
+        int[] init=role==0?new int[]{3,13}:new int[]{3};
+        for(int i:init){
+            int load=0xc0+4*i,write=load+4;
+            check(code.getInt(load)==0xe3a01a06,"known IRQ+MULTI instruction");
+            int store=code.getInt(write);
+            if(i==13){check(store==0xe3811080,"known clock-start OR");code.putInt(write,store|speed);}
+            else check(store==0xe1c010b0,"known SIOCNT store");
+        }
+        // ARM immediate cannot combine the high MODE bits with low baud.
+        // Execute MOV then ORR using a small trampoline in unused fixture
+        // space; never shift a branch or a literal in the authored code.
+        int pc=0xc0+12,helper=0x160;
+        check(code.getInt(helper)==0&&code.getInt(helper+4)==0&&code.getInt(helper+8)==0,
+                "clock fixture trampoline may use only empty space");
+        code.putInt(pc,0xea000000|((helper-pc-8)/4&0xffffff));
+        code.putInt(helper,0xe3a01a06);
+        code.putInt(helper+4,0xe3811000|speed);
+        code.putInt(helper+8,0xea000000|((pc+4-helper-16)/4&0xffffff));
+        Files.write(fixture,rom);
+        return fixture.toString();
+    }
+
+    private static void allNativeBauds(KeyManagerFactory keys,X509Certificate cert,ExecutorService workers,
+                                        AtomicInteger approvals,String left,String right)throws Exception{
+        for(int baud=0;baud<4;baud++){
+            int guestBaud=(baud+1)&3,initial=approvals.get();
+            long[] cores={open(clockFixture(left,0,baud,baud)),open(clockFixture(right,1,guestBaud,baud))};
+            DirectLinkOwner[] owners={new DirectLinkOwner(),new DirectLinkOwner()};
+            int[][] pixels={new int[LEN],new int[LEN]};
+            try{
+                check(cores[0]!=0&&cores[1]!=0,"open baud fixtures");
+                int[] solo={frameSolo(cores[0],0,pixels[0]),frameSolo(cores[1],0,pixels[1])};
+                DirectLanWire[] pair=pair(keys,cert,workers,approvals);
+                try(DirectLanWire host=pair[0];DirectLanWire guest=pair[1]){
+                    start(owners,cores,pair);
+                    readyFrames(owners,cores,pixels,solo);
+                    check((read(cores[0],SIOCNT,2)&3)==baud&&(read(cores[1],SIOCNT,2)&3)==guestBaud,
+                            "real carts configure independent local clock speeds");
+                    long when=now();
+                    for(int i=0;i<10&&(read(cores[0],SIOCNT,2)&0x80)==0;i++)
+                        check(owners[0].render(cores[0],1,pixels[0],when)!=DirectLinkOwner.SOLO,"start native clock");
+                    check((read(cores[0],SIOCNT,2)&0x80)!=0,"parked native clock");
+                    BlockingQueue<?> toGuest=incoming(guest),toHost=incoming(host);
+                    long until=System.nanoTime()+TimeUnit.SECONDS.toNanos(3);
+                    while(toGuest.isEmpty()&&System.nanoTime()<until)Thread.sleep(1);
+                    Object queued=toGuest.peek();
+                    check(queued instanceof DirectLanWire.Event,"clock offer buffered");
+                    DirectLanWire.Event offer=(DirectLanWire.Event)queued;
+                    check(offer.kind==DirectLinkOwner.OFFER&&offer.epoch==1&&offer.round==1
+                            &&offer.word==0x1357&&offer.baud==baud,"wire carries the actual host-selected rate");
+                    long frozen=cycles(cores[0]);
+                    check(guest.send(new DirectLanWire.Event(DirectLinkOwner.ANSWER,1,1,0x7777,guestBaud)),
+                            "queue a same-round answer at the guest-selected rate");
+                    until=System.nanoTime()+TimeUnit.SECONDS.toNanos(3);
+                    while(toHost.isEmpty()&&System.nanoTime()<until)Thread.sleep(1);
+                    check(toHost.size()==1&&owners[0].render(cores[0],1,pixels[0],when)==DirectLinkOwner.PENDING
+                            &&toHost.isEmpty()&&cycles(cores[0])==frozen&&(read(cores[0],IF,2)&IRQ)==0
+                            &&read(cores[0],SIOMULTI1,2)!=0x7777&&stateSave(cores[0])==5,
+                            "the wrong rate cannot release the native clock or save lock");
+                    expectActualTransfer(owners,cores,pixels,0x1357);
+                    check(approvals.get()==initial+1&&cycles(cores[0])>frozen&&!host.isClosed()&&!guest.isClosed(),
+                            "the guest follows the offered rate and both complete on one approval");
+                }
+            }finally{
+                for(int side=0;side<2;side++){
+                    owners[side].stop();if(cores[side]!=0)close(cores[side]);
+                }
+            }
+        }
+        System.out.println("PASS TLS+JNI all four serial rates: differing guest SIOCNT does not override host rate; wrong rate cannot commit");
+    }
+
     private static boolean finished(long core,int word,int expected){
         return read(core,word,2)==expected&&(read(core,IF,2)&IRQ)!=0;
     }
@@ -1761,6 +1840,7 @@ public final class DirectLinkTlsReconnectProbe {
             guestUnlinksBeforeOfferAdmission(keys,cert,workers,approvals,args[22],args[23]);
             consecutiveNativeClocks(keys,cert,workers,approvals,args[26],args[27]);
             reverseNativeRolesAfterCarrierLoss(keys,cert,workers,approvals,args[26],args[30]);
+            allNativeBauds(keys,cert,workers,approvals,args[4],args[5]);
         }finally{
             for(int side=0;side<2;side++){
                 owners[side].stop();if(cores[side]!=0)close(cores[side]);
