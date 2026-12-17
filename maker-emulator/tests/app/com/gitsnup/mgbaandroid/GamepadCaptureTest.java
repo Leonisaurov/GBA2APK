@@ -151,6 +151,29 @@ public final class GamepadCaptureTest {
             m.down(key,1706,0,false);
             check(m.up(key,1706,false)==key,"fresh digital trigger must remain capturable");
 
+            m=new GamepadCapture.Mixed(1720,L2,R2);
+            m.sample(1721,0,0);
+            m.sample(1722,l,r);
+            m.cancelMotion(1724);
+            m.down(key,1722,1722,0,false);
+            check(m.up(key,1722,1725,false)<0,
+                "queued digital DOWN of canceled analog alias must not commit");
+            m.down(key,1724,1724,0,false);
+            check(m.up(key,1724,1726,false)<0,
+                "same-millisecond alias is not a fresh press after cancellation");
+            m.down(key,1727,1727,0,false);
+            check(m.up(key,1727,1728,false)==key,
+                "a later digital trigger remains capturable");
+
+            m=new GamepadCapture.Mixed(1730,L2,R2);
+            m.sample(1731,0,0);
+            m.sample(1732,l,r);
+            m.cancelMotion(1734);
+            int opposite=left?R2:L2;
+            m.down(opposite,1733,1733,0,false);
+            check(m.up(opposite,1733,1735,false)==opposite,
+                "motion cancel must not fence the other digital trigger");
+
             m=new GamepadCapture.Mixed(1750,L2,R2);
             m.sample(1751,0,0);
             m.down(key,1752,0,false);

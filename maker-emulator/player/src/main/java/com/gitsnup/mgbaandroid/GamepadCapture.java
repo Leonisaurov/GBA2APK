@@ -77,6 +77,7 @@ final class GamepadCapture {
         private final int leftKey,rightKey;
         private boolean ambiguous,committed;
         private long canceledLeftAt=Long.MIN_VALUE,canceledRightAt=Long.MIN_VALUE;
+        private long motionCanceledLeftAt=Long.MIN_VALUE,motionCanceledRightAt=Long.MIN_VALUE;
         Mixed(long cutoff,int leftKey,int rightKey){
             this.leftKey=leftKey;this.rightKey=rightKey;
             keys.reset(cutoff);
@@ -119,6 +120,10 @@ final class GamepadCapture {
         }
         void down(int code,long time,long eventTime,int repeats,boolean canceled){
             if(committed)return;
+            // The digital DOWN may arrive after its analog alias was canceled.
+            // Fence its physical start, not when Android delivered the event.
+            if(!canceled&&((code==leftKey&&time<=motionCanceledLeftAt)
+                ||(code==rightKey&&time<=motionCanceledRightAt)))return;
             fenceCanceledAlias(code,time,eventTime,canceled);
             keys.down(code,time,repeats,canceled);
             inspect();result(-1);
@@ -144,6 +149,8 @@ final class GamepadCapture {
             if(committed)return;
             int held=triggers.held();
             if(!triggers.cancel(time))return;
+            if((held&Trigger.LEFT)!=0)motionCanceledLeftAt=time;
+            if((held&Trigger.RIGHT)!=0)motionCanceledRightAt=time;
             int keySide=keys.key==leftKey?Trigger.LEFT:keys.key==rightKey?Trigger.RIGHT:0;
             // Android can report a trigger as an axis and a key. Canceling
             // the axis must not let the other lane commit that same press.

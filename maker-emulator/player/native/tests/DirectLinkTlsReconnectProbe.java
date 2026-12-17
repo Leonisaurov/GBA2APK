@@ -632,6 +632,32 @@ public final class DirectLinkTlsReconnectProbe {
                 check(!host.isClosed()&&!guest.isClosed()&&approvals.get()==initialApprovals+1
                         &&stateSave(cores[0])==5&&stateSave(cores[1])==5,"same wire and both save locks through guest menu");
                 readyFrames(owners,cores,pixels,solo);
+                // Guest is now in epoch two but no replacement native clock
+                // exists. Send an authentic-format old round over the same
+                // authorized stream, with a word distinguishable from either
+                // real native offer. Inspect the real queue without draining it.
+                int guestWord=read(cores[1],SIOMULTI0,2);
+                check(guestWord!=0x7f19&&(read(cores[1],IF,2)&IRQ)==0&&sent.secondWords==0
+                        &&answered.secondWords==0,"new epoch is idle before stale offer");
+                check(host.send(new DirectLanWire.Event(DirectLinkOwner.OFFER,1,1,0x7f19,0)),
+                        "send retired epoch offer on the retained TLS stream");
+                BlockingQueue<?> queued=incoming(guest);
+                end=System.nanoTime()+TimeUnit.SECONDS.toNanos(3);
+                boolean retiredOffered=false;
+                while(System.nanoTime()<end&&!retiredOffered){
+                    for(Object packet:queued.toArray()){
+                        DirectLanWire.Event offer=(DirectLanWire.Event)packet;
+                        if(offer.kind==DirectLinkOwner.OFFER&&offer.epoch==1&&offer.round==1&&offer.word==0x7f19)
+                            retiredOffered=true;
+                    }
+                    if(!retiredOffered)Thread.sleep(1);
+                }
+                check(retiredOffered,"retired offer reached the authenticated guest untouched");
+                check(owners[1].render(cores[1],0,pixels[1],now())!=DirectLinkOwner.SOLO&&queued.isEmpty()
+                        &&!host.isClosed()&&!guest.isClosed(),"guest consumes and drops the old epoch without unlinking");
+                check(read(cores[1],SIOMULTI0,2)==guestWord&&(read(cores[1],IF,2)&IRQ)==0
+                        &&answered.firstWords==1&&answered.secondWords==0,
+                        "no data, IRQ or reply may originate from the retired host offer");
                 end=System.nanoTime()+TimeUnit.SECONDS.toNanos(3);
                 while(System.nanoTime()<end){
                     stepMenuPair(owners,cores,pixels,1);
@@ -645,7 +671,7 @@ public final class DirectLinkTlsReconnectProbe {
                 owners[0].stopByUser();owners[1].stopByUser();
             }
             check(stateSave(cores[0])==0&&stateSave(cores[1])==0,"explicit unlink restores both local save operations");
-            System.out.println("PASS real TLS+JNI native guest menu departure/reentry: new guest word, fresh IRQs, retained approval");
+            System.out.println("PASS real TLS+JNI native guest departure/reentry: retired OFFER ignored; new word/IRQs on retained approval");
         }finally{
             for(int side=0;side<2;side++){
                 owners[side].stop();if(cores[side]!=0)close(cores[side]);
