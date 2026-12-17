@@ -490,7 +490,7 @@ public final class DirectLinkTlsReconnectProbe {
     private static final class SeenEpochs implements DirectLinkOwner.Channel {
         final DirectLinkOwner.Channel wire;
         final int kind;
-        boolean leftOldMode,readyAgain;
+        boolean leftOldMode,readyAgain,holdInbound;
         int firstWords,secondWords;
         SeenEpochs(DirectLanWire wire,int kind){this.wire=new DirectLanChannel(wire);this.kind=kind;}
         @Override public boolean send(DirectLinkOwner.Packet p){
@@ -506,7 +506,7 @@ public final class DirectLinkTlsReconnectProbe {
             }
             return true;
         }
-        @Override public DirectLinkOwner.Packet poll(){return wire.poll();}
+        @Override public DirectLinkOwner.Packet poll(){return holdInbound?null:wire.poll();}
         @Override public boolean isClosed(){return wire.isClosed();}
         @Override public void close(){wire.close();}
     }
@@ -678,6 +678,77 @@ public final class DirectLinkTlsReconnectProbe {
             }
         }
     }
+    /** Two games can reach their menus before either sees the peer's departure. */
+    private static void simultaneousMenuReentry(KeyManagerFactory keys,X509Certificate cert,
+                                                  ExecutorService workers,AtomicInteger approvals,
+                                                  String left,String right)throws Exception{
+        int initial=approvals.get();
+        long[] cores={open(left),open(right)};
+        DirectLinkOwner[] owners={new DirectLinkOwner(),new DirectLinkOwner()};
+        int[][] pixels={new int[LEN],new int[LEN]};
+        try{
+            check(cores[0]!=0&&cores[1]!=0,"open dual menu fixtures");
+            int[] solo={frameSolo(cores[0],0,pixels[0]),frameSolo(cores[1],0,pixels[1])};
+            DirectLanWire[] base=pair(keys,cert,workers,approvals);
+            try(DirectLanWire host=base[0];DirectLanWire guest=base[1]){
+                SeenEpochs[] scope={new SeenEpochs(host,DirectLinkOwner.OFFER),
+                        new SeenEpochs(guest,DirectLinkOwner.ANSWER)};
+                check(owners[0].start(cores[0],0,scope[0])&&owners[1].start(cores[1],1,scope[1]),
+                        "admit both native menu cores");
+                readyFrames(owners,cores,pixels,solo);
+                expectActualTransfer(owners,cores,pixels,0x1357);
+                for(SeenEpochs side:scope)side.holdInbound=true;
+                long until=System.nanoTime()+TimeUnit.SECONDS.toNanos(3);
+                while(System.nanoTime()<until){
+                    for(int side=0;side<2;side++)
+                        check(owners[side].render(cores[side],2,pixels[side],now())!=DirectLinkOwner.SOLO,
+                                "independent local departure must retain the approved cable");
+                    if(scope[0].leftOldMode&&scope[1].leftOldMode
+                            &&(read(cores[0],IF,2)&IRQ)==0&&(read(cores[1],IF,2)&IRQ)==0)break;
+                    Thread.sleep(1);
+                }
+                for(int side=0;side<2;side++)check(scope[side].leftOldMode&&!scope[side].readyAgain
+                        &&scope[side].firstWords==1&&scope[side].secondWords==0
+                        &&(read(cores[side],SIOCNT,2)&0x3000)==0&&(read(cores[side],IF,2)&IRQ)==0
+                        &&stateSave(cores[side])==5,"each game left MULTI independently, acknowledged IRQ, retained save lock");
+                for(DirectLanWire wire:base){
+                    BlockingQueue<?> queue=incoming(wire);
+                    until=System.nanoTime()+TimeUnit.SECONDS.toNanos(3);
+                    while(queue.size()<2&&System.nanoTime()<until)Thread.sleep(1);
+                    Object[] modes=queue.toArray();
+                    check(modes.length==2,"exactly two queued departure mode announcements");
+                    for(int at=0;at<2;at++){
+                        DirectLanWire.Event event=(DirectLanWire.Event)modes[at];
+                        check(event.kind==DirectLinkOwner.MODE&&event.epoch==at+1&&event.word==0,
+                                "each endpoint really sent old and new menu modes over TLS");
+                    }
+                }
+                for(SeenEpochs side:scope)side.holdInbound=false;
+                readyFrames(owners,cores,pixels,solo);
+                until=System.nanoTime()+TimeUnit.SECONDS.toNanos(3);
+                while(System.nanoTime()<until){
+                    stepMenuPair(owners,cores,pixels,1);
+                    if(finished(cores[0],SIOMULTI1,0x2469)&&finished(cores[1],SIOMULTI0,0x1358))break;
+                    Thread.sleep(1);
+                }
+                check(finished(cores[0],SIOMULTI1,0x2469)&&finished(cores[1],SIOMULTI0,0x1358)
+                        &&approvals.get()==initial+1&&!host.isClosed()&&!guest.isClosed(),
+                        "crossed departures converge on the same still-approved wire and exchange distinct native words");
+                for(int side=0;side<2;side++){
+                    check(scope[side].readyAgain&&scope[side].secondWords==1&&stateSave(cores[side])==5,
+                            "both games get exactly one new clock in epoch two");
+                    owners[side].stopByUser();
+                }
+            }
+            check(stateSave(cores[0])==0&&stateSave(cores[1])==0,"normal unlink restores both saves");
+            System.out.println("PASS TLS+JNI crossed native menu departures converge to one fresh clock on the same approved wire");
+        }finally{
+            for(int side=0;side<2;side++){
+                owners[side].stop();if(cores[side]!=0)close(cores[side]);
+            }
+        }
+    }
+
     /** Product Classic stream/adapter over a desktop byte carrier, not Android Bluetooth. */
     private static ClassicAsyncChannel[] classicPair(KeyManagerFactory keys,X509Certificate cert,
                                                        ExecutorService workers,AtomicInteger approvals)throws Exception{
@@ -1473,6 +1544,7 @@ public final class DirectLinkTlsReconnectProbe {
             hostCommitsBeforeGuest(keys,cert,workers,approvals,args[8],args[9]);
             voluntaryMenuReentry(keys,cert,workers,approvals,args[10],args[11]);
             guestMenuReentry(keys,cert,workers,approvals,args[26],args[29]);
+            simultaneousMenuReentry(keys,cert,workers,approvals,args[10],args[29]);
             voluntaryLanToClassic(keys,cert,workers,approvals,args[12],args[13]);
             classicReadyHalfClose(keys,cert,workers,approvals,args[16],args[17]);
             classicCutThenFreshLan(keys,cert,workers,approvals,args[16],args[17]);

@@ -10,19 +10,27 @@ final class PadRegistry {
     static final class Pad {
         final int id;
         final String descriptor,name;
-        Pad(int id,String descriptor,String name){this.id=id;this.descriptor=descriptor;this.name=label(name);}
+        private final String identityName;
+        Pad(int id,String descriptor,String name){
+            this.id=id;this.descriptor=descriptor;this.identityName=canonicalName(name);
+            this.name=label(identityName);
+        }
         boolean matchesCurrent(String descriptor,String reportedName){
-            return this.descriptor.equals(descriptor)&&name.equals(label(reportedName));
+            return this.descriptor.equals(descriptor)&&identityName.equals(canonicalName(reportedName));
         }
         boolean ownsEvent(int eventId,String descriptor,String reportedName){
             return id==eventId&&matchesCurrent(descriptor,reportedName);
         }
-        boolean same(Pad p){return p!=null&&id==p.id&&descriptor.equals(p.descriptor)&&name.equals(p.name);}
-        private static String label(String name){
+        boolean same(Pad p){return p!=null&&id==p.id&&descriptor.equals(p.descriptor)&&identityName.equals(p.identityName);}
+        private static String canonicalName(String name){
             String value=name==null?"":name.replaceAll("[\\p{Cc}\\p{Cf}\\p{Zl}\\p{Zp}]"," ").trim();
-            int n=value.codePointCount(0,value.length());
-            if(n>48)value=value.substring(0,value.offsetByCodePoints(0,48)).trim();
             return value.isEmpty()?"Mando":value;
+        }
+        private static String label(String value){
+            // The display limit must not turn two Android records into the
+            // same event owner before an InputDevice change callback arrives.
+            return value.codePointCount(0,value.length())>48
+                ?value.substring(0,value.offsetByCodePoints(0,48)).trim():value;
         }
     }
     private final Map<Integer,Pad> connected=new TreeMap<>();

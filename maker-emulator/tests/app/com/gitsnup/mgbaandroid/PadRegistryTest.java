@@ -31,6 +31,7 @@ public final class PadRegistryTest {
         PadRegistry.Pad renamed=new PadRegistry.Pad(7,"alpha","Current Pad");
         check(r.note(7,"alpha","Current Pad",()->r.refresh(Arrays.asList(renamed,b),-1))
             &&r.used(renamed)&&!r.owns(a));
+        clippedNamesDoNotAuthorizeStaleEvents();
         profileReconnect();
         inputBeforeAddCallback();
         check(a.matchesCurrent("alpha","Game Pad"));
@@ -41,6 +42,24 @@ public final class PadRegistryTest {
         check(!a.ownsEvent(7,"alpha","Retired Pad")&&!a.ownsEvent(9,"alpha","Game Pad")
             &&!a.ownsEvent(7,"different","Game Pad"));
         System.out.println("PASS HID registry labels, activity, duplicates, device change, removal, ID reuse and foreground rebuild; profile reuse, twin edit lock, released held and pending input");
+    }
+
+    private static void clippedNamesDoNotAuthorizeStaleEvents(){
+        PadRegistry r=new PadRegistry();
+        String prefix=String.join("",Collections.nCopies(5,"Controller "));
+        String former=prefix+"USB", current=prefix+"Bluetooth";
+        PadRegistry.Pad old=new PadRegistry.Pad(7,"reused",former);
+        PadRegistry.Pad newer=new PadRegistry.Pad(7,"reused",current);
+        check(old.name.equals(newer.name)&&old.name.codePointCount(0,old.name.length())==48);
+        r.refresh(Collections.singletonList(old),-1);
+        check(r.note(7,"reused",former)&&r.used(old));
+        if(old.ownsEvent(7,"reused",current))
+            throw new AssertionError("different HID name remained authorized because both labels were clipped");
+        check(r.note(7,"reused",current,()->r.refresh(Collections.singletonList(newer),-1)));
+        check(!r.owns(old)&&r.editable(newer)&&r.used(newer));
+        check(!r.note(7,"reused",former)&&r.used(newer));
+        check(!r.refresh(Collections.singletonList(new PadRegistry.Pad(7,"reused",current)),-1));
+        check(r.used(newer));
     }
 
     private static void profileReconnect(){
