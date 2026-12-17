@@ -140,9 +140,11 @@ fi
 # Short newer cross-component contract gate; no game-specific fixtures.
 if [[ $mode == core-contracts ]]; then
     node "$here/detached-arm-compare-shifter-stock.js" "$core"
+    node "$here/detached-arm-test-shifter-stock.js" "$core"
     node "$here/detached-thumb-conditional-branch-stock.js" "$core"
     node "$here/detached-thumb-sp-adjust-stock.js" "$core"
     oracle obj-live-flip-cpu-phase-mgba.c detached-obj-x-wrap-cpu-phase.js
     node "$here/detached-eeprom-page-readback.js" "$core"
+    node "$here/detached-dma-zero-count.js" "$core"
 fi
 printf 'PASS detached stock mGBA smoke: %s\n' "$mode"

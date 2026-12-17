@@ -121,9 +121,14 @@ del programa o modelo para comprobar que las pruebas distinguen errores.
 Esta comprobación no sustituye la matriz extendida y no mide tiempos exactos
 de bus, un juego completo ni Android.
 
-La comprobación corta también compara CMP/CMN ARM con Operand2 desplazado.
+La comprobación corta también compara CMP/CMN y TST/TEQ ARM con Operand2
+desplazado. Distingue banderas aritméticas y lógicas, y verifica que las
+instrucciones de comparación no escriben un registro de destino.
 Para diagnosticar, por separado, escrituras anchas hacia SRAM, ejecuta
 `node tools/tests/detached-sram-wide-bus-gap.js LIBRETRO_SO`. Confirma la
 coincidencia con escrituras de un byte y caracteriza diferencias de modelo
 en escrituras de 16/32 bits: no trata una diferencia conocida como paridad
 ni deduce el resultado de una SRAM física a partir del emulador.
+
+El límite de conteo DMA inmediato también se compara para canales 0–3,
+ancho de 16/32 bits y conteo bruto cero, sin inferir temporización física.
