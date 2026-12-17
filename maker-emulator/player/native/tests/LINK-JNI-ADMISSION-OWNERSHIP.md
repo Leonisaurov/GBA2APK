@@ -106,3 +106,14 @@ instructions, and then receive a fresh IRQ for round 2. Exactly one native
 OFFER and ANSWER per round pass through their ordinary wire adapters,
 even with identical payload words; the epoch, consent and save locks stay
 unchanged. This is host evidence, not a test of either Android or radio.
+
+The ordered guest-exit check also covers a clock that is already schedulable.
+The guest fixture changes its actual SIOMLT_SEND latch (B) while retaining
+MULTI. Fourteen same-epoch readiness messages, a real native OFFER and the
+following ordered MODE departure occupy one complete receive batch. The
+recipient must send the exact old-epoch ANSWER once, complete its word/IRQ, and
+only then retire the native generation and announce readiness in the new epoch
+on the same approved wire. The preceding deferred control uses the same shape
+without arming the guest: neither the word/IRQ nor the answer is invented.
+The departure announcement is a controlled transport input; neither witness
+claims actual radio behavior or that the parked sender committed the word.
