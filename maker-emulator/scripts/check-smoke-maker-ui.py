@@ -365,18 +365,45 @@ with patch.object(m.subprocess,"run",return_value=result):
     else: raise AssertionError("ADB stdout failure must be visible")
 print("PASS Maker host launcher: exact manifest, package-filtered component and bounded failure diagnostics")
 
-with patch.object(m,"adb",side_effect=["","Status: ok","First mGBA frame presented",
+assert m.player_focus_from_line(f"mCurrentFocus=Window{{abcd u0 {component}}}",component)=="exact generated Player"
+assert m.player_focus_from_line(f"mCurrentFocus=Window{{abcd u10 {component}}}",component)=="different window"
+assert m.player_focus_from_line(f"mCurrentFocus=Window{{abcd u0 wrong.{component}}}",component)=="different window"
+assert m.player_focus_from_line("mCurrentFocus=null",component)=="unavailable"
+with patch.object(m,"adb",side_effect=["", "123 124", "0", "123"]):
+    assert [m.player_pid(pkg) for _ in range(4)]==[None,None,None,"123"]
+with patch.object(m,"adb",side_effect=["","Status: ok","123","First mGBA frame presented",
+            "Misleading: First mGBA bitmap drawn on Android Canvas",
             "First mGBA bitmap drawn on Android Canvas"]) as adb, \
      patch.object(m,"resolve_player",return_value=component), \
      patch.object(m,"wait_for",side_effect=lambda description,probe,*_:
-         (assert_marker(probe) if "Canvas" in description else None)), \
+         (assert_marker(probe) if "Canvas" in description else probe())), \
      patch.object(m,"tone",return_value=lambda: True):
-    # Require actual Direct Canvas marker; the old SDL text must not count.
+    # Require exact Direct Canvas row for the exact child PID; reject SDL or substring.
     def assert_marker(probe):
-        assert probe() is False and probe() is True
+        assert probe() is False and probe() is False and probe() is True
     m.one_launch(pkg,"red")
     assert adb.call_args_list[1].args==("shell","am","start","-W","-n",component)
-    assert all(x.args==("logcat","-d","-s","MakerDirectProof:I") for x in adb.call_args_list[2:])
+    assert adb.call_args_list[2].args==("shell","pidof",pkg)
+    assert all(x.args==("logcat","-d","--pid","123","-v","raw","-s","MakerDirectProof:I") for x in adb.call_args_list[3:])
+with patch.object(m,"focus_line",return_value="mCurrentFocus=Window{abcd u0 another.pkg/.Act}"), \
+     patch.object(m,"player_pid",return_value=None), \
+     patch.object(m,"screenshot",return_value=SimpleNamespace(w=1920,h=1080,format=1,head=16,rgb=lambda x,y:(255,0,0))):
+    assert m.frame_diagnostic(component,"123")==("Player focus=different window; process=absent; "
+        "surface=1920x1080 RGBA_8888 header 16 center RGB [(255, 0, 0), (255, 0, 0), (255, 0, 0)]; "
+        "game rectangle=unavailable")
+host=ET.fromstring(f'<node package="{pkg}" bounds="[20,30][1900,1030]">'+''.join(
+    f'<node package="{pkg}" content-desc="{label}"/>' for label in
+    ("Controles táctiles","Menú del juego","Abrir trucos"))+'</node>')
+assert m.player_game_bounds([host],pkg,1920,1080)==(210,30,1500,1000)
+assert m.player_game_bounds([host,host],pkg,1920,1080) is None
+assert m.player_game_bounds([host],pkg,1920,1020) is None
+with patch.object(m,"focus_line",return_value=f"mCurrentFocus=Window{{abcd u0 {component}}}"), \
+     patch.object(m,"player_pid",return_value="123"),patch.object(m,"nodes",return_value=[host]), \
+     patch.object(m,"screenshot",return_value=SimpleNamespace(w=1920,h=1080,format=2,head=12,rgb=lambda x,y:(230,0,0) if x!=960 else (0,0,0))):
+    diagnostic=m.frame_diagnostic(component,"123")
+    assert "Player focus=exact generated Player; process=same" in diagnostic
+    assert "RGBX_8888 header 12" in diagnostic
+    assert "game rectangle=1500x1000 RGB candidates [20, 0, 0]/25" in diagnostic
 dims=dict(w=1000,h=600)
 with patch.object(m,"screenshot",return_value=SimpleNamespace(**dims,rgb=lambda x,y:(0,0,0))), \
      patch.object(m,"adb") as adb:

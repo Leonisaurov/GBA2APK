@@ -601,6 +601,57 @@ public final class DirectLinkTlsReconnectProbe {
             }
         }
     }
+    private static void guestMenuReentry(KeyManagerFactory keys,X509Certificate cert,
+                                          ExecutorService workers,AtomicInteger approvals,
+                                          String left,String right)throws Exception{
+        int initialApprovals=approvals.get();
+        long[] cores={open(left),open(right)};
+        DirectLinkOwner[] owners={new DirectLinkOwner(),new DirectLinkOwner()};
+        int[][] pixels={new int[LEN],new int[LEN]};
+        try{
+            check(cores[0]!=0&&cores[1]!=0,"open authored guest menu fixtures");
+            int[] solo={frameSolo(cores[0],0,pixels[0]),frameSolo(cores[1],0,pixels[1])};
+            DirectLanWire[] pair=pair(keys,cert,workers,approvals);
+            try(DirectLanWire host=pair[0];DirectLanWire guest=pair[1]){
+                SeenEpochs sent=new SeenEpochs(host,DirectLinkOwner.OFFER), answered=new SeenEpochs(guest,DirectLinkOwner.ANSWER);
+                check(owners[0].start(cores[0],0,sent)&&owners[1].start(cores[1],1,answered),"admit guest menu cores");
+                readyFrames(owners,cores,pixels,solo);
+                expectActualTransfer(owners,cores,pixels,0x1357);
+                check(sent.firstWords==1&&answered.firstWords==1,"first real transfer exactly once");
+                long end=System.nanoTime()+TimeUnit.SECONDS.toNanos(3);
+                while(System.nanoTime()<end){
+                    check(owners[0].render(cores[0],2,pixels[0],now())!=DirectLinkOwner.SOLO,"host remains linked");
+                    check(owners[1].render(cores[1],2,pixels[1],now())!=DirectLinkOwner.SOLO,"guest remains linked");
+                    if(answered.leftOldMode&&sent.readyAgain&&(read(cores[1],IF,2)&IRQ)==0&&(read(cores[0],IF,2)&IRQ)==0)break;
+                    Thread.sleep(1);
+                }
+                check(answered.leftOldMode&&sent.readyAgain&&!answered.readyAgain
+                        &&(read(cores[0],SIOCNT,2)&0x3000)==0x2000&&(read(cores[1],SIOCNT,2)&0x3000)==0
+                        &&(read(cores[1],IF,2)&IRQ)==0&&(read(cores[0],IF,2)&IRQ)==0,
+                        "actual guest mode departure must preserve the host mode and retire the old IRQs");
+                check(!host.isClosed()&&!guest.isClosed()&&approvals.get()==initialApprovals+1
+                        &&stateSave(cores[0])==5&&stateSave(cores[1])==5,"same wire and both save locks through guest menu");
+                readyFrames(owners,cores,pixels,solo);
+                end=System.nanoTime()+TimeUnit.SECONDS.toNanos(3);
+                while(System.nanoTime()<end){
+                    stepMenuPair(owners,cores,pixels,1);
+                    if(finished(cores[0],SIOMULTI1,0x2469)&&finished(cores[1],SIOMULTI0,0x1357))break;
+                    Thread.sleep(1);
+                }
+                check(finished(cores[0],SIOMULTI1,0x2469)&&finished(cores[1],SIOMULTI0,0x1357)
+                        &&answered.readyAgain&&sent.secondWords==1&&answered.secondWords==1
+                        &&!host.isClosed()&&!guest.isClosed()&&approvals.get()==initialApprovals+1,
+                        "actual guest return emits one fresh answer and IRQ per core on same authorized wire");
+                owners[0].stopByUser();owners[1].stopByUser();
+            }
+            check(stateSave(cores[0])==0&&stateSave(cores[1])==0,"explicit unlink restores both local save operations");
+            System.out.println("PASS real TLS+JNI native guest menu departure/reentry: new guest word, fresh IRQs, retained approval");
+        }finally{
+            for(int side=0;side<2;side++){
+                owners[side].stop();if(cores[side]!=0)close(cores[side]);
+            }
+        }
+    }
     /** Product Classic stream/adapter over a desktop byte carrier, not Android Bluetooth. */
     private static ClassicAsyncChannel[] classicPair(KeyManagerFactory keys,X509Certificate cert,
                                                        ExecutorService workers,AtomicInteger approvals)throws Exception{
@@ -1302,6 +1353,7 @@ public final class DirectLinkTlsReconnectProbe {
             interruptedTransferThenFreshClock(keys,cert,workers,approvals,args[6],args[7],true);
             hostCommitsBeforeGuest(keys,cert,workers,approvals,args[8],args[9]);
             voluntaryMenuReentry(keys,cert,workers,approvals,args[10],args[11]);
+            guestMenuReentry(keys,cert,workers,approvals,args[26],args[29]);
             voluntaryLanToClassic(keys,cert,workers,approvals,args[12],args[13]);
             classicReadyHalfClose(keys,cert,workers,approvals,args[16],args[17]);
             classicCutThenFreshLan(keys,cert,workers,approvals,args[16],args[17]);

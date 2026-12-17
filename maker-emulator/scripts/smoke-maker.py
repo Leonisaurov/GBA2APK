@@ -413,6 +413,7 @@ class Screen:
     def __init__(self,raw):
         if len(raw)<12: raise RuntimeError("invalid raw screencap")
         self.w,self.h,fmt=struct.unpack_from("<III",raw)
+        self.format=fmt
         self.stride={1:4,2:4,3:3}.get(fmt)
         if not self.stride or not (1<=self.w<=8192 and 1<=self.h<=8192):
             raise RuntimeError(f"unsupported screencap {self.w}x{self.h} format {fmt}")
@@ -463,14 +464,79 @@ def resolve_player(pkg):
         raise RuntimeError(f"Expected launcher {expected}, got {reply.strip()[-600:]!r}")
     return expected
 
+def player_pid(pkg):
+    words=adb("shell","pidof",pkg,check=False,timeout=6).split()
+    return words[0] if len(words)==1 and re.fullmatch(r"[1-9][0-9]{0,9}",words[0]) else None
+
+def player_focus_from_line(line,component):
+    if re.fullmatch(r"mCurrentFocus=Window\{[0-9a-fA-F]+ u0 "+re.escape(component)+r"\}",line):
+        return "exact generated Player"
+    if not line or line=="mCurrentFocus=null":
+        return "unavailable"
+    return "different window"
+
+def player_game_bounds(rows,pkg,width,height):
+    # Display is the one accessibility host whose virtual toolbar provides
+    # both actions. Reject clipping/ambiguity rather than guessing a crop.
+    hosts=[]
+    for host in rows:
+        if host.get("package")!=pkg: continue
+        actions={child.get("content-desc") for child in host.findall("./node") if child.get("package")==pkg}
+        if {"Controles táctiles","Menú del juego","Abrir trucos"} <= actions: hosts.append(host)
+    if len(hosts)!=1: return None
+    m=re.fullmatch(r"\[(\d+),(\d+)\]\[(\d+),(\d+)\]",hosts[0].get("bounds",""))
+    if not m: return None
+    x,y,X,Y=map(int,m.groups())
+    if not (0<=x<X<=width and 0<=y<Y<=height and min(X-x,Y-y)>=40): return None
+    scale=min((X-x)/240,(Y-y)/160)
+    w,h=int(240*scale),int(160*scale)
+    return x+(X-x-w)//2,y+(Y-y-h)//2,w,h
+
+def frame_diagnostic(component,pid):
+    # Disposable fixture only: emit a bounded evidence summary, never a screenshot
+    # or the name of another app occupying the display.
+    try: focus=player_focus_from_line(focus_line(),component)
+    except UI_ERRORS: focus="unavailable"
+    pkg=component.partition("/")[0]
+    try:
+        shot=screenshot()
+        colors=[shot.rgb(shot.w//2+dx,shot.h//2+dy) for dx,dy in
+                ((-8,-8),(0,0),(8,8))]
+        layout={1:"RGBA_8888",2:"RGBX_8888",3:"RGB_888"}.get(shot.format,"unknown")
+        surface=f"{shot.w}x{shot.h} {layout} header {shot.head} center RGB {colors}"
+        crop="unavailable"
+        if focus=="exact generated Player":
+            try:
+                bounds=player_game_bounds(nodes(),pkg,shot.w,shot.h)
+                if bounds and player_focus_from_line(focus_line(),component)==focus:
+                    x,y,w,h=bounds
+                    points=[shot.rgb(x+w*i//6,y+h*j//6) for i in range(1,6) for j in range(1,6)]
+                    counts=[sum(p[channel]>175 and all(p[k]<55 for k in range(3) if k!=channel)
+                                for p in points) for channel in range(3)]
+                    crop=f"{w}x{h} RGB candidates {counts}/25"
+            except UI_ERRORS: pass
+        surface+=f"; game rectangle={crop}"
+    except UI_ERRORS: surface="unavailable"
+    try:
+        active=player_pid(pkg)
+        process="same" if pid and active==pid else "replacement" if active else "absent"
+    except UI_ERRORS: process="unavailable"
+    return f"Player focus={focus}; process={process}; surface={surface}"
+
 def one_launch(pkg, kind):
     component=resolve_player(pkg)
     adb("logcat","-c")
     msg=adb("shell","am","start","-W","-n",component)
     if "Error" in msg: raise RuntimeError(msg)
+    pid=wait_for("exact generated Player process",lambda:player_pid(pkg))
+    marker="First mGBA bitmap drawn on Android Canvas"
     wait_for("first mGBA frame drawn by the Player Canvas",
-        lambda:"First mGBA bitmap drawn on Android Canvas" in adb("logcat","-d","-s","MakerDirectProof:I"))
-    wait_for(f"{kind} SRAM-backed framebuffer",tone(kind))
+        lambda:marker in adb("logcat","-d","--pid",pid,"-v","raw","-s","MakerDirectProof:I").splitlines())
+    print(f"MAKER_CANDIDATE_ANDROID_PLAYER_CANVAS_{kind.upper()}_PID_OK",flush=True)
+    try:
+        wait_for(f"{kind} SRAM-backed framebuffer",tone(kind))
+    except RuntimeError as failure:
+        raise RuntimeError(f"{failure}; {frame_diagnostic(component,pid)}") from failure
 
 def run(args):
     if os.environ.get("MAKER_TEST_SILENT")=="1":
