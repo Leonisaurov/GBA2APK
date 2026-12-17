@@ -223,3 +223,23 @@ sprite semitransparente se usan solo los 15 bits RGB: el negro con bit
 15 activo no se vuelve transparente. Un modelo que interpreta ese bit
 como transparencia falla en todos los cuadros. Stock mGBA y Java, sin
 cartucho tras traducir, se comparan píxel por píxel con el modelo correcto.
+
+`tools/tests/check-affine-bitmap-overflow-mgba.sh MGBASRC MGBABUILD`
+contrasta 128 cuadros sintéticos del bit de desbordamiento de BG2.
+La misma clase de escritura ARM o Thumb, durante el dibujo o HBlank,
+cambia el recorte a repetición en el fondo afín con mosaicos (modo 2).
+En cambio, el bit es legible pero no cambia el recorte de los bitmaps
+(modos 3, 4 y 5). Se comprueban los bordes por ambos lados de cada eje,
+las dos páginas cuando se admiten y ambos sentidos de escritura. El
+modelo que intercambia las reglas de ambos tipos de fondo no coincide
+con ningún cuadro. Se borra el cartucho sintético antes de ejecutar el
+Java; no se mide el ciclo real de hardware.
+
+`detached-thumb-address-formation-stock.js` cubre los dos orígenes
+del formato Thumb 12, los ocho registros de destino, ambas alineaciones
+del código y cinco desplazamientos, incluidos los extremos. En 320
+casos fríos, verifica que PC se redondee tras sumar cuatro, que SP
+conserve sus bits bajos incluso tras desbordar 32 bits, y que no se
+alteren SP, NZCV ni otros registros. Una mutación del bit selector
+cambia solo el resultado previsto. El modelo independiente coincide
+con mGBA y con Java tras borrar la ROM sintética.
