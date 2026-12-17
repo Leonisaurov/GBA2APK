@@ -165,19 +165,49 @@ with patch.object(m,"adb") as adb:
     check_raises(RuntimeError,lambda:m.stage_download(data,dest+"; id"))
     assert not adb.called
 
-with patch.object(m,"adb",side_effect=["1","1","35","",""]), \
-     patch.object(m,"require_guest_phase") as phases,patch.object(m,"guest_radio_observation",return_value="off"):
-    with redirect_stdout(io.StringIO()) as marker:
-        m.prepare_guest()
-    assert marker.getvalue().splitlines()==[
-        "MAKER_CANDIDATE_GUEST_RADIOS_OFF","MAKER_CANDIDATE_GUEST_DOWNLOADS_READY"]
-    assert [a.args[:3] for a in phases.call_args_list]==[
-        ("Guest radios",m.guest_radio_observation,"off"),("Guest Downloads",m.guest_downloads_observation,"ready")]
-with patch.object(m,"adb",side_effect=["1","1","35","",""]), \
-     patch.object(m,"require_guest_phase"),patch.object(m,"guest_radio_observation",return_value="airplane mode not verified"):
-    with redirect_stdout(io.StringIO()) as marker:
-        check_raises(RuntimeError,m.prepare_guest)
-    assert "DOWNLOADS_READY" not in marker.getvalue()
+for private in (False,True):
+    readiness=("Guest private SAF user",m.private_guest_observation,"ready") if private else (
+        "Guest Downloads",m.guest_downloads_observation,"ready")
+    with patch.object(m,"adb",side_effect=["1","1","35","","","",""]) as adb, \
+            patch.object(m,"require_guest_phase") as phases,redirect_stdout(io.StringIO()) as marker:
+        m.prepare_guest(private)
+        assert marker.getvalue().splitlines()==[
+            "MAKER_CANDIDATE_GUEST_RADIOS_OFF",
+            "MAKER_CANDIDATE_GUEST_PRIVATE_SAF_USER_READY" if private else "MAKER_CANDIDATE_GUEST_DOWNLOADS_READY"]
+        assert [a.args[:3] for a in phases.call_args_list]==[
+            ("Guest radios before user/storage readiness",m.guest_radio_observation,"off"),readiness,
+            ("Guest radios after user/storage readiness",m.guest_radio_observation,"off")]
+        assert phases.call_args.kwargs=={"consecutive":2}
+        assert [a.args for a in adb.call_args_list[3:]]==[
+            ("shell","cmd","connectivity","airplane-mode","enable"),
+            ("shell","svc","wifi","disable")]*2
+    with patch.object(m,"adb",side_effect=["1","1","35","","","",""]), \
+            patch.object(m,"require_guest_phase",side_effect=[None,None,RuntimeError("Wi-Fi status unavailable")]), \
+            redirect_stdout(io.StringIO()) as marker:
+        check_raises(RuntimeError,lambda:m.prepare_guest(private))
+        assert not marker.getvalue()
+
+for sequence,seconds,accepted,witness in (
+    (["off","Wi-Fi status unavailable","off","off"],20,True,4),
+    (["off","Wi-Fi off not verified","off"],8,False,3),
+    (["airplane mode not verified"]*3,8,False,3),
+):
+    class Clock:
+        now=0
+        def monotonic(self):return self.now
+        def sleep(self,amount):self.now+=amount
+    clock=Clock()
+    observed=iter(sequence)
+    steps=[]
+    def radio():
+        value=next(observed)
+        steps.append(value)
+        return value
+    with patch.object(m,"time",clock):
+        def check():m.require_guest_phase("Guest radios",radio,"off",seconds,consecutive=2)
+        if accepted:check()
+        else:check_raises(RuntimeError,check)
+    assert len(steps)==witness
 print("PASS Maker preflight: radio and unlocked Downloads checks, exact fixture and fail-closed readback")
 
 import zipfile
@@ -228,14 +258,6 @@ with tempfile.TemporaryDirectory() as storage:
     with zipfile.ZipFile(exported,"w") as z:z.writestr("assets/not-a-game.gba",data)
     check_raises(RuntimeError,lambda:m.verify_export_rom(exported,data))
 
-with patch.object(m,"adb",side_effect=["1","1","35","",""]), \
-        patch.object(m,"require_guest_phase") as phases,patch.object(m,"guest_radio_observation",return_value="off"):
-    with redirect_stdout(io.StringIO()) as output:
-        m.prepare_guest(True)
-    assert "PRIVATE_SAF_USER_READY" in output.getvalue() and "DOWNLOADS" not in output.getvalue()
-    assert [a.args[:3] for a in phases.call_args_list]==[
-        ("Guest radios",m.guest_radio_observation,"off"),
-        ("Guest private SAF user",m.private_guest_observation,"ready")]
 with patch.object(m,"nodes",return_value=[node(m.DOCUMENTS[0],text=m.FIXTURE_ROOT)]) as fresh, \
      patch.object(m,"picker_owner",return_value=m.DOCUMENTS[0]) as owner:
     route=m.picker_controls(("missing",lambda a:False),

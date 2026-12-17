@@ -97,15 +97,20 @@ def guest_downloads_observation():
         "CLEANUP":"Downloads probe cleanup unavailable",
     }.get(result,"Downloads round-trip mismatch")
 
-def require_guest_phase(label, probe, wanted, seconds):
+def require_guest_phase(label, probe, wanted, seconds, *, consecutive=1):
     end=time.monotonic()+seconds
     observed="not checked"
+    streak=0
     while time.monotonic()<end:
         observed=probe()
-        if observed==wanted:
+        streak=streak+1 if observed==wanted else 0
+        remaining=end-time.monotonic()
+        if remaining<=0:
+            break
+        if streak>=consecutive:
             return
-        time.sleep(3)
-    raise RuntimeError(f"{label}: {observed}")
+        time.sleep(min(3,remaining))
+    raise RuntimeError(f"{label}: {observed} ({streak}/{consecutive} consecutive checks)")
 
 def private_guest_observation():
     try:
@@ -120,20 +125,28 @@ def prepare_guest(private_saf=False):
         or adb("shell","getprop","sys.boot_completed",timeout=8).strip()!="1"
         or adb("shell","getprop","ro.build.version.sdk",timeout=8).strip()!="35"):
         raise RuntimeError("Expected a booted disposable AOSP 35 emulator")
+    disable_guest_radios()
+    require_guest_phase("Guest radios before user/storage readiness",guest_radio_observation,"off",60)
+    if private_saf:
+        label="Guest private SAF user"
+        probe=private_guest_observation
+        marker="MAKER_CANDIDATE_GUEST_PRIVATE_SAF_USER_READY"
+    else:
+        label="Guest Downloads"
+        probe=guest_downloads_observation
+        marker="MAKER_CANDIDATE_GUEST_DOWNLOADS_READY"
+    require_guest_phase(label,probe,"ready",60)
+    # Unlock can race with asynchronous guest radio service updates. Ask
+    # for off again once, then require a fresh stable pair before staging.
+    disable_guest_radios()
+    require_guest_phase("Guest radios after user/storage readiness",guest_radio_observation,
+                        "off",45,consecutive=2)
+    print("MAKER_CANDIDATE_GUEST_RADIOS_OFF",flush=True)
+    print(marker,flush=True)
+
+def disable_guest_radios():
     adb("shell","cmd","connectivity","airplane-mode","enable",timeout=15)
     adb("shell","svc","wifi","disable",timeout=15)
-    require_guest_phase("Guest radios",guest_radio_observation,"off",60)
-    print("MAKER_CANDIDATE_GUEST_RADIOS_OFF",flush=True)
-    if private_saf:
-        require_guest_phase("Guest private SAF user",private_guest_observation,"ready",60)
-        if guest_radio_observation()!="off":
-            raise RuntimeError("Guest radios no longer verified off after unlock")
-        print("MAKER_CANDIDATE_GUEST_PRIVATE_SAF_USER_READY",flush=True)
-        return
-    require_guest_phase("Guest Downloads",guest_downloads_observation,"ready",60)
-    if guest_radio_observation()!="off":
-        raise RuntimeError("Guest radios no longer verified off after storage became ready")
-    print("MAKER_CANDIDATE_GUEST_DOWNLOADS_READY",flush=True)
 
 def stage_download(data, dest):
     if not re.fullmatch(r"/sdcard/Download/MakerBattery[0-9a-f]{10}\.gba",dest):
@@ -447,8 +460,9 @@ def run(args):
         raise RuntimeError("Must run on a disposable AVD, never on a phone")
     if adb("shell","getprop","sys.boot_completed").strip()!="1":
         raise RuntimeError("AVD not booted")
-    if guest_radio_observation()!="off":
-        raise RuntimeError("Guest radios not verified off before staging the ROM")
+    radio_status=guest_radio_observation()
+    if radio_status!="off":
+        raise RuntimeError(f"Guest radios not verified off before staging the ROM: {radio_status}")
     # No account, no user ROM, no testing on a device with an existing package.
     with tempfile.TemporaryDirectory(prefix="maker-device-smoke-") as raw:
         tmp=Path(raw)
