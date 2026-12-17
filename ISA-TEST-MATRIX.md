@@ -150,6 +150,15 @@ bytes en lugar de cuatro. WRAM lee la palabra alineada; SRAM lee el byte
 de la dirección original y lo replica. La prueba de mGBA inspecciona el
 destino cargado, no la tubería posterior del POP vacío.
 
+`detached-thumb-carry-arithmetic-stock.js` comprueba 240 casos de ADC y
+SBC Thumb desde arranque frío en dos alineaciones. Entre ambos valores
+de C inicial, pares en los límites de 32 bits y operandos que comparten
+registro, contrasta resultado, registros conservados, NZCV y las ramas
+de C/Z/V con mGBA y un modelo entero independiente. Cambiar un solo bit
+del C inicial modifica solo el resultado y los consumidores esperados
+de un caso. La prueba ejecuta Java después de eliminar la ROM sintética;
+no exige ciclos exactos ni mide hardware.
+
 `detached-thumb-high-cmp-stock.js` verifica 120 comparaciones Thumb con
 registros altos en dos disposiciones desde arranque frío. Usa PC como
 operando izquierdo y derecho, comprueba NZCV y tres ramas consumidoras,
@@ -163,3 +172,13 @@ intervalo horizontal. El modelo comprueba qué sprite gana el empate por
 índice OAM y que sus píxeles transparentes no tapen el sprite de atrás.
 Invertir el desempate invalida los cuadros esperados. No mide el ciclo
 exacto en hardware ni modifica el código de dibujo.
+
+`tools/tests/check-obj-shape-size-mgba.sh MGBASRC MGBABUILD` comprueba
+los 12 tamaños y formas legales de sprites regulares en 384 cuadros
+sintéticos. Dos sitios reubicados traducen escrituras ARM/Thumb en los
+atributos OAM durante el dibujo o el intervalo horizontal. El modelo
+independiente comprueba el paso entre filas de mosaicos en modo 1D y el
+recorte parcial al cruzar el origen izquierdo. El Java se ejecuta después
+de borrar el cartucho sintético. Permutar ancho y alto invalida al menos
+64 cuadros por atributo y disposición. No mide ciclos en hardware ni
+cambia el código de producción.
