@@ -41,6 +41,15 @@ IRQ while keeping the approved connection and Link save lock. Unlike a
 carrier cut, the voluntary protocol notice does not invalidate the earlier
 completed exchange. This case does not model a physical cable or radio.
 
+The reciprocal guarded-guest fixture queues a genuine native OFFER then
+a scheduled MODE departure on the same authenticated batch. Its SEND latch
+was set before admission, so native accepts but defers the OFFER (phase 1),
+unlike an already-started clock. The guest must not emit an ANSWER, latch
+the remote word or raise serial IRQ. It keeps the approved wire and save
+lock, resumes frames and announces only the next epoch. The host is not
+rendered during this boundary, and stays parked without consuming a reply.
+
+
 A separate ownership check opens an authored idle MULTI cartridge and runs its
 first frame as solo. The guest attachment must assert RCNT.SI without changing
 the other RCNT bits. Voluntarily closing the guest while the game remains in

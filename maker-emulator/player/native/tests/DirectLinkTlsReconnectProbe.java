@@ -174,6 +174,112 @@ public final class DirectLinkTlsReconnectProbe {
         }
     }
 
+    private static BlockingQueue<?> incoming(DirectLanWire wire)throws Exception {
+        Field field=DirectLanWire.class.getDeclaredField("incoming");
+        field.setAccessible(true);
+        return (BlockingQueue<?>)field.get(wire);
+    }
+
+    private static final class GuestCompletionWitness implements DirectLinkOwner.Core {
+        final DirectLinkOwner.Core real=DirectLinkNative.API;
+        boolean completedBeforeReset, answered;
+        int cancellations, offers, firstAcceptedPhase=-1;
+        public int begin(long c,long g,int r){return real.begin(c,g,r);}
+        public boolean multi(long c){return real.multi(c);}
+        public boolean peer(long c,long g,boolean m){return real.peer(c,g,m);}
+        public int transfer(long c){return real.transfer(c);}
+        public boolean take(long c,long[] e){
+            boolean taken=real.take(c,e);
+            if(taken&&e[3]==DirectLinkOwner.ANSWER)answered=true;
+            return taken;
+        }
+        public boolean accept(long c,long g,DirectLinkOwner.Packet packet){
+            boolean accepted=real.accept(c,g,packet);
+            if(accepted&&packet.kind==DirectLinkOwner.OFFER){
+                offers++;
+                if(firstAcceptedPhase<0)firstAcceptedPhase=real.transfer(c);
+            }
+            return accepted;
+        }
+        public long work(long c,int keys,int budget,int[] pixels){return real.work(c,keys,budget,pixels);}
+        public void cancel(long c){
+            if(cancellations++==0)completedBeforeReset=finished(c,SIOMULTI0,0x1357);
+            real.cancel(c);
+        }
+    }
+
+    // The guest SEND latch was set before link admission. Its guarded first
+    // OFFER is accepted but deferred, not a pending/completable clock.
+    private static void orderedExitAfterDeferredOffer(KeyManagerFactory keys,X509Certificate cert,
+                                             ExecutorService workers,AtomicInteger approvals,
+                                             String left,String right)throws Exception{
+        int before=approvals.get();
+        long[] cores={open(left),open(right)};
+        GuestCompletionWitness witness=new GuestCompletionWitness();
+        DirectLinkOwner[] owners={new DirectLinkOwner(),new DirectLinkOwner(witness)};
+        int[][] pixels={new int[LEN],new int[LEN]};
+        try{
+            check(cores[0]!=0&&cores[1]!=0,"open ordered-offer carts");
+            int[] solo={frameSolo(cores[0],0,pixels[0]),frameSolo(cores[1],0,pixels[1])};
+            DirectLanWire[] pair=pair(keys,cert,workers,approvals);
+            try(DirectLanWire host=pair[0];DirectLanWire guest=pair[1]){
+                start(owners,cores,pair);
+                readyFrames(owners,cores,pixels,solo);
+                BlockingQueue<?> guestRx=incoming(guest);
+                long until=System.nanoTime()+TimeUnit.SECONDS.toNanos(2);
+                while(guestRx.isEmpty()&&System.nanoTime()<until){
+                    check(owners[0].render(cores[0],1,pixels[0],now())!=DirectLinkOwner.SOLO,
+                            "host must park behind the native offer");
+                    Thread.sleep(1);
+                }
+                check(guestRx.peek() instanceof DirectLanWire.Event,"no real native offer");
+                DirectLanWire.Event offer=(DirectLanWire.Event)guestRx.peek();
+                check(offer.kind==DirectLinkOwner.OFFER&&offer.epoch==1&&offer.round==1
+                        &&offer.word==0x1357&&offer.baud==0,"wrong pending guest clock");
+                long frozen=cycles(cores[0]); // host is intentionally not rendered again
+                check(host.send(new DirectLanWire.Event(DirectLinkOwner.MODE,1,0,0,0)),
+                        "schedule ordered host menu departure");
+                until=System.nanoTime()+TimeUnit.SECONDS.toNanos(1);
+                while(guestRx.size()<2&&System.nanoTime()<until)Thread.sleep(1);
+                Object[] batch=guestRx.toArray();
+                check(batch.length==2&&batch[0]==offer&&batch[1] instanceof DirectLanWire.Event,
+                        "offer and peer departure must be resident in a single receive batch");
+                DirectLanWire.Event exit=(DirectLanWire.Event)batch[1];
+                check(exit.kind==DirectLinkOwner.MODE&&exit.epoch==1&&exit.word==0,"wrong departure");
+
+                BlockingQueue<?> hostRx=incoming(host);
+                int shown=-1;
+                until=System.nanoTime()+TimeUnit.SECONDS.toNanos(2);
+                while(System.nanoTime()<until){
+                    int frame=owners[1].render(cores[1],0,pixels[1],now());
+                    check(frame!=DirectLinkOwner.SOLO,"ordered peer departure must retain the guest wire");
+                    if(frame>=0)shown=frame;
+                    if(shown>=0&&hostRx.size()>=1)break;
+                    Thread.sleep(1);
+                }
+                Object[] returned=hostRx.toArray();
+                check(witness.offers==1&&witness.firstAcceptedPhase==1&&witness.cancellations==1
+                        &&!witness.completedBeforeReset&&!witness.answered,
+                        "guarded native offer must stay deferred, with no answer or commit");
+                check(shown>=0&&returned.length==1,"guest must resume frames and send only the next epoch");
+                DirectLanWire.Event mode=(DirectLanWire.Event)returned[0];
+                check(mode.kind==DirectLinkOwner.MODE&&mode.epoch==2&&mode.word==1,
+                        "guest failed to announce the new epoch without stale reply");
+                check((read(cores[1],IF,2)&IRQ)==0&&read(cores[1],SIOMULTI0,2)!=0x1357,
+                        "guest must not fabricate a word or IRQ for the deferred offer");
+                check((read(cores[0],SIOCNT,2)&0x80)!=0&&(read(cores[0],IF,2)&IRQ)==0
+                        &&cycles(cores[0])==frozen,"parked host must not advance or consume the answer");
+                check(!host.isClosed()&&!guest.isClosed()&&approvals.get()==before+1&&stateSave(cores[1])==5,
+                        "ordered departure must retain the authenticated guest session and save lock");
+                System.out.println("PASS real TLS+JNI ordered deferred offer and peer departure: no word, IRQ, or reply; next epoch retains the approved wire");
+            }
+        }finally{
+            for(int side=0;side<2;side++){
+                owners[side].stop();if(cores[side]!=0)close(cores[side]);
+            }
+        }
+    }
+
     private static void interruptedTransferThenFreshClock(KeyManagerFactory keys,X509Certificate cert,
                                                           ExecutorService workers,AtomicInteger approvals,
                                                           String left,String right,boolean lateCut)throws Exception{
@@ -1177,6 +1283,7 @@ public final class DirectLinkTlsReconnectProbe {
             silentPeerDeadline(keys,cert,workers,approvals,args[18],args[19],true);
             queuedAnswerAtDeadline(keys,cert,workers,approvals,args[20],args[21]);
             orderedExitAfterAnswer(keys,cert,workers,approvals,args[22],args[23]);
+            orderedExitAfterDeferredOffer(keys,cert,workers,approvals,args[22],args[23]);
             refuseSecondWireWhileClockParked(keys,cert,workers,approvals,args[24],args[25]);
             localUnlinkWithQueuedAnswer(keys,cert,workers,approvals,args[22],args[23]);
             consecutiveNativeClocks(keys,cert,workers,approvals,args[26],args[27]);
