@@ -141,6 +141,7 @@ fi
 if [[ $mode == core-contracts ]]; then
     node "$here/detached-arm-compare-shifter-stock.js" "$core"
     node "$here/detached-arm-test-shifter-stock.js" "$core"
+    node "$here/detached-arm-block-alias-stock.js" "$core"
     node "$here/detached-thumb-conditional-branch-stock.js" "$core"
     node "$here/detached-thumb-sp-adjust-stock.js" "$core"
     node "$here/detached-thumb-multiple-base-stock.js" "$core"

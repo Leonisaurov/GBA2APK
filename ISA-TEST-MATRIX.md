@@ -150,6 +150,19 @@ bytes en lugar de cuatro. WRAM lee la palabra alineada; SRAM lee el byte
 de la dirección original y lo replica. La prueba de mGBA inspecciona el
 destino cargado, no la tubería posterior del POP vacío.
 
+`detached-arm-block-alias-stock.js` verifica 256 LDM/STM ARM en frío,
+con los cuatro modos de direccionamiento, W activado/desactivado y base
+alineada o desalineada en EWRAM/IWRAM. Cruza la base ausente o presente
+como primer, segundo o tercer registro. Compara 3.328 observaciones por
+motor. En 32 casos STM con W y base no inicial, Java almacena la base
+actualizada y mGBA la previa; ambos actualizan el registro. La prueba
+exige ese contraste concreto, que se explica por el bucle de almacén
+antes del writeback en mGBA. El [manual ARM7TDMI DDI 0029E](https://blogs.igalia.com/aboya/files/2025/08/ARM7TDMI-Manual-1995.pdf)
+describe el valor actualizado cuando la base no es el primer registro;
+esta prueba no mide una consola física.
+Al desactivar W en una sola instrucción desaparece esa discrepancia sin
+alterar otros casos. Java ejecuta después de borrar la ROM sintética.
+
 `detached-thumb-register-transfer-stock.js` contrasta las ocho cargas y
 escrituras Thumb con desplazamiento de registro: palabra, byte, media
 palabra y cargas con signo. En 384 casos fríos se cruzan dos alineaciones
@@ -201,3 +214,12 @@ textura no cambia; el centro de la caja transformada sí. El modelo que
 mantiene fijo ese centro falla en los 192 casos. Stock mGBA y Java, tras
 borrar el cartucho sintético, coinciden con el modelo correcto píxel por
 píxel. No se mide el ciclo de escritura exacto en hardware.
+
+`tools/tests/check-bitmap-direct-msb-mgba.sh MGBASRC MGBABUILD` comprueba
+96 cuadros de color directo, en modo 3 y en las dos páginas del modo 5.
+Las escrituras ARM y Thumb cambian un píxel durante el dibujo o HBlank;
+la lectura de VRAM conserva los 16 bits. Al dibujar y mezclar con un
+sprite semitransparente se usan solo los 15 bits RGB: el negro con bit
+15 activo no se vuelve transparente. Un modelo que interpreta ese bit
+como transparencia falla en todos los cuadros. Stock mGBA y Java, sin
+cartucho tras traducir, se comparan píxel por píxel con el modelo correcto.
