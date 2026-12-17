@@ -1,5 +1,10 @@
-name: Maker Link SDK lab (manual, no artifacts)
+name: Maker Link SDK lab (manual or opted-in candidate, no artifacts)
 on:
+  push:
+    branches: [maker-hid-link-combined]
+    paths:
+      - '.github/workflows/maker-link-sdk-lab.yml'
+      - 'maker-emulator/experiments/link-serial-only/**'
   workflow_dispatch:
     inputs:
       topology:
@@ -24,15 +29,33 @@ concurrency:
   cancel-in-progress: false
 jobs:
   android-link-lab:
+    if: >-
+      github.event_name == 'workflow_dispatch' ||
+      (github.event_name == 'push' && github.repository == 'Leonisaurov/GBA2APK' &&
+       github.ref == 'refs/heads/maker-hid-link-combined' &&
+       contains(github.event.head_commit.message, 'CI-Link-Lab: aosp-post-unlink'))
     runs-on: ubuntu-24.04
     timeout-minutes: 45
     env:
       MAKER_LINK_KVM_QA: '1'
       NATIVE_JOBS: '2'
+      LINK_TOPOLOGY: ${{ github.event_name == 'push' && 'two-android-wifi-aosp-post-unlink' || inputs.topology }}
     steps:
       - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
         with:
           persist-credentials: false
+      - name: Validate exact synthetic candidate opt-in
+        if: github.event_name == 'push'
+        run: |
+          set -euo pipefail
+          test "$GITHUB_REPOSITORY" = Leonisaurov/GBA2APK
+          test "$GITHUB_REF" = refs/heads/maker-hid-link-combined
+          test "$GITHUB_SHA" = "$(git rev-parse HEAD)"
+          test "$LINK_TOPOLOGY" = two-android-wifi-aosp-post-unlink
+          message=$(git log -1 --format=%B)
+          trailers=$(printf '%s\n' "$message" | git interpret-trailers --parse)
+          grep -Fqx 'CI-Link-Lab: aosp-post-unlink' <<<"$trailers"
+          printf 'LINK_AOSP_POST_UNLINK_OPT_IN %s\n' "$GITHUB_SHA"
       - name: Enable acceleration on disposable runner
         run: |
           set -euo pipefail
@@ -43,8 +66,6 @@ jobs:
           for attempt in {1..20}; do test -r /dev/kvm && test -w /dev/kvm && break; sleep 1; done
           test -r /dev/kvm && test -w /dev/kvm
       - name: Install pinned build inputs and selected lab image
-        env:
-          LINK_TOPOLOGY: ${{ inputs.topology }}
         run: |
           set -euo pipefail
           runner_sdk="${ANDROID_SDK_ROOT:-${ANDROID_HOME:?No runner SDK}}"
@@ -70,9 +91,7 @@ jobs:
           test -s "$sdk/system-images/android-$api/$tag/x86_64/system.img"
           printf 'ANDROID_HOME=%s\nANDROID_SDK_ROOT=%s\n' "$sdk" "$sdk" >> "$GITHUB_ENV"
       - name: Check instrumented Link Java and D8 without an AVD
-        if: inputs.topology != 'android-keystore-probe' && inputs.topology != 'android-keystore-probe-api28' && inputs.topology != 'android-stream-tls-keystore-probe'
-        env:
-          LINK_TOPOLOGY: ${{ inputs.topology }}
+        if: env.LINK_TOPOLOGY != 'android-keystore-probe' && env.LINK_TOPOLOGY != 'android-keystore-probe-api28' && env.LINK_TOPOLOGY != 'android-stream-tls-keystore-probe'
         run: |
           set -euo pipefail
           export JAVA_HOME="${JAVA_HOME_21_X64:?No runner JDK 21}"
@@ -82,8 +101,6 @@ jobs:
           if [[ "$LINK_TOPOLOGY" == two-android-wifi* ]]; then export MAKER_LINK_DUAL_QA=1; fi
           MAKER_LINK_LAB_COMPILE_ONLY=1 bash "$scripts/prepare-sdk-link-kvm.sh" "$lab/output"
       - name: Verify selected synthetic Link topology
-        env:
-          LINK_TOPOLOGY: ${{ inputs.topology }}
         run: |
           set -euo pipefail
           export ANDROID_SDK_ROOT="${ANDROID_SDK_ROOT:-${ANDROID_HOME:?No runner SDK}}"
