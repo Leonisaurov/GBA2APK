@@ -12,7 +12,7 @@ static void quiet(struct mLogger *l,int c,enum mLogLevel v,const char *f,va_list
     (void)l;(void)c;(void)v;(void)f;(void)a;
 }
 int main(int argc,char **argv) {
-    if(argc!=3)return 2;
+    if(argc!=3&&argc!=4)return 2;
     struct mLogger logger={.log=quiet};
     mLogSetDefaultLogger(&logger);
     struct mCore *c=GBACoreCreate();
@@ -32,6 +32,10 @@ int main(int argc,char **argv) {
     }
     if(!seen||done!=0x49||!c->readRegister(c,"r0",&marker)||
         !c->readRegister(c,"r3",&disp)||!c->readRegister(c,"r4",&clean))return 6;
+    if(argc==4){
+        uint32_t r6=0;
+        if(!c->readRegister(c,"r6",&r6)||r6!=(uint32_t)strtoul(argv[3],NULL,16))return 7;
+    }
     printf("%08x %08x %08x %08x\n",marker,disp,clean,ps&0xf000003f);
     c->unloadROM(c);c->deinit(c);
     return 0;

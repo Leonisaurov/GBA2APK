@@ -43,7 +43,8 @@ int main(int argc,char **argv) {
     unsigned thumb,blank,cut,reg,old,newV;
     while(fscanf(rows,"%u %u %u %u %u %u",&thumb,&blank,&cut,&reg,&old,&newV)==6){
         c->reset(c);
-        uint32_t address=0x04000000+reg,status=0xa00000df|(thumb?32:0),pc=p+8*thumb;
+        const unsigned pair=reg>>8;
+        uint32_t address=0x04000000+(reg&255),status=0xa00000df|(thumb?32:0),pc=p+8*thumb+pair*16;
         c->busWrite16(c,0x04000000,0x6403);
         c->busWrite16(c,0x04000020,0x0100);
         c->busWrite16(c,0x04000026,0x0100);
@@ -57,12 +58,13 @@ int main(int argc,char **argv) {
         c->busWrite16(c,0x0400004a,0x0004);
         c->busWrite16(c,0x04000050,0x0084);
         c->busWrite16(c,0x04000054,16);
-        c->busWrite16(c,address,old);
+        if(pair)c->busWrite32(c,address,old);else c->busWrite16(c,address,old);
         if(!row(c,0,0)||!row(c,cut,blank))return 6;
         if(!c->writeRegister(c,"cpsr",&status)||!c->writeRegister(c,"r0",&address)||
            !c->writeRegister(c,"r1",&newV)||!c->writeRegister(c,"pc",&pc))return 7;
         c->step(c);
         if(!row(c,160,0))return 8;
+        if(pair&&c->busRead32(c,address)!=(newV&0x3f3f3f3f))return 9;
         for(unsigned i=0;i<240*160;i++)emit(packed(pixels[i]));
         putchar('\n');
     }

@@ -2258,10 +2258,23 @@ public final class Game {
         if((control&0xffe00000)!=0x84000000)unsupported("control CRT no corresponde a una copia de código");
         installTypedRamBank(dest,bytes,code,offsets,values);
     }
+    boolean canInstallCpuSetHalfwords(){
+        // The BIOS SWI saves a frame on both the system and supervisor
+        // stacks. Reject relocated stacks rather than guessing their ranges.
+        return (CPSR&0x1f)==0x1f&&R[13]==0x03007f00&&sp[0x13]==0x03007fe0;
+    }
     void installCpuSetBank(int source,int dest,int control,int bytes,int[] code,int[] offsets,int[] values){
-        checkTypedCrtCopy(source,dest,control,bytes);
-        if((control&0xfff00000)!=0x04000000||bytes>0x2000)unsupported("control CpuSet incompatible");
+        int width=(control&0x04000000)!=0?4:2;
+        if(!Program.NO_CARTRIDGE||R[0]!=source||R[1]!=dest||R[2]!=control||
+                (source&3)!=0||source<0x080000c0||(control&0xfbf00000)!=0||
+                (control&0xfffff)*width!=bytes||bytes<=0||bytes>0x2000||
+                (width==2&&(!canInstallCpuSetHalfwords()||
+                    (dest>=0x03000000&&(long)dest+bytes>0x03007e00))))
+            unsupported("control CpuSet incompatible");
         installTypedRamBank(dest,bytes,code,offsets,values);
+        // Stock mGBA's BIOS halfword copy uses private cursors, restores
+        // the source/destination registers, and leaves this SWI result in R3.
+        if(width==2)R[3]=0x170;
     }
     void installTypedIwramBank(int dest,int bytes,int[] code,int[] offsets,int[] values){
         if(dest<0x03000000||dest>=0x03007ffc)unsupported("banco trasladado IWRAM inválido");

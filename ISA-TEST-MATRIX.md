@@ -263,3 +263,12 @@ durante el dibujo y HBlank. El sprite solo mezcla con el píxel visible
 más cercano si este está seleccionado; no salta una capa opaca no
 seleccionada. Un modelo que la salta falla en todos los cuadros.
 La prueba compara píxeles con mGBA y Java tras borrar el cartucho.
+
+`tools/tests/check-window-mask-cpu-phase-mgba.sh MGBASRC MGBABUILD`
+incluye 48 cuadros con una sola escritura de palabra ARM/Thumb sobre
+WININ/WINOUT, además de los 48 controles existentes de media palabra.
+Los dos registros afectan la misma frontera de dibujo, incluso en
+HBlank; WIN0 conserva prioridad y la máscara OBJ no se filtra hacia
+el exterior. Se comprueba la lectura con bits reservados en cero y se
+rechaza un modelo que pierde cualquiera de las mitades. Los 96 cuadros
+se comparan píxel por píxel con mGBA y con Java sin cartucho.

@@ -347,3 +347,24 @@ informe incluye las claves Thumb que realmente emitieron la lectura del
 bucle. `classify-detached-stop.js` exige una coincidencia única de clave y
 dirección dentro de una fila totalmente sin representar. Una fila parcial
 o un informe que no corresponde al mismo arranque no da esa prueba.
+
+### CpuSet de 16 bits e instalación de código
+
+El arranque con puntero Thumb etiquetado y llamada a la envoltura SWI 0x0B
+admite copia de medias palabras además de palabras. El tamaño se obtiene con
+la unidad real de transferencia, se mantiene la coincidencia exacta de
+LR, origen, destino y control, y no se admite relleno ni espejos. Se conservan
+la alineación a cuatro bytes y la validación de código, literales y entradas
+para ambas anchuras. Para la ruta nueva de 16 bits, el límite conservador de
+IWRAM excluye los últimos 512 bytes donde el BIOS puede usar su pila; no se
+cambia el límite previo de 32 bits. El recibo de 16 bits exige las pilas
+iniciales de sistema y supervisor en vivo; si se reubican, no usa esta
+ruta de instalación.
+
+`tools/tests/detached-copied-arm-two-piece.js` ejercita cuatro arranques
+fríos en IWRAM/EWRAM, copias de 32 bits y de 16 bits (incluida una de 31
+medias palabras) y comprueba los vecinos intactos. Las copias truncadas,
+fuera de límites, con relleno u otros bits no admitidos se rechazan; una
+anchura distinta con el mismo tamaño tampoco satisface el recibo. Se compara
+contra stock mGBA opcionalmente y el Java se ejecuta tras borrar el cartucho. Se observa además el resultado de R3
+del SWI de 16 bits en el punto de retorno, según el BIOS de stock mGBA.

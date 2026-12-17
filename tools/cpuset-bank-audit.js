@@ -60,12 +60,16 @@ function inspect(rom,p){
             {at,value:w(at)}:null;
     };
     const a=literal(p-12,0),b=literal(p-4,1),c=literal(p-2,2);
-    if(!a||!b||!c||!(a.value&1)||(c.value&0xfff00000)!==0x04000000)return null;
-    const source=a.value&~1,dest=b.value,control=c.value,bytes=(control&0xfffff)*4,end=source-ROM+bytes;
+    if(!a||!b||!c||!(a.value&1)||(c.value&0xfbf00000)!==0)return null;
+    // CpuSet counts transfers, not bytes; keep the exact width in the
+    // installed-bank receipt. Restrict both widths to aligned code banks.
+    const source=a.value&~1,dest=b.value,control=c.value,bytes=(control&0xfffff)*(control&0x04000000?4:2),end=source-ROM+bytes;
     // Canonical RAM only. Do not accept a mirror or a copy crossing
     // either physical bank boundary (or the IWRAM BIOS vector).
     const ewram=dest>=0x02000000&&dest+bytes<=0x02040000;
-    const iwram=dest>=IWRAM&&dest+bytes<=VECTOR;
+    // Keep newly supported halfword installs clear of the upper IWRAM
+    // area used by the stock BIOS stack and IRQ machinery.
+    const iwram=dest>=IWRAM&&dest+bytes<=(control&0x04000000?VECTOR:0x03007e00);
     if(((source|dest)&3)||source<ROM+0xc0||!bytes||bytes>0x2000||end>rom.length||
         !(ewram||iwram))return null;
     const overlaps=(start,stop)=>source-ROM<stop&&end>start;
@@ -1293,6 +1297,7 @@ module.exports.emit=function(dir,plans){
     for(const [i,p] of plans.entries()){
         lines.push(`static boolean copy${i}(Game g){`,
             `if(g.R[14]!=${hex(p.link)}||g.R[0]!=${hex(p.source)}||g.R[1]!=${hex(p.dest)}||g.R[2]!=${hex(p.control)})return false;`,
+            ...(p.control&0x04000000?[]:["if(!g.canInstallCpuSetHalfwords())return false;"]),
             `g.installCpuSetBank(${hex(p.source)},${hex(p.dest)},${hex(p.control)},${p.bytes},new int[]{${p.spans.join(",")}},new int[]{${p.literals.join(",")}},new int[]{${p.values.map(hex).join(",")}});`,
             "return true;}");
     }
