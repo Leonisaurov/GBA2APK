@@ -149,3 +149,17 @@ carga un solo destino como un POP explícito de PC, pero desplaza SP 64
 bytes en lugar de cuatro. WRAM lee la palabra alineada; SRAM lee el byte
 de la dirección original y lo replica. La prueba de mGBA inspecciona el
 destino cargado, no la tubería posterior del POP vacío.
+
+`detached-thumb-high-cmp-stock.js` verifica 120 comparaciones Thumb con
+registros altos en dos disposiciones desde arranque frío. Usa PC como
+operando izquierdo y derecho, comprueba NZCV y tres ramas consumidoras,
+y verifica que los registros fuente no cambien. La mutación de un bit
+selecciona un registro distinto y solo cambia los indicadores y sus ramas.
+
+`tools/tests/check-overlapping-obj-priority-mgba.sh MGBASRC MGBABUILD`
+comprueba 128 cuadros sintéticos con dos sprites superpuestos. Las
+escrituras ARM y Thumb cambian la prioridad durante el dibujo y el
+intervalo horizontal. El modelo comprueba qué sprite gana el empate por
+índice OAM y que sus píxeles transparentes no tapen el sprite de atrás.
+Invertir el desempate invalida los cuadros esperados. No mide el ciclo
+exacto en hardware ni modifica el código de dibujo.
