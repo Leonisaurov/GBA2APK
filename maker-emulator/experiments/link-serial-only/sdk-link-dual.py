@@ -868,8 +868,43 @@ def verify_disconnect(pool,devices,apps):
     lab.step("PASS dual_unlink: real guest disconnect; host resumed solo and both can start fresh invitations")
 
 
+def player_pid(device,app):
+    raw=device.run("shell","pidof",app,seconds=5,optional=True)
+    if not raw or not re.fullmatch(rb"[1-9][0-9]*",raw.strip()):
+        raise lab.Fail("post-unlink: expected one process for the exact Player package")
+    return raw.strip()
+
+
+def relink_events_exact(before,current):
+    # Pairing and native ownership are distinct callbacks on different threads.
+    # Require exactly one of each new event, rather than log scheduling order.
+    pairs=("APP_PAIRED","LOCAL_CABLE_OWNER_STARTED")
+    return (current[:len(before)]==before and before.count("CORE_OPEN")==current.count("CORE_OPEN")==1
+            and all(before.count(x)==1 and current.count(x)==2 for x in pairs)
+            and "APP_READY" not in current[len(before):])
+
+
+def verify_post_unlink_repair(pool,devices,apps,ips,seen,pids):
+    if len(seen)!=1:
+        raise lab.Fail("post-unlink: missing original invitation digest")
+    for device,app in zip(devices,apps):
+        dismiss_idle_link(device,app)
+    before=[events(d) for d in devices]
+    authenticate_attempt(devices,apps,ips,seen,"Aceptar")
+    if len(seen)!=2 or any(not relink_events_exact(old,events(d)) or player_pid(d,app)!=pid
+                          for d,app,pid,old in zip(devices,apps,pids,before)):
+        raise lab.Fail("post-unlink: expected two approved pairings, zero restart and one core per Player")
+    verify_disconnect(pool,devices,apps)
+    if any(not relink_events_exact(old,events(d)) or player_pid(d,app)!=pid
+           for d,app,pid,old in zip(devices,apps,pids,before)):
+        raise lab.Fail("post-unlink: second disconnect changed pairing or Player identity")
+    lab.step("PASS dual_post_unlink_repair: fresh UI/TLS and native owner; 2 pairings, 0 restarts, 1 core per Player")
+
+
 def run(args):
-    if args.focus_only and (args.verify_disconnect or args.verify_lifecycle):
+    if args.verify_post_unlink and (not args.aosp_standard or not args.verify_disconnect or args.verify_lifecycle):
+        raise lab.Fail("post-unlink repair requires the separate AOSP disconnect topology")
+    if args.focus_only and (args.verify_disconnect or args.verify_lifecycle or args.verify_post_unlink):
         raise lab.Fail("focus-only does not prove lifecycle or unlink")
     if args.host_serial==args.guest_serial:
         raise lab.Fail("two different disposable AVDs are required")
@@ -938,6 +973,8 @@ def run(args):
                     return
                 for role,(d,app) in enumerate(zip(devices,apps)):
                     verify_opt_in(d,app,role)
+                seen=set()
+                pids=[player_pid(d,app) for d,app in zip(devices,apps)] if args.verify_post_unlink else []
                 if args.verify_lifecycle:
                     prepare_lifecycle(devices,apps,ips,components)
                 else:
@@ -946,12 +983,9 @@ def run(args):
                     lab.step("PASS dual_ui: tapped exact actionable Link controls in both apps")
                     h,g=devices
                     choose(g,apps[1],ips[1],False)
-                    hnodes=choose(h,apps[0],ips[0],True)
-                    token=invite_from(hnodes,apps[0],ips[0])
-                    if token is None:
-                        raise lab.Fail("host: invitation did not identify the host's WLAN address")
+                    token=new_invite(h,apps[0],ips[0],seen)
                     enter(g,apps[1],token)
-                    del token,hnodes
+                    del token
                     approve_host(h,apps[0])
                     wait_both(pool,devices,lambda d:lab.wait("dual_tls: not both Android app peers paired",
                            lambda:True if "APP_PAIRED" in phases(d) else None,40))
@@ -972,6 +1006,8 @@ def run(args):
                 lab.step("PASS TWO ANDROID APK LINK: exact Canvas gates and eight authenticated serial transactions in two rounds; see external_visual separately")
                 if args.verify_disconnect or args.verify_lifecycle:
                     verify_disconnect(pool,devices,apps)
+                if args.verify_post_unlink:
+                    verify_post_unlink_repair(pool,devices,apps,ips,seen,pids)
                 if args.verify_lifecycle:
                     for d,app in zip(devices,apps):
                         verify_state_resume(d,app)
@@ -995,6 +1031,7 @@ if __name__=="__main__":
     p.add_argument("--focus-only",action="store_true")
     p.add_argument("--verify-disconnect",action="store_true")
     p.add_argument("--verify-lifecycle",action="store_true")
+    p.add_argument("--verify-post-unlink",action="store_true")
     try:
         run(p.parse_args())
     except (lab.Fail,OSError,ValueError,zipfile.BadZipFile,subprocess.TimeoutExpired) as exc:

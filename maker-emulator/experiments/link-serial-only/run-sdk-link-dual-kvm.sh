@@ -22,6 +22,12 @@ case "$unlink" in 0|1) ;; *) echo 'Invalid unlink switch' >&2; exit 64 ;; esac
 if [[ "$unlink" == 1 && "$image_tag" != default ]]; then
     echo 'AOSP unlink requires the standard AOSP image selector' >&2; exit 64
 fi
+post_unlink="${MAKER_LINK_DUAL_POST_UNLINK:-0}"
+case "$post_unlink" in 0|1) ;; *) echo 'Invalid post-unlink switch' >&2; exit 64 ;; esac
+if [[ "$post_unlink" == 1 && ("$image_tag" != default || "$unlink" != 1 ||
+    "${MAKER_LINK_DUAL_REVERSED_UNLINK:-0}" == 1 || "${MAKER_LINK_DUAL_LIFECYCLE:-0}" == 1) ]]; then
+    echo 'Post-unlink repair requires the exact separate AOSP disconnect topology' >&2; exit 64
+fi
 if [[ "$focus_only" == 1 && ("$unlink" == 1 || "${MAKER_LINK_DUAL_REVERSED_UNLINK:-0}" == 1 || "${MAKER_LINK_DUAL_LIFECYCLE:-0}" == 1) ]]; then
     echo 'Focus-only does not prove lifecycle or unlink' >&2; exit 64
 fi
@@ -123,6 +129,11 @@ if [[ ${MAKER_LINK_DUAL_REVERSED_UNLINK:-} == 1 ]]; then
 fi
 max_seconds=570
 if [[ "$image_tag" == default ]]; then max_seconds=680; fi
+if [[ "$post_unlink" == 1 ]]; then
+    more+=(--verify-post-unlink)
+    max_seconds=850
+    echo 'INFO opt-in AOSP Link repair after explicit guest disconnect; no second serial exchange claimed'
+fi
 if [[ ${MAKER_LINK_DUAL_LIFECYCLE:-} == 1 ]]; then
     more+=(--verify-lifecycle)
     max_seconds=850

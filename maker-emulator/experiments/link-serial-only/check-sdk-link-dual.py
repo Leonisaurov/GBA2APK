@@ -45,6 +45,59 @@ class Dual(unittest.TestCase):
                 with self.assertRaises(dual.lab.Fail):
                     dual.unlink_complete(expected+(restart,),role)
 
+    def test_post_unlink_exact_two_pairings_zero_restarts_one_core(self):
+        pair=("APP_PAIRED","LOCAL_CABLE_OWNER_STARTED")
+        old=("APP_READY","CORE_OPEN")+pair+("USER_LINK_DISCONNECT","LOCAL_CABLE_OWNER_STOPPED")
+        for fresh in (pair,pair[::-1]):
+            self.assertTrue(dual.relink_events_exact(old,old+fresh))
+            self.assertTrue(dual.relink_events_exact(old,old+fresh+("LOCAL_CABLE_OWNER_STOPPED",)))
+        for snapshot in (old,old+pair[:1],old+pair+pair,old[1:]+pair,
+                         old+pair+("CORE_OPEN",),old+pair+("APP_READY",),
+                         ("CORE_OPEN",)+old+pair):
+            self.assertFalse(dual.relink_events_exact(old,snapshot))
+
+    def test_post_unlink_checks_new_consent_and_same_exact_pid_after_two_stops(self):
+        pair=("APP_PAIRED","LOCAL_CABLE_OWNER_STARTED")
+        old=("APP_READY","CORE_OPEN")+pair+("USER_LINK_DISCONNECT","LOCAL_CABLE_OWNER_STOPPED")
+        devices=(object(),object())
+        apps=("app.gbamaker.game.host","app.gbamaker.game.guest")
+        ips=("10.0.2.16","10.0.2.17")
+        pids=(b"123",b"456")
+        def run(last_pid,new_digest):
+            seen={b"previous"}
+            closing=mock.Mock()
+            def authenticate(d,a,i,keys,decision):
+                self.assertEqual((d,a,i,decision),(devices,apps,ips,"Aceptar"))
+                self.assertEqual(keys,{b"previous"})
+                if new_digest:keys.add(b"fresh")
+            with patch.object(dual,"dismiss_idle_link") as dismiss, \
+                 patch.object(dual,"authenticate_attempt",side_effect=authenticate), \
+                 patch.object(dual,"events",side_effect=[old,old,old+pair,old+pair,old+pair,old+pair]), \
+                 patch.object(dual,"player_pid",side_effect=[*pids,pids[0],last_pid]), \
+                 patch.object(dual,"verify_disconnect",closing),patch.object(dual.lab,"step") as witness:
+                if last_pid==pids[1] and new_digest:
+                    dual.verify_post_unlink_repair(None,devices,apps,ips,seen,pids)
+                    closing.assert_called_once_with(None,devices,apps)
+                    witness.assert_called_once()
+                else:
+                    with self.assertRaises(dual.lab.Fail):
+                        dual.verify_post_unlink_repair(None,devices,apps,ips,seen,pids)
+                    witness.assert_not_called()
+                self.assertEqual(dismiss.call_args_list,[mock.call(*x) for x in zip(devices,apps)])
+        run(pids[1],True)
+        run(b"789",True)
+        run(pids[1],False)
+
+    def test_player_pid_is_one_exact_disposable_player_process(self):
+        d=mock.Mock()
+        for result in (b"",None,b"0",b"2 3",b"7\n8"):
+            d.run.return_value=result
+            with self.assertRaises(dual.lab.Fail):
+                dual.player_pid(d,"exact.app")
+        d.run.return_value=b"123\n"
+        self.assertEqual(dual.player_pid(d,"exact.app"),b"123")
+        d.run.assert_called_with("shell","pidof","exact.app",seconds=5,optional=True)
+
     def test_dual_prepare_never_confirms_a_foreign_or_error_window(self):
         app="app.gbamaker.game.g1234567890abcdef"
         button=ET.Element("node",{"package":"android","resource-id":"android:id/ok",
