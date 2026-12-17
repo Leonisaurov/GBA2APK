@@ -132,3 +132,20 @@ ni deduce el resultado de una SRAM física a partir del emulador.
 
 El límite de conteo DMA inmediato también se compara para canales 0–3,
 ancho de 16/32 bits y conteo bruto cero, sin inferir temporización física.
+
+La prueba `detached-thumb-multiple-base-stock.js` (incluida en
+`--core-contracts`) cubre 640 cargas múltiples Thumb `LDMIA` desde arranque
+frío. Cruza el fin físico de EWRAM e IWRAM desde dos espejos, con los ocho
+registros base, las cuatro alineaciones y listas dispersas y completas.
+El modelo independiente comprueba los registros, el estado y las palabras
+a ambos lados de cada lectura: si la lista incluye la base, se conserva el
+valor cargado; si no, se actualiza la dirección sin perder sus bits bajos.
+Una mutación de un bit en la lista comprueba que únicamente cambien los
+dos registros previstos. No mide los ciclos ni realiza pruebas de hardware.
+
+El test de un paso `detached-empty-ldm-source-lanes.js` contrasta 192
+transferencias LDM/POP en dos disposiciones. Un POP Thumb de lista vacía
+carga un solo destino como un POP explícito de PC, pero desplaza SP 64
+bytes en lugar de cuatro. WRAM lee la palabra alineada; SRAM lee el byte
+de la dirección original y lo replica. La prueba de mGBA inspecciona el
+destino cargado, no la tubería posterior del POP vacío.

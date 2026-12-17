@@ -515,7 +515,7 @@ function translateThumb(half, addr, nextHalf) {
     // On ARM7TDMI an empty list transfers PC but adjusts SP by sixteen
     // words. POP stays in Thumb; PUSH stores the architectural PC + 2.
     if (n===0) {
-      if (L) return `R[15] = gba_rw(R[13] & ~3u) & ~1u; R[13] += 64u; goto gba_dispatch;`;
+      if (L) return `R[15] = gba_rw(${thumbBlockBusBase(`R[13]`,1)}) & ~1u; R[13] += 64u; goto gba_dispatch;`;
       return `R[13] -= 64u; gba_ww(R[13] & ~3u, ${tpc(addr)+2}u);`;
     }
     if (L === 0) { // PUSH (STMDB): el registro de NÚMERO MÁS BAJO queda en la

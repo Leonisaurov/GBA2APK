@@ -143,6 +143,8 @@ if [[ $mode == core-contracts ]]; then
     node "$here/detached-arm-test-shifter-stock.js" "$core"
     node "$here/detached-thumb-conditional-branch-stock.js" "$core"
     node "$here/detached-thumb-sp-adjust-stock.js" "$core"
+    node "$here/detached-thumb-multiple-base-stock.js" "$core"
+    oracle empty-ldm-mgba-oracle.c detached-empty-ldm-source-lanes.js
     oracle obj-live-flip-cpu-phase-mgba.c detached-obj-x-wrap-cpu-phase.js
     node "$here/detached-eeprom-page-readback.js" "$core"
     node "$here/detached-dma-zero-count.js" "$core"
