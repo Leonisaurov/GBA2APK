@@ -406,13 +406,28 @@ public final class InputState {
         Long prior=retiredHidBefore.remove(device);
         retiredHidBefore.put(device,prior==null?uptimeMillis:Math.max(prior,uptimeMillis));
         if(retiredHidBefore.size()>64)retiredHidBefore.remove(retiredHidBefore.keySet().iterator().next());
-        disconnect(device);
+        long boundary=Math.max(uptimeMillis,prior==null?uptimeMillis:prior);
+        // Millisecond equality alone cannot reject a genuinely new button.
+        // Keep the exact old DOWN evidence where the cutoff cannot help:
+        // a queued duplicate could otherwise restore a cleared input bit.
+        rememberRetirementBoundary(device,boundary,heldHidGesture);
+        rememberRetirementBoundary(device,boundary,heldFallbackGesture);
+        forgetDevice(device,boundary);
+    }
+    private void rememberRetirementBoundary(int device,long boundary,Map<Long,Long> lane){
+        for(Map.Entry<Long,Long> entry:lane.entrySet())
+            if((int)(entry.getKey()>>32)==device&&entry.getValue()==boundary)
+                rememberCompletedGesture(entry.getKey(),boundary);
     }
     public synchronized void disconnect(int device) {
+        forgetDevice(device,null);
+    }
+    private void forgetDevice(int device,Long boundary) {
         key.entrySet().removeIf(e->(int)(e.getKey()>>32)==device);
         heldHidGesture.keySet().removeIf(identity->(int)(identity>>32)==device);
         heldFallbackGesture.keySet().removeIf(identity->(int)(identity>>32)==device);
-        completedKeyGesture.keySet().removeIf(identity->(int)(identity>>32)==device);
+        completedKeyGesture.entrySet().removeIf(entry->(int)(entry.getKey()>>32)==device
+            &&(boundary==null||entry.getValue().longValue()!=boundary));
         pendingKeyActive.keySet().removeIf(identity->(int)(identity>>32)==device);
         pendingKeyReleased.keySet().removeIf(identity->(int)(identity>>32)==device);
         pendingHidReleased.keySet().removeIf(identity->(int)(identity>>32)==device);

@@ -37,6 +37,7 @@ public final class GamepadHeldGestureTest {
         sharedButtonAtDisconnect();
         canceledHidEdge();
         staleInitialDownAfterDetach();
+        exactBoundaryReplayAfterDetach();
         repeatedCompletedDown();
         touchAfterPadDetach();
         replacementDownAfterMissingUp();
@@ -113,6 +114,22 @@ public final class GamepadHeldGestureTest {
         input.hidKey(7,97,106,false,0,false,0);
         require(input.frame()==A&&input.frame()==0,"same-bit remap still respects exact gesture ownership");
     }
+    private static void exactBoundaryReplayAfterDetach(){
+        InputState s=new InputState();
+        require(s.hidKey(7,96,120,true,0,false,A),"old physical DOWN already observed");
+        require(s.fallbackKey(7,97,120,B)&&s.fallbackKey(7,97,120,0),"second edge already completed via fallback lane");
+        require(s.hidKey(8,96,118,true,0,false,L),"independent controller remains held");
+        s.disconnect(7,120);
+        require(s.held()==L,"disconnect releases both old lanes");
+        require(!s.hidKey(7,96,120,true,0,false,A),"exact old DOWN replayed at retirement millisecond");
+        require(!s.hidKey(7,97,120,true,0,false,B),"completed fallback DOWN replayed as HID");
+        require(s.fallbackKey(7,98,120,R),"different physical key with equal timestamp is not a replay");
+        require(s.frame()==(L|R),"only current input reaches GBA");
+        require(s.hidKey(7,96,121,true,0,false,A),"later real press of the same button remains valid");
+        require(!s.hidKey(7,96,120,false,0,false,0)&&s.frame()==(A|L|R),
+            "old UP rejected without changing replacement");
+    }
+
     private static void staleInitialDownAfterDetach(){
         InputState s=new InputState();
         s.hidKey(7,96,100,true,0,false,A);
@@ -226,7 +243,7 @@ public final class GamepadHeldGestureTest {
         require(s.consumeOwnedRelease(7,96,111,false)&&s.frame()==(L|R),"new HID releases normally");
         require(s.fallbackKey(7,96,120,A),"device optionally starts in fallback again");
         s.disconnect(7,121);
-        require(!s.consumeOwnedRelease(7,96,120,false)&&s.frame()==(L|R),"device retirement clears fallback owner");
+        require(!s.hidKey(7,96,120,false,0,false,0)&&s.frame()==(L|R),"device retirement clears fallback owner");
         require(s.fallbackKey(7,96,121,A)&&s.frame()==(A|L|R),"replacement pad works");
         s.clearAt(122);
         require(!s.consumeOwnedRelease(7,96,121,false)&&s.frame()==0,"focus resets fallback owner");

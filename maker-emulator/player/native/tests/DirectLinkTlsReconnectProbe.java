@@ -631,6 +631,30 @@ public final class DirectLinkTlsReconnectProbe {
                         "actual guest mode departure must preserve the host mode and retire the old IRQs");
                 check(!host.isClosed()&&!guest.isClosed()&&approvals.get()==initialApprovals+1
                         &&stateSave(cores[0])==5&&stateSave(cores[1])==5,"same wire and both save locks through guest menu");
+                // Keep the guest in its actual game's menu while the host is
+                // actively trying to start a clock. Local rendering must not
+                // stop, but the missing native peer cannot start serial work.
+                final int hostWord=read(cores[0],SIOMULTI1,2);
+                long firstCycles=cycles(cores[0]);
+                int frames=0;
+                end=System.nanoTime()+TimeUnit.SECONDS.toNanos(3);
+                while(frames<4&&System.nanoTime()<end){
+                    int r=owners[0].render(cores[0],1,pixels[0],now());
+                    check(r!=DirectLinkOwner.SOLO
+                            &&owners[1].render(cores[1],2,pixels[1],now())!=DirectLinkOwner.SOLO,
+                            "menu stay must not unlink an approved cable");
+                    if(r>=0)frames++;
+                    check((read(cores[0],SIOCNT,2)&0x88)==0
+                            &&(read(cores[0],0x04000134,2)&2)==0
+                            &&(read(cores[0],IF,2)&IRQ)==0&&read(cores[0],SIOMULTI1,2)==hostWord
+                            &&sent.firstWords==1&&answered.firstWords==1
+                            &&sent.secondWords==0&&answered.secondWords==0,
+                            "while the guest stays in menu, holding A does not schedule or send a clock");
+                }
+                check(frames==4&&cycles(cores[0])>firstCycles
+                        &&stateSave(cores[0])==5&&stateSave(cores[1])==5
+                        &&!host.isClosed()&&!guest.isClosed(),
+                        "host published real local frames while serial was gated and both save locks held");
                 readyFrames(owners,cores,pixels,solo);
                 // Guest is now in epoch two but no replacement native clock
                 // exists. Send an authentic-format old round over the same
@@ -668,6 +692,8 @@ public final class DirectLinkTlsReconnectProbe {
                         &&answered.readyAgain&&sent.secondWords==1&&answered.secondWords==1
                         &&!host.isClosed()&&!guest.isClosed()&&approvals.get()==initialApprovals+1,
                         "actual guest return emits one fresh answer and IRQ per core on same authorized wire");
+                System.out.println("PASS TLS+JNI native host publishes four frames while guest stays in menu: "
+                        +"no clock, packet or IRQ until the guest returns");
                 owners[0].stopByUser();owners[1].stopByUser();
             }
             check(stateSave(cores[0])==0&&stateSave(cores[1])==0,"explicit unlink restores both local save operations");
