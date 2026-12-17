@@ -6,7 +6,7 @@ import xml.etree.ElementTree as ET
 from pathlib import Path
 
 MAKER = "app.gbamaker.maker"
-PLAYER = "com.gitsnup.mgbaandroid.PlayerActivity"
+PLAYER = "com.gitsnup.mgbaandroid.DirectActivity"
 DOCUMENTS = ("com.android.documentsui", "com.google.android.documentsui")
 FIXTURE = "app.gbamaker.qa.fixture"
 FIXTURE_ROOT = "Maker QA fixture"
@@ -41,7 +41,9 @@ def rom():
 def adb(*args, binary=False, check=True, timeout=35, stdin=None):
     out=subprocess.run(["adb",*args],input=stdin,capture_output=True,timeout=timeout,check=False)
     if check and out.returncode:
-        raise RuntimeError(f"adb {args!r}: {out.stderr.decode(errors='replace')}")
+        stdout=out.stdout.decode(errors="replace").strip()[-1000:]
+        stderr=out.stderr.decode(errors="replace").strip()[-1000:]
+        raise RuntimeError(f"adb {args!r}: exit {out.returncode}; stdout={stdout!r}; stderr={stderr!r}")
     return out.stdout if binary else out.stdout.decode(errors="replace")
 
 def guest_radio_observation():
@@ -437,78 +439,42 @@ def tone(kind):
         return True
     return test
 
-def a_geometry(w,h):
-    # Pin these default layout values to android-ui.c _layout(), size=100%,
-    # position=low. No per-device absolute clicks.
-    if w<144 or h<144: raise ValueError("SDL view too small")
-    cell=max(18,min(max(20,min(min(w,h)//11,120)),min(w,h)//8))
-    lo,hi=cell*2,w//2-cell*2
-    dpx=lo if hi<lo else max(lo,min(w//5,hi))
-    dpy=max(8+3*cell,min(h-3*cell,h-2*cell))
-    return (w-dpx+cell//2,dpy-cell-cell//2,cell)
-
-def sdl_surface_boxes(f):
-    # Prefer the actual SurfaceView (when exposed by UiAutomator) so system
-    # bars and cutouts do not change dummy coordinates. Independently try
-    # the fullscreen projection and do not tap without a visible edge.
-    bounds=[(0,0,f.w,f.h)]
-    for n in nodes():
-        a=n.attrib
-        if a.get("class") not in ("android.view.SurfaceView","org.libsdl.app.SDLSurface"):
-            continue
-        nums=re.fullmatch(r"\[(\d+),(\d+)\]\[(\d+),(\d+)\]",a.get("bounds",""))
-        if nums:
-            x,y,X,Y=map(int,nums.groups())
-            if 0<=x<X<=f.w and 0<=y<Y<=f.h and min(X-x,Y-y)>=144:
-                bounds.insert(0,(x,y,X,Y))
-    return bounds
-
-def visible_a(f,surface):
-    x0,y0,X,Y=surface
-    x,y,c=a_geometry(X-x0,Y-y0)
-    x+=x0;y+=y0
-    if not (2<=x< x+c+1 < f.w and 2<=y< y+c+1 < f.h):
-        return None
-    # Red or black areas of the synthetic ROM have little green and blue.
-    # The semi-transparent gray A button introduces both channels, and a
-    # real fill has matching contrast on multiple sides at one location.
-    def gray(x,y): return min(f.rgb(x,y)[1:])
-    edges=[]
-    for fraction in (1,2,3):
-        offset=c*fraction//4
-        edges.extend((gray(x+2,y+offset)-gray(x-2,y+offset),
-                      gray(x+c-3,y+offset)-gray(x+c+1,y+offset),
-                      gray(x+offset,y+2)-gray(x+offset,y-2),
-                      gray(x+offset,y+c-3)-gray(x+offset,y+c+1)))
-    if sum(e>=12 for e in edges)>=8:
-        return x+c//2,y+c//2
-    return None
-
 def drive_a():
-    f=screenshot()
-    # UIAutomator is optional; some SDL views expose no accessibility node.
-    try: boxes=sdl_surface_boxes(f)
-    except (RuntimeError,ET.ParseError,subprocess.TimeoutExpired):
-        boxes=[(0,0,f.w,f.h)]
-    xy=next((xy for b in boxes if (xy:=visible_a(f,b))),None)
-    if not xy:
-        raise RuntimeError("SDL frame present, but aligned visible A control not found")
-    x,y=map(str,xy)
-    adb("shell","input","touchscreen","swipe",x,y,x,y,"220")
-    wait_for("on-screen A reaches GBA KEYINPUT and paints blue",tone("blue"),12)
+    shot=screenshot()
+    x,y=int(shot.w*.83),int(shot.h*.67)
+    radius=int(min(shot.w,shot.h)*.09)
+    inside=shot.rgb(x-int(.60*radius),y)
+    outside=shot.rgb(x-radius-4,y)
+    if sum(abs(a-b) for a,b in zip(inside,outside))<40:
+        raise RuntimeError(f"Canvas A control not visibly contrasted: {inside} vs {outside}")
+    adb("shell","input","touchscreen","swipe",str(x),str(y),str(x),str(y),"350")
+    wait_for("on-screen Canvas A reaches GBA KEYINPUT and paints blue",tone("blue"),45)
+
+def resolve_player(pkg):
+    if not re.fullmatch(r"app\.gbamaker\.game\.g[0-9a-f]{16}",pkg):
+        raise RuntimeError("Not the generated Maker fixture package")
+    expected=f"{pkg}/{PLAYER}"
+    reply=adb("shell","cmd","package","resolve-activity","--brief","--user","0",
+              "-a","android.intent.action.MAIN","-c","android.intent.category.LAUNCHER","-p",pkg,timeout=8)
+    lines=[line.strip() for line in reply.splitlines() if line.strip()]
+    # Do not choose a different activity even if the package is correct.
+    # AOSP --brief can emit a descriptive ResolveInfo line before the component.
+    if not lines or lines[-1]!=expected or any("/" in line for line in lines[:-1]):
+        raise RuntimeError(f"Expected launcher {expected}, got {reply.strip()[-600:]!r}")
+    return expected
 
 def one_launch(pkg, kind):
+    component=resolve_player(pkg)
     adb("logcat","-c")
-    msg=adb("shell","am","start","-W","-n",f"{pkg}/{PLAYER}")
+    msg=adb("shell","am","start","-W","-n",component)
     if "Error" in msg: raise RuntimeError(msg)
-    wait_for("mGBA first presented frame",lambda:"First mGBA frame presented" in adb("logcat","-d","-s","GbaMakerPlayer:I"))
-    if os.environ.get("MAKER_TEST_SILENT") == "1":
-        lines=adb("logcat","-d","-s","GbaMakerPlayer:I")
-        if "Audio unavailable; continuing in silent mode" not in lines:
-            raise RuntimeError("CI promised a forced audio failure, but did not enter the silent path")
+    wait_for("first mGBA frame drawn by the Player Canvas",
+        lambda:"First mGBA bitmap drawn on Android Canvas" in adb("logcat","-d","-s","MakerDirectProof:I"))
     wait_for(f"{kind} SRAM-backed framebuffer",tone(kind))
 
 def run(args):
+    if os.environ.get("MAKER_TEST_SILENT")=="1":
+        raise RuntimeError("The Direct Player smoke does not exercise the legacy SDL forced-audio mode")
     if adb("shell","getprop","ro.kernel.qemu").strip()!="1":
         raise RuntimeError("Must run on a disposable AVD, never on a phone")
     if adb("shell","getprop","sys.boot_completed").strip()!="1":

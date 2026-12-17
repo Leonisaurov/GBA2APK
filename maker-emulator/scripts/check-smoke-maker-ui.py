@@ -334,3 +334,59 @@ for callback,selector in ((m.confirm_maker_initial_build,m.maker_initial_build_c
         check_raises(RuntimeError,callback)
         assert not adb.called
 print("PASS Maker host observer: genuine customization confirmation precedes witnessed signed export")
+
+# The exact child component comes from the signed APK's public launcher.
+manifest=ET.parse(Path(__file__).resolve().parents[1]/"player/src/main/AndroidManifest.xml").getroot()
+android="{http://schemas.android.com/apk/res/android}"
+launchers=[a.get(android+"name") for a in manifest.findall("./application/activity")
+           if a.get(android+"exported")=="true" and any(
+               f.find(f"./action[@{android}name='android.intent.action.MAIN']") is not None and
+               f.find(f"./category[@{android}name='android.intent.category.LAUNCHER']") is not None
+               for f in a.findall("intent-filter"))]
+assert launchers==[m.PLAYER],launchers
+pkg="app.gbamaker.game.g0123456789abcdef"
+component=f"{pkg}/{m.PLAYER}"
+with patch.object(m,"adb",return_value=f"priority=0 preferredOrder=0 match=0x108000 specificIndex=-1 isDefault=false\r\n{component}\r\n") as adb:
+    assert m.resolve_player(pkg)==component
+    adb.assert_called_once_with("shell","cmd","package","resolve-activity","--brief","--user","0",
+              "-a","android.intent.action.MAIN","-c","android.intent.category.LAUNCHER","-p",pkg,timeout=8)
+for reply in ("", "No activity found", pkg+"/com.gitsnup.mgbaandroid.PlayerActivity",
+              "other.pkg/"+m.PLAYER, f"other.pkg/{m.PLAYER}\n{component}"):
+    with patch.object(m,"adb",return_value=reply) as adb:
+        check_raises(RuntimeError,lambda: m.one_launch(pkg,"red"))
+        assert adb.call_count==1 # no logcat clear, am start, or pixel witness after refusal
+with patch.object(m,"adb") as adb:
+    check_raises(RuntimeError,lambda: m.resolve_player("other.pkg"))
+    assert not adb.called
+result=SimpleNamespace(returncode=1,stdout=b"Error type 3",stderr=b"")
+with patch.object(m.subprocess,"run",return_value=result):
+    try: m.adb("shell","am","start")
+    except RuntimeError as e: assert "exit 1" in str(e) and "Error type 3" in str(e)
+    else: raise AssertionError("ADB stdout failure must be visible")
+print("PASS Maker host launcher: exact manifest, package-filtered component and bounded failure diagnostics")
+
+with patch.object(m,"adb",side_effect=["","Status: ok","First mGBA frame presented",
+            "First mGBA bitmap drawn on Android Canvas"]) as adb, \
+     patch.object(m,"resolve_player",return_value=component), \
+     patch.object(m,"wait_for",side_effect=lambda description,probe,*_:
+         (assert_marker(probe) if "Canvas" in description else None)), \
+     patch.object(m,"tone",return_value=lambda: True):
+    # Require actual Direct Canvas marker; the old SDL text must not count.
+    def assert_marker(probe):
+        assert probe() is False and probe() is True
+    m.one_launch(pkg,"red")
+    assert adb.call_args_list[1].args==("shell","am","start","-W","-n",component)
+    assert all(x.args==("logcat","-d","-s","MakerDirectProof:I") for x in adb.call_args_list[2:])
+dims=dict(w=1000,h=600)
+with patch.object(m,"screenshot",return_value=SimpleNamespace(**dims,rgb=lambda x,y:(0,0,0))), \
+     patch.object(m,"adb") as adb:
+    check_raises(RuntimeError,m.drive_a)
+    assert not adb.called
+with patch.object(m,"screenshot",return_value=SimpleNamespace(**dims,rgb=lambda x,y:(80,80,80) if x==798 else (0,0,0))), \
+     patch.object(m,"adb") as adb, patch.object(m,"tone",return_value=lambda: True) as tone, \
+     patch.object(m,"wait_for") as wait:
+    m.drive_a()
+    adb.assert_called_once_with("shell","input","touchscreen","swipe","830","402","830","402","350")
+    tone.assert_called_once_with("blue")
+    assert wait.call_count==1 and wait.call_args.args[2]==45
+print("PASS Maker host Direct Canvas witness: stale SDL ignored, visible A required, exact touch and blue frame checked")
