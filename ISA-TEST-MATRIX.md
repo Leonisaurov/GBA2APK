@@ -109,3 +109,21 @@ escalado de SP y acceso a marcos de pila en IWRAM y EWRAM. Se contrastan
 contra un modelo independiente y Java sin el cartucho. La prueba de pila
 modifica solo el cálculo de una dirección y comprueba que ni el valor
 guardado ni las banderas cambien. Estas pruebas no miden tiempos de Timer0.
+
+### Comprobación corta de contratos en frío
+
+`bash tools/tests/check-detached-stock-mgba-smoke.sh --core-contracts FUENTES BUILD_ESTATICO LIBRETRO_SO`
+ejecuta cuatro pruebas independientes con mGBA fijado y Java sin cartucho:
+predicados y extremos de salto Thumb, ajustes de SP, recorte de sprites por
+la coordenada X de nueve bits durante el dibujo y lectura serial de páginas
+EEPROM por DMA3. Usa cartuchos sintéticos y controles que cambian una parte
+del programa o modelo para comprobar que las pruebas distinguen errores.
+Esta comprobación no sustituye la matriz extendida y no mide tiempos exactos
+de bus, un juego completo ni Android.
+
+La comprobación corta también compara CMP/CMN ARM con Operand2 desplazado.
+Para diagnosticar, por separado, escrituras anchas hacia SRAM, ejecuta
+`node tools/tests/detached-sram-wide-bus-gap.js LIBRETRO_SO`. Confirma la
+coincidencia con escrituras de un byte y caracteriza diferencias de modelo
+en escrituras de 16/32 bits: no trata una diferencia conocida como paridad
+ni deduce el resultado de una SRAM física a partir del emulador.

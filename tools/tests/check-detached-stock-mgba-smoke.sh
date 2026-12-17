@@ -4,15 +4,15 @@ set -euo pipefail
 mode=default
 core=
 usage(){
-    printf 'Usage: %s [--extended|--cpu|--ppu|--io|--recent] mGBA-0.10.5-source static-build-directory [matching-stock-libretro.so]\n' "$0" >&2
+    printf 'Usage: %s [--extended|--cpu|--ppu|--io|--recent|--core-contracts] mGBA-0.10.5-source static-build-directory [matching-stock-libretro.so]\n' "$0" >&2
     exit 2
 }
 case ${1-} in
-    --extended|--cpu|--ppu|--io|--recent) mode=${1#--}; shift;;
+    --extended|--cpu|--ppu|--io|--recent|--core-contracts) mode=${1#--}; shift;;
     -*) usage;;
 esac
 case $mode in
-    extended|io|recent) [[ $# == 3 ]] || usage;;
+    extended|io|recent|core-contracts) [[ $# == 3 ]] || usage;;
     cpu) [[ $# == 2 || $# == 3 ]] || usage;;
     *) [[ $# == 2 ]] || usage;;
 esac
@@ -136,5 +136,13 @@ if [[ $mode == recent ]]; then
     # Tracks a known stock-vs-Java difference for reserved IE bits separately
     # from the strict assertions on pending IF and adjacent MMIO lanes.
     node "$here/detached-ie-if-pending-sequence.js" "$core"
+fi
+# Short newer cross-component contract gate; no game-specific fixtures.
+if [[ $mode == core-contracts ]]; then
+    node "$here/detached-arm-compare-shifter-stock.js" "$core"
+    node "$here/detached-thumb-conditional-branch-stock.js" "$core"
+    node "$here/detached-thumb-sp-adjust-stock.js" "$core"
+    oracle obj-live-flip-cpu-phase-mgba.c detached-obj-x-wrap-cpu-phase.js
+    node "$here/detached-eeprom-page-readback.js" "$core"
 fi
 printf 'PASS detached stock mGBA smoke: %s\n' "$mode"
