@@ -31,7 +31,7 @@ final class CheatBatch {
         for(String token:plain(query).split(" "))if(!token.isEmpty()&&!hay.contains(token))return false;
         return true;
     }
-    private static String plain(String s){
+    static String plain(String s){
         // Fold Latin accents and character width, but preserve other scripts
         // and their marks (e.g. Japanese voicing) as searchable text.
         String folded=Normalizer.normalize(s,Normalizer.Form.NFKD).replaceAll("(?<=[A-Za-z])\\p{M}+","")

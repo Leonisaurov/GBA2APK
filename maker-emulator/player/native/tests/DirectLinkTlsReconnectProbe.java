@@ -986,7 +986,7 @@ public final class DirectLinkTlsReconnectProbe {
     /** Distinguish an authenticated answer already queued at the deadline from a silent cable. */
     private static void queuedAnswerAtDeadline(KeyManagerFactory keys,X509Certificate cert,
                                                 ExecutorService workers,AtomicInteger approvals,
-                                                String left,String right)throws Exception{
+                                                String left,String right,boolean mismatchedBaud)throws Exception{
         int initial=approvals.get();
         long[] cores={open(left),open(right)};
         DirectLinkOwner[] owners={new DirectLinkOwner(),new DirectLinkOwner()};
@@ -1014,6 +1014,20 @@ public final class DirectLinkTlsReconnectProbe {
                 long frozen=cycles(cores[0]);
                 check(owners[0].render(cores[0],1,pixels[0],offeredAt+1499)==DirectLinkOwner.PENDING
                         &&cycles(cores[0])==frozen,"host is parked just before deadline");
+                if(mismatchedBaud){
+                    // Same epoch and round, but the receiver must match the speed
+                    // of the parked clock as well as its sequence. Only the actual
+                    // guest's later answer may release this clock.
+                    check(guest.send(new DirectLanWire.Event(DirectLinkOwner.ANSWER,1,1,0x2468,1)),
+                            "queue a same-round answer at a different speed");
+                    while(pending.isEmpty()&&System.nanoTime()<end)Thread.sleep(1);
+                    check(pending.size()==1,"mismatched speed reached the authenticated receiver");
+                    check(owners[0].render(cores[0],1,pixels[0],offeredAt+1499)==DirectLinkOwner.PENDING
+                            &&pending.isEmpty()&&cycles(cores[0])==frozen&&stateSave(cores[0])==5
+                            &&(read(cores[0],SIOCNT,2)&0x80)!=0&&(read(cores[0],IF,2)&IRQ)==0
+                            &&read(cores[0],SIOMULTI1,2)!=0x2468,
+                            "different speed cannot complete the clock, advance cycles, deliver word/IRQ or release the save lock");
+                }
                 // Fill the first 15 slots of the actual authenticated transport
                 // with harmless current-epoch ready notices, then let the guest
                 // native core produce the final slot's real serial response.
@@ -1049,7 +1063,9 @@ public final class DirectLinkTlsReconnectProbe {
                         &&approvals.get()==initial+1&&!host.isClosed()&&!guest.isClosed()
                         &&stateSave(cores[0])==5,"actual words and IRQs complete on the existing approved wire");
             }
-            System.out.println("PASS TLS+JNI deadline with full RX batch: slot 16 answer completes actual clock instead of timing out");
+            System.out.println(mismatchedBaud
+                    ? "PASS TLS+JNI the wrong speed cannot release a parked clock; the exact same-round native answer still completes at the deadline"
+                    : "PASS TLS+JNI deadline with full RX batch: slot 16 answer completes actual clock instead of timing out");
         }finally{
             for(int side=0;side<2;side++){
                 owners[side].stop();if(cores[side]!=0)close(cores[side]);
@@ -1442,7 +1458,8 @@ public final class DirectLinkTlsReconnectProbe {
             slotFilesSurviveLiveLink(keys,cert,workers,approvals,args[14],args[15]);
             silentPeerDeadline(keys,cert,workers,approvals,args[18],args[19],false);
             silentPeerDeadline(keys,cert,workers,approvals,args[18],args[19],true);
-            queuedAnswerAtDeadline(keys,cert,workers,approvals,args[20],args[21]);
+            queuedAnswerAtDeadline(keys,cert,workers,approvals,args[20],args[21],false);
+            queuedAnswerAtDeadline(keys,cert,workers,approvals,args[20],args[21],true);
             orderedExitAfterAnswer(keys,cert,workers,approvals,args[22],args[23]);
             orderedExitAfterGuestOffer(keys,cert,workers,approvals,args[22],args[23],false);
             orderedExitAfterGuestOffer(keys,cert,workers,approvals,args[22],args[28],true);

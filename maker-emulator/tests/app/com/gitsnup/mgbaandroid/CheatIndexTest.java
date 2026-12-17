@@ -14,6 +14,13 @@ public final class CheatIndexTest {
         CheatIndex.Cart us=new CheatIndex.Cart("BPEE",0,16777216,CheatCatalog.US);
         List<CheatIndex.Edition> all=CheatIndex.find("  Pokémon  Esmeralda ");
         ok(all.size()==6);
+        // Unknown scripts must remain search terms, not silently turn into
+        // a blank filter (all editions) or disappear from a mixed query.
+        if(!CheatIndex.find("ポケモン").isEmpty()||!CheatIndex.find("Изумруд").isEmpty()
+            ||!CheatIndex.find("BPEE ポケモン").isEmpty())
+            throw new AssertionError("non-Latin query matched an unrelated edition");
+        ok(CheatIndex.find("ＢＰＥＳ").size()==1&&CheatIndex.find("ＢＰＥＳ").get(0).code.equals("BPES"));
+        ok(CheatIndex.find("   ").equals(CheatIndex.find(null))&&CheatIndex.find(null).size()==6);
         CheatIndex.Edition s=CheatIndex.find("POKEMON Espana").get(0),e=CheatIndex.find("emerald inglés").get(0);
         ok(s.matches(es)&&!s.matches(us)&&e.matches(us)&&!e.matches(es));
         ok(s.source.endsWith("/5623")&&e.source.endsWith("/5630"));

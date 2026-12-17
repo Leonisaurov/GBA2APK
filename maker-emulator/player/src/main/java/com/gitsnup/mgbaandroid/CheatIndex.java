@@ -2,7 +2,6 @@ package com.gitsnup.mgbaandroid;
 
 import java.io.*;
 import java.nio.charset.*;
-import java.text.Normalizer;
 import java.util.*;
 
 /** Versioned built-in edition index and offline, cartridge-bound catalog contributions. */
@@ -65,10 +64,10 @@ final class CheatIndex {
         return null;
     }
     static List<Edition> find(String query){
-        String q=normalized(query);
+        String q=CheatBatch.plain(query==null?"":query.substring(0,Math.min(120,query.length())));
         ArrayList<Edition> out=new ArrayList<>();
         for(Edition e:EDITIONS){
-            String hay=normalized(e.title+" "+e.code+" "+e.language+" "+e.aliases);
+            String hay=CheatBatch.plain(e.title+" "+e.code+" "+e.language+" "+e.aliases);
             Set<String> tokens=new HashSet<>(Arrays.asList(hay.split(" ")));
             boolean fits=true;
             for(String token:q.split(" ")){
@@ -81,12 +80,6 @@ final class CheatIndex {
         }
         return out;
     }
-    private static String normalized(String text){
-        String clipped=text==null?"":text.substring(0,Math.min(120,text.length()));
-        return Normalizer.normalize(clipped,Normalizer.Form.NFD).replaceAll("\\p{M}+","")
-            .toLowerCase(Locale.ROOT).replaceAll("[^a-z0-9]+"," ").trim();
-    }
-
     static List<CheatCatalog.Entry> contribution(InputStream in,Cart cart)throws IOException{
         BufferedReader reader=new BufferedReader(new InputStreamReader(new ByteArrayInputStream(CheatCatalog.readBytes(in)),
             StandardCharsets.UTF_8.newDecoder().onMalformedInput(CodingErrorAction.REPORT)
