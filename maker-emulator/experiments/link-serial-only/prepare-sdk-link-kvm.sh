@@ -19,7 +19,7 @@ umask 077
 mkdir -m 0700 "$out"
 scratch="$(mktemp -d "${RUNNER_TEMP:-/tmp}/maker-link-build.XXXXXXXX")"
 trap 'rm -rf -- "$scratch"' EXIT
-git -C "$top" archive HEAD maker-emulator/player maker-emulator/maker maker-emulator/scripts \
+git -C "$top" archive HEAD maker-emulator/player maker-emulator/maker maker-emulator/shared maker-emulator/scripts \
     maker-emulator/experiments/link-serial-only maker-emulator/NOTICE.txt maker-emulator/licenses | tar -x -C "$scratch"
 q="$scratch/maker-emulator"
 if find "$q" -type f | grep -Ei '\.(gba|agb|gbc?|apk|sav|p12|jks|keystore|key|pem)$'; then

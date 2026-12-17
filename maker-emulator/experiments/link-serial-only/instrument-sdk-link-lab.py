@@ -47,8 +47,8 @@ def instrument(source):
          canvas_state("labGreenRendered","FIXTURE_GREEN_IN_CANVAS",green,False) +
          canvas_state("labRedRendered","FIXTURE_RED_IN_CANVAS",red,False) + "}"),
         ("public void onPause(){","public void onPause(){"+marker("APP_PAUSED")),
-        ("clearActiveCheats();\n                queue.removeCallbacks(tick);",
-         "clearActiveCheats();"+marker("LOCAL_CABLE_OWNER_STARTED")+"\n                queue.removeCallbacks(tick);"),
+        ("clearActiveCheats();\n                    queue.removeCallbacks(tick);",
+         "clearActiveCheats();"+marker("LOCAL_CABLE_OWNER_STARTED")+"\n                    queue.removeCallbacks(tick);"),
         ("final int result=core==0||closed||linkControlsLocked()?3:load?nativeLoad(core,slot):nativeSave(core,slot);",
          "final int result=core==0||closed||linkControlsLocked()?3:load?nativeLoad(core,slot):nativeSave(core,slot);"+
          'if(result==0 && slot==-1){File quick=new File(getFilesDir(),"cartridge.gba.quick.state");'+
@@ -64,12 +64,16 @@ def instrument(source):
          "if(fresh && !canvasReported){canvasReported=true;drawn=true;" + marker("FIRST_CANVAS_FRAME")),
         ("if(linking && !cable.running()){",
          "if(linking && !cable.running()){"+marker("PEER_CABLE_FELL_BACK_SOLO")),
-        ("if(queue!=null)queue.post(()->cable.stop());",
-         "if(queue!=null)queue.post(()->{boolean wasLinked=cable.running();cable.stop();"+
+        ("if(cableAttempt.revoke(transport)&&queue!=null)queue.post(()->cable.stop());",
+         "if(cableAttempt.revoke(transport)&&queue!=null)queue.post(()->{boolean wasLinked=cable.running();cable.stop();"+
          "if(wasLinked){"+marker("LOCAL_CABLE_OWNER_STOPPED")+"}});"),
+        ("cableAttempt.depart(transport,scheduler::post,cable::stopByUser)",
+         "cableAttempt.depart(transport,scheduler::post,()->{boolean wasLinked=cable.running();cable.stopByUser();"+
+         "if(wasLinked){"+marker("LOCAL_CABLE_OWNER_STOPPED")+"}})"),
         ('new AlertDialog.Builder(this).setTitle("Link Wi‑Fi experimental")',
          marker("LAN_CONSENT_SHOWN")+'new AlertDialog.Builder(this).setTitle("Link Wi‑Fi experimental")'),
-        ("lanOptIn.setEnabled(true);","lanOptIn.setEnabled(true);"+marker("LAN_CONSENT_GRANTED")),
+        ("lanOptIn.setEnabled(true);\n                getPreferences",
+         "lanOptIn.setEnabled(true);"+marker("LAN_CONSENT_GRANTED")+"\n                getPreferences"),
         ("lanOptIn.setEnabled(false);","lanOptIn.setEnabled(false);"+marker("LAN_CONSENT_REVOKED")),
         ("private void showSaveMenu(){","private void showSaveMenu(){" + marker("PLAYER_MENU_OPEN")),
     ))
@@ -83,18 +87,24 @@ def instrument(source):
          + marker("INVITE_PARSED") + "begin(local,invite);}"),
         ('catch(Exception ex){toast("Invitación local inválida");}',
          'catch(Exception ex){' + marker("INVITE_REJECTED") + 'toast("Invitación local inválida");}'),
-        ("if(attempt!=null||channel!=null)return;",
-         "if(attempt!=null||channel!=null){" + marker("ATTEMPT_BUSY") + "return;}" + marker("ATTEMPT_STARTED")),
+        ("private void begin(Local local,DirectLanTls.Invite invite){\n        if(!idle())return;",
+         "private void begin(Local local,DirectLanTls.Invite invite){\n        if(!idle()){"
+         +marker("ATTEMPT_BUSY")+"return;}"),
+        ("Attempt p=new Attempt(work);attempt=p;",
+         "Attempt p=new Attempt(work);attempt=p;"+marker("ATTEMPT_STARTED")),
         ("int role=invite==null?0:1;", "int role=invite==null?0:1;" + marker("WORKER_STARTED")),
         ("}catch(Exception ex){activity.runOnUiThread(()->{",
          "}catch(Exception ex){" + marker("WORKER_FAILED") + classified_failure() + "activity.runOnUiThread(()->{"),
-        ('.setMessage(code).setNegativeButton("Cancelar",(d,w)->stop())',
-         '.setMessage(code).setNegativeButton("Cancelar",(d,w)->{'+marker("USER_INVITE_CANCEL")+'stop();})'),
-        ('setNegativeButton("Rechazar",(d,w)->p.approval.countDown())',
-         'setNegativeButton("Rechazar",(d,w)->{'+marker("USER_INVITE_REJECT")+'p.approval.countDown();})'),
-        ('setPositiveButton("Desconectar",(d,w)->stop())',
-         'setPositiveButton("Desconectar",(d,w)->{'+marker("USER_LINK_DISCONNECT")+'stop();})'),
-        ("peer.paired(role,channel);", "peer.paired(role,channel);" + marker("APP_PAIRED")),
+        ("DirectLanInvitationActions.run(dialog==prompting,current(expected),this::stop);",
+         "DirectLanInvitationActions.run(dialog==prompting,current(expected),()->{"
+         +marker("USER_INVITE_CANCEL")+"stop();});"),
+        ('setNegativeButton("Rechazar",(d,w)->p.approval.respond(dialog==d,current(p),false))',
+         'setNegativeButton("Rechazar",(d,w)->{boolean same=dialog==d,live=current(p);'
+         +'if(same&&live&&p.approval.pending()){'+marker("USER_INVITE_REJECT")+'}'
+         +'p.approval.respond(same,live,false);})'),
+        ("if(currentStatus(d,shownAttempt,shownWire))stop(true);",
+         "if(currentStatus(d,shownAttempt,shownWire)){"+marker("USER_LINK_DISCONNECT")+"stop(true);}"),
+        ("if(expected.ready()){", "if(expected.ready()){"+marker("APP_PAIRED")),
     ))
     keys = source/"DirectLanKeys.java"
     decision = ('android.util.Log.i("MakerLinkLab", "EC".equals(t) ? "HOST_KEY_EC" : "RSA".equals(t) ? "HOST_KEY_RSA" : "HOST_KEY_OTHER_TYPE");')
@@ -122,12 +132,14 @@ def instrument(source):
         ("if(!local(socket.getInetAddress(),testLoopback))throw new IOException(\"Invitación solo local\");",
          "if(!local(socket.getInetAddress(),testLoopback)){"+marker("HOST_REMOTE_NOT_LOCAL")+
          "throw new IOException(\"Invitación solo local\");}"+marker("HOST_REMOTE_LOCAL")),
-        ("socket.startHandshake();\n                DataInputStream",
+        ("socket.startHandshake();\n                DataOutputStream",
          marker("HOST_TLS_BEGIN")+"socket.startHandshake();"+marker("HOST_TLS_VERIFIED")+
-         "\n                DataInputStream"),
-        ("if(!valid)throw new IOException(\"Invitación equivocada\");",
-         "if(!valid){"+marker("HOST_TOKEN_REJECTED")+"throw new IOException(\"Invitación equivocada\");}"+
-         marker("HOST_TOKEN_ACCEPTED")),
+         "\n                DataOutputStream"),
+        ("if(!(MessageDigest.isEqual(h,HELLO)&MessageDigest.isEqual(t,invite.token)))\n"
+         "                        throw new IOException(\"Invitación equivocada\");",
+         "if(!(MessageDigest.isEqual(h,HELLO)&MessageDigest.isEqual(t,invite.token))){"
+         +marker("HOST_TOKEN_REJECTED")+"throw new IOException(\"Invitación equivocada\");}"
+         +marker("HOST_TOKEN_ACCEPTED")),
         ("checkServerTrusted(X509Certificate[] c,String type) throws CertificateException{",
          "checkServerTrusted(X509Certificate[] c,String type) throws CertificateException{"+
          marker("GUEST_TRUST_CHECK")),
