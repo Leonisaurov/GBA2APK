@@ -1446,6 +1446,68 @@ public final class DirectLinkTlsReconnectProbe {
         }
     }
 
+    private static void reverseNativeRolesAfterCarrierLoss(KeyManagerFactory keys,X509Certificate cert,
+                                                             ExecutorService workers,AtomicInteger approvals,
+                                                             String dual0,String dual1)throws Exception{
+        int initial=approvals.get();
+        long[] cores={open(dual0),open(dual1)};
+        DirectLinkOwner[] owners={new DirectLinkOwner(),new DirectLinkOwner()};
+        int[][] pixels={new int[LEN],new int[LEN]};
+        try{
+            check(cores[0]!=0&&cores[1]!=0,"open both-role fixtures");
+            int[] solo={frameSolo(cores[0],0,pixels[0]),frameSolo(cores[1],0,pixels[1])};
+            DirectLanWire[] pair=pair(keys,cert,workers,approvals);
+            try(DirectLanWire originalHost=pair[0];DirectLanWire originalGuest=pair[1]){
+                start(owners,cores,pair);
+                readyFrames(owners,cores,pixels,solo);
+                check((read(cores[0],SIOCNT,2)&0x30)==0&&(read(cores[1],SIOCNT,2)&0x30)==0x10,
+                        "cores start as native player zero and one");
+                expectActualTransfer(owners,cores,pixels,0x1357);
+                originalHost.close();
+                long end=System.nanoTime()+TimeUnit.SECONDS.toNanos(3);
+                while(!originalGuest.isClosed()&&System.nanoTime()<end)Thread.sleep(1);
+                check(originalGuest.isClosed(),"peer observes actual local carrier closure");
+                for(int side=0;side<2;side++){
+                    check(owners[side].render(cores[side],0,pixels[side],now())==DirectLinkOwner.SOLO
+                            &&stateSave(cores[side])==0&&stateLoad(cores[side])==0,
+                            "same native core releases state only on disconnect");
+                    solo[side]=frameSolo(cores[side],2,pixels[side]);
+                    check(solo[side]>=0&&(read(cores[side],IF,2)&IRQ)==0,
+                            "native game clears old serial IRQ before reverse admission");
+                }
+            }
+            DirectLanWire[] reverse=pair(keys,cert,workers,approvals);
+            try(DirectLanWire newHost=reverse[0];DirectLanWire newGuest=reverse[1]){
+                SeenEpochs sent=new SeenEpochs(newHost,DirectLinkOwner.OFFER),
+                        answered=new SeenEpochs(newGuest,DirectLinkOwner.ANSWER);
+                check(owners[1].start(cores[1],0,sent)&&owners[0].start(cores[0],1,answered),
+                        "the formerly receiving core now owns the clock");
+                readyFrames(owners,cores,pixels,solo);
+                check((read(cores[0],SIOCNT,2)&0x30)==0x10&&(read(cores[1],SIOCNT,2)&0x30)==0
+                        &&(read(cores[0],IF,2)&IRQ)==0&&(read(cores[1],IF,2)&IRQ)==0
+                        &&stateSave(cores[0])==5&&stateSave(cores[1])==5,
+                        "new native IDs and save ownership, with no inherited IRQ");
+                long end=System.nanoTime()+TimeUnit.SECONDS.toNanos(3);
+                while(System.nanoTime()<end){
+                    check(owners[0].render(cores[0],0,pixels[0],now())!=DirectLinkOwner.SOLO
+                            &&owners[1].render(cores[1],1,pixels[1],now())!=DirectLinkOwner.SOLO,
+                            "start the fresh clock only on the formerly receiving core");
+                    if(finished(cores[0],SIOMULTI0,0x2468)&&finished(cores[1],SIOMULTI1,0x1357))break;
+                    Thread.sleep(1);
+                }
+                check(finished(cores[0],SIOMULTI0,0x2468)&&finished(cores[1],SIOMULTI1,0x1357)
+                        &&sent.firstWords==1&&answered.firstWords==1&&approvals.get()==initial+2,
+                        "one new real exchange reverses both words and raises new IRQs on the same two cores");
+            }
+            System.out.println("PASS TLS+JNI separately approved reversed native roles after carrier loss exchange exact fresh serial words");
+        }finally{
+            for(int side=0;side<2;side++){
+                owners[side].stop();
+                if(cores[side]!=0)close(cores[side]);
+            }
+        }
+    }
+
     private static void checkStateEnvelope(byte[] image){
         check(image.length>36&&Arrays.equals(Arrays.copyOf(image,8),
                 new byte[]{'G','B','A','M','K','S','T',1}),"native metadata marks the exact state format");
@@ -1586,6 +1648,7 @@ public final class DirectLinkTlsReconnectProbe {
             localUnlinkWithQueuedAnswer(keys,cert,workers,approvals,args[22],args[23]);
             guestUnlinksBeforeOfferAdmission(keys,cert,workers,approvals,args[22],args[23]);
             consecutiveNativeClocks(keys,cert,workers,approvals,args[26],args[27]);
+            reverseNativeRolesAfterCarrierLoss(keys,cert,workers,approvals,args[26],args[30]);
         }finally{
             for(int side=0;side<2;side++){
                 owners[side].stop();if(cores[side]!=0)close(cores[side]);

@@ -67,6 +67,7 @@ public final class GamepadCaptureTest {
         analogHysteresisChords();
         rejectedAnalogChordCannotCaptureDigitalAlias();
         canceledDigitalAliasCannotCaptureAnalogRelease();
+        orphanCanceledDigitalUpCannotCaptureBatchedAnalog();
         bufferedAxisFromCanceledKeyCannotCapture();
         canceledMotionCannotCaptureDigitalAlias();
         lostChordReleaseDoesNotLockChooser();
@@ -111,6 +112,32 @@ public final class GamepadCaptureTest {
         independent.down(L2,205,211,1,true);
         check(independent.sample(209,1,1)<0&&independent.sample(212,absent,0)==R2,
               "canceled repeated DOWN fences its alias only, not the independent trigger");
+    }
+
+    private static void orphanCanceledDigitalUpCannotCaptureBatchedAnalog(){
+        final int L2=104,R2=105;
+        for(boolean left:new boolean[]{true,false}){
+            int key=left?L2:R2;
+            GamepadCapture.Mixed m=new GamepadCapture.Mixed(2000,L2,R2);
+            m.sample(2001,0,0);
+            // Android can lose the digital DOWN when capture begins, then
+            // deliver a canceled UP before an older MotionEvent history.
+            check(m.up(key,2002,2005,true)<0,"orphan canceled UP must never bind");
+            check(m.sample(2004,left?1:0,left?0:1)<0,"buffered high is not a complete press");
+            check(m.sample(2006,0,0)<0,"orphan canceled UP must fence later-delivered analog history");
+            check(m.sample(2007,left?1:0,left?0:1)<0&&m.sample(2008,0,0)==key,
+                "fresh unambiguous trigger can still bind");
+        }
+        GamepadCapture.Mixed m=new GamepadCapture.Mixed(2100,L2,R2);
+        m.sample(2101,0,0);
+        m.up(L2,2102,2105,true);
+        check(m.sample(2104,1,1)<0&&m.sample(2106,0,0)==R2,
+            "orphan canceled left alias must not suppress independent right trigger");
+        m=new GamepadCapture.Mixed(2200,L2,R2);
+        m.sample(2201,0,0);
+        m.sample(2205,1,0);
+        m.up(L2,2202,2204,true);
+        check(m.sample(2206,0,0)==L2,"older orphan cancellation leaves newer live axis untouched");
     }
 
     private static void canceledDigitalAliasCannotCaptureAnalogRelease(){

@@ -104,16 +104,26 @@ final class GamepadCapture {
             if(code>=0)committed=true;
             return code;
         }
-        private void fenceCanceledAlias(int code,long time,long eventTime,boolean canceled){
-            if(!canceled||keys.key!=code||keys.downTime!=time)return;
+        private void fenceCanceledAlias(int code,long time,long eventTime,boolean canceled,boolean fromUp){
+            if(!canceled)return;
             int side=code==leftKey?Trigger.LEFT:code==rightKey?Trigger.RIGHT:0;
+            if(side==0)return;
+            boolean matching=keys.key==code&&keys.downTime==time;
+            if(!matching){
+                // An orphan canceled UP can precede delivery of batched
+                // motion from the same trigger. Fence only unseen history:
+                // no open capture from another gesture can be invalidated.
+                Long seen=keys.lastDown.get(code);
+                if(!fromUp||time<keys.notBefore||keys.key==code
+                    ||(seen!=null&&time<=seen)||(triggers.held()&side)!=0)return;
+            }
             // History can reach the dialog after this KeyEvent. Fence by
             // actual cancellation time, not the start of the digital press.
             if(side==Trigger.LEFT)canceledLeftAt=Math.max(canceledLeftAt,Math.max(time,eventTime));
             if(side==Trigger.RIGHT)canceledRightAt=Math.max(canceledRightAt,Math.max(time,eventTime));
             // These are two reports of the same physical gesture. If the
-            // digital report is canceled, drain its active analog alias too.
-            if((triggers.held()&side)!=0)ambiguous=true;
+            // known digital report is canceled, drain its active analog alias too.
+            if(matching&&(triggers.held()&side)!=0)ambiguous=true;
         }
         void down(int code,long time,int repeats,boolean canceled){
             down(code,time,time,repeats,canceled);
@@ -124,7 +134,7 @@ final class GamepadCapture {
             // Fence its physical start, not when Android delivered the event.
             if(!canceled&&((code==leftKey&&time<=motionCanceledLeftAt)
                 ||(code==rightKey&&time<=motionCanceledRightAt)))return;
-            fenceCanceledAlias(code,time,eventTime,canceled);
+            fenceCanceledAlias(code,time,eventTime,canceled,false);
             keys.down(code,time,repeats,canceled);
             inspect();result(-1);
         }
@@ -134,7 +144,7 @@ final class GamepadCapture {
         int up(int code,long time,long eventTime,boolean canceled){
             if(committed)return -1;
             inspect();
-            fenceCanceledAlias(code,time,eventTime,canceled);
+            fenceCanceledAlias(code,time,eventTime,canceled,true);
             return result(keys.up(code,time,canceled)?code:-1);
         }
         int sample(long time,float left,float right){
