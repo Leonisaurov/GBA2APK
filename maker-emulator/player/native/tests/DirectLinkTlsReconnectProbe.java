@@ -1184,7 +1184,9 @@ public final class DirectLinkTlsReconnectProbe {
             int[] solo={frameSolo(cores[0],0,pixels[0]),frameSolo(cores[1],0,pixels[1])};
             DirectLanWire[] retained=pair(keys,cert,workers,approvals);
             try(DirectLanWire host=retained[0];DirectLanWire guest=retained[1]){
-                start(owners,cores,retained);
+                DirectLanChannel[] channels={new DirectLanChannel(host),new DirectLanChannel(guest)};
+                for(int side=0;side<2;side++)
+                    check(owners[side].start(cores[side],side,channels[side]),"admit retained wire");
                 readyFrames(owners,cores,pixels,solo);
                 BlockingQueue<?> queue=(BlockingQueue<?>)field.get(guest);
                 long until=System.nanoTime()+TimeUnit.SECONDS.toNanos(3);
@@ -1207,6 +1209,19 @@ public final class DirectLinkTlsReconnectProbe {
                 check((previous[0][0]&0x80)!=0&&(previous[0][3]&IRQ)==0,"host is parked before any reply");
 
                 AtomicInteger admitted=new AtomicInteger();
+                for(int side=0;side<2;side++){
+                    // A repeated delivery of the original already admitted
+                    // endpoint must not be treated as a disposable contender.
+                    check(!owners[side].start(cores[side],side,channels[side],admitted::incrementAndGet)
+                                    &&!channels[side].isClosed()&&owners[side].running()
+                                    &&cycles(cores[side])==cyclesBefore[side]
+                                    &&stateSave(cores[side])==5&&stateLoad(cores[side])==5,
+                            "retry on the identical endpoint is rejected without closing the live wire");
+                    for(int i=0;i<registers.length;i++)check(read(cores[side],registers[i],2)==previous[side][i],
+                            "duplicate delivery must not modify an active clock's registers or IRQ");
+                }
+                check(admitted.get()==0&&queue.peek()==offer&&approvals.get()==initial+1,
+                        "duplicate delivery keeps the original queued offer and does not readmit");
                 for(int side=0;side<2;side++){
                     // Independently authenticate each contender. Closing the
                     // rejected host's wire must not turn the guest's test into
@@ -1247,6 +1262,7 @@ public final class DirectLinkTlsReconnectProbe {
                     check(stateSave(cores[side])==0&&stateLoad(cores[side])==0,"voluntary unlink restores saves");
                 }
             }
+            System.out.println("PASS TLS+JNI duplicate delivery of the admitted endpoint neither closes nor readmits it; original native clock completes");
             System.out.println("PASS TLS+JNI busy admission: a second approved wire cannot replace a parked native clock");
         }finally{
             for(int side=0;side<2;side++){

@@ -21,6 +21,7 @@ final class OpenversePolicy {
         if(raw==null)return null;
         String clean=Normalizer.normalize(raw,Normalizer.Form.NFKC).trim();
         return clean.codePointCount(0,clean.length())<=90 && clean.length()>=2 && plain(clean,180)
+            &&clean.codePoints().anyMatch(Character::isLetterOrDigit)
             &&clean.indexOf('/')<0&&clean.indexOf('\\')<0&&!clean.matches("(?i)[a-f0-9]{16,90}")
             &&!clean.toLowerCase(Locale.ROOT).endsWith(".gba")?clean:null;
     }
@@ -83,7 +84,9 @@ final class OpenversePolicy {
         Set<String> target=new HashSet<>();
         for(String word:words(title))target.add(word);
         boolean any=false;
-        for(String word:words(query)) if(word.length()>1){
+        // A single-character token can carry the whole distinction
+        // (e.g. 赤 vs 青, or the F in F-Zero). Keep every lexical term.
+        for(String word:words(query)) if(word.codePoints().anyMatch(Character::isLetterOrDigit)){
             if(!target.contains(word))return false;
             any=true;
         }

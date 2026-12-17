@@ -8,12 +8,24 @@ public final class OpenversePolicyTest {
     private static OpenversePolicy.Artwork photo(String q,String source,String license,String version,String landing,String asset){
         return OpenversePolicy.accept(q,TITLE,"Manjil Aryal",source,source,license,version,OpenversePolicy.CC0,landing,asset);
     }
+    private static OpenversePolicy.Artwork themed(String query,String title){
+        return OpenversePolicy.accept(query,title,"Synthetic title fixture","wordpress","wordpress",
+            "cc0","1.0",OpenversePolicy.CC0,LAND,CDN);
+    }
+
     public static void main(String[] args){
         check(OpenversePolicy.accept("ホ\u309aケモン","ポケモン photo","Fixture","wordpress","wordpress",
             "cc0","1.0",OpenversePolicy.CC0,LAND,CDN)!=null,"canonical kana matches the approved query");
         check(OpenversePolicy.accept("ポケモン","ホケモン photo","Fixture","wordpress","wordpress",
             "cc0","1.0",OpenversePolicy.CC0,LAND,CDN)==null,"community title must preserve Japanese voicing");
 
+        check(themed("赤 figurine","青 figurine")==null,"must not discard a one-character color term");
+        check(themed("赤 figurine","赤 figurine")!=null,"the exact one-character color is useful");
+        check(themed("赤 龍","赤 龍 ceramic photo")!=null,"an approved two-token CJK theme must match");
+        check(themed("F-Zero","X-Zero sculpture")==null,"must not discard a one-character Latin title term");
+        check(themed("Ｆ－Ｚｅｒｏ","F-Zero sculpture")!=null,"still folds character width for matching");
+        check(themed("!!!","Green object")==null,"only punctuation is not a usable motif");
+        check(themed("\u0301\u0302","\u0301\u0302")==null,"detached combining marks are not a usable motif");
         OpenversePolicy.Artwork data=photo("green gemstone","wordpress","cc0","1.0",LAND,CDN);
         check(data!=null&&data.shortLicense().equals("CC0 1.0"),"live useful themed fixture");
         check(data.attribution().contains("Manjil Aryal")&&data.attribution().contains("Openverse")&&data.attribution().contains(LAND),"origin and rights retained");
