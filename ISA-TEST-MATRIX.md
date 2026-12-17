@@ -150,6 +150,15 @@ bytes en lugar de cuatro. WRAM lee la palabra alineada; SRAM lee el byte
 de la dirección original y lo replica. La prueba de mGBA inspecciona el
 destino cargado, no la tubería posterior del POP vacío.
 
+`detached-thumb-register-transfer-stock.js` contrasta las ocho cargas y
+escrituras Thumb con desplazamiento de registro: palabra, byte, media
+palabra y cargas con signo. En 384 casos fríos se cruzan dos alineaciones
+de código, EWRAM/IWRAM, las cuatro posiciones del byte y destinos que
+reutilizan la base o el índice. El modelo verifica los registros, las
+banderas y ambas palabras de memoria. Una mutación STR→STRB modifica solo
+el byte previsto. Java ejecuta tras eliminar el cartucho sintético; no
+se mide la temporización del bus.
+
 `detached-thumb-carry-arithmetic-stock.js` comprueba 240 casos de ADC y
 SBC Thumb desde arranque frío en dos alineaciones. Entre ambos valores
 de C inicial, pares en los límites de 32 bits y operandos que comparten
@@ -182,3 +191,13 @@ recorte parcial al cruzar el origen izquierdo. El Java se ejecuta después
 de borrar el cartucho sintético. Permutar ancho y alto invalida al menos
 64 cuadros por atributo y disposición. No mide ciclos en hardware ni
 cambia el código de producción.
+
+`tools/tests/check-affine-obj-double-live-mgba.sh MGBASRC MGBABUILD`
+verifica 192 cuadros al activar y desactivar el doble tamaño de sprites
+afines mediante escrituras ARM y Thumb de OAM, durante el dibujo y durante
+HBlank. Cubre tres matrices y posiciones, recorte en los cuatro bordes,
+texturas de 4/8 bpp y disposición de mosaicos 1D/2D. El tamaño de la
+textura no cambia; el centro de la caja transformada sí. El modelo que
+mantiene fijo ese centro falla en los 192 casos. Stock mGBA y Java, tras
+borrar el cartucho sintético, coinciden con el modelo correcto píxel por
+píxel. No se mide el ciclo de escritura exacto en hardware.
